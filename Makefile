@@ -41,6 +41,21 @@ REPRO_CFLAGS =
 REPRO_LDFLAGS =
 endif
 
+# GNU make predefines ARFLAGS=rv, so a conditional (?=) would never take
+# effect. Assign directly; a command-line override still wins. cctools ar has
+# no -D, so macOS sets ZERO_AR_DATE in the recipe instead.
+AR ?= ar
+ifeq ($(UNAME_S),Darwin)
+ARFLAGS := rcs
+AR_CMD = ZERO_AR_DATE=1 $(AR) $(ARFLAGS)
+else
+ARFLAGS := rcsD
+AR_CMD = $(AR) $(ARFLAGS)
+endif
+
+# Source tarball tag.
+TAG ?= v$(VERSION)
+
 # Required project flags stay separate from packager overrides: a packager can
 # clear WARN_CFLAGS (no forced -Werror) or add hardening flags to CFLAGS
 # without losing the C99 standard flags.
@@ -153,6 +168,13 @@ $(LIBRETRO_INFO): libretro/minibread_libretro.info.in VERSION | $(BUILD)
 	sed 's|@VERSION@|$(VERSION)|g' libretro/minibread_libretro.info.in > $@
 
 libretro: $(LIBRETRO_ARTIFACT) $(LIBRETRO_INFO)
+
+# Generated from the tracked template; never hand-edit the output. This is the
+# default-prefix copy for local validation; install regenerates it with the
+# requested PREFIX.
+$(BUILD)/minibread.pc: minibread.pc.in VERSION | $(BUILD)
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+	    minibread.pc.in > $@
 
 $(BUILD)/test_libretro_host: tests/test_libretro_host.c vendor/libretro/libretro.h \
                              include/minibread/input.h include/minibread/profile.h \
@@ -294,8 +316,65 @@ play-scenario: test-integration $(BUILD)/minibread $(BUILD)/test_report
 # CLI validation in src/main.c) is covered by the advertised check target.
 check: test-unit test-integration $(BUILD)/minibread
 
+# --- Static library, staged install and the source tarball ----------------
+# The archive holds the non-PIC core objects (never the runner's main.o,
+# report.o or save.o), so a consumer links the same core the tests exercise.
+lib: $(BUILD)/libminibread.a
+
+$(BUILD)/libminibread.a: $(CORE_OBJS) | $(BUILD)
+	$(AR_CMD) $@ $^
+
+# Stage the complete binary tree under DESTDIR/PREFIX. The pkg-config file is
+# regenerated here so the staged prefix always matches the install prefix.
+install: $(BUILD)/minibread lib $(BUILD)/minibread.pc
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(BINDIR)"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(LIBDIR)"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(INCLUDEDIR)/minibread"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(PKGCONFIGDIR)"
+	$(INSTALL) -m 755 "$(BUILD)/minibread" "$(DESTDIR)$(BINDIR)/minibread"
+	$(INSTALL) -m 644 "$(BUILD)/libminibread.a" "$(DESTDIR)$(LIBDIR)/libminibread.a"
+	$(INSTALL) -m 644 include/minibread/*.h "$(DESTDIR)$(INCLUDEDIR)/minibread/"
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+	    minibread.pc.in > "$(DESTDIR)$(PKGCONFIGDIR)/minibread.pc"
+
+# Stage the shared core and its matching generated .info.
+install-core: libretro
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(CORE_DIR)"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(CORE_INFO_DIR)"
+	$(INSTALL) -m 755 "$(LIBRETRO_ARTIFACT)" \
+	    "$(DESTDIR)$(CORE_DIR)/$(notdir $(LIBRETRO_ARTIFACT))"
+	$(INSTALL) -m 644 "$(LIBRETRO_INFO)" \
+	    "$(DESTDIR)$(CORE_INFO_DIR)/minibread_libretro.info"
+
+uninstall:
+	rm -f "$(DESTDIR)$(BINDIR)/minibread"
+	rm -f "$(DESTDIR)$(LIBDIR)/libminibread.a"
+	rm -f "$(DESTDIR)$(INCLUDEDIR)/minibread/"*.h
+	rm -f "$(DESTDIR)$(PKGCONFIGDIR)/minibread.pc"
+	rm -f "$(DESTDIR)$(CORE_DIR)/$(notdir $(LIBRETRO_ARTIFACT))"
+	rm -f "$(DESTDIR)$(CORE_INFO_DIR)/minibread_libretro.info"
+
+# The release input is the tagged commit, never a working-tree tar or a GitHub
+# auto archive. git archive writes to a checked temporary file first, so a git
+# failure cannot leave a truncated .tar.gz; gzip -9 -n drops the timestamp.
+dist:
+	@test "$$(git describe --tags --exact-match 2>/dev/null)" = "$(TAG)" \
+	    || { printf '%s\n' "error: tag $(TAG) is required for make dist" >&2; exit 1; }
+	@mkdir -p dist
+	@set -eu; \
+	    export LC_ALL=C TZ=UTC; \
+	    umask 022; \
+	    tmp=dist/minibread-$(VERSION).tar; \
+	    trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+	    epoch=$$(git log -1 --format=%ct "$(TAG)" 2>/dev/null || true); \
+	    if [ -n "$$epoch" ]; then export SOURCE_DATE_EPOCH="$$epoch"; fi; \
+	    git archive --format=tar --prefix=minibread-$(VERSION)/ "$(TAG)" > "$$tmp"; \
+	    gzip -9 -n "$$tmp"; \
+	    rm -f "$$tmp"
+
 clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
-        play-scenario check libretro test-libretro clean
+        play-scenario check libretro test-libretro lib install install-core \
+        uninstall dist clean
