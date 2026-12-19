@@ -17,6 +17,7 @@
  */
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -716,6 +717,442 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
     return 0;
 }
 
+#define MB_SCRIPT_MAX_FRAME 1000000u
+#define MB_SCRIPT_LINE_SIZE 256u
+#define MB_PATH_SIZE 512u
+
+typedef struct {
+    uint32_t frame;
+    unsigned bit;
+    bool pressed;
+} script_event;
+
+static int button_bit(const char *name, unsigned *bit)
+{
+    static const struct {
+        const char *name;
+        unsigned bit;
+    } names[] = {
+        { "A", (unsigned)MB_BTN_A },
+        { "B", (unsigned)MB_BTN_B },
+        { "C", (unsigned)MB_BTN_C },
+        { "UP", (unsigned)MB_BTN_UP },
+        { "DOWN", (unsigned)MB_BTN_DOWN },
+        { "LEFT", (unsigned)MB_BTN_LEFT },
+        { "RIGHT", (unsigned)MB_BTN_RIGHT },
+        { "POWER", (unsigned)MB_BTN_POWER }
+    };
+    size_t i;
+
+    for (i = 0u; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (strcmp(name, names[i].name) == 0) {
+            *bit = names[i].bit;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * Parse the same declarative script grammar as src/main.c: one
+ * "<frame> <BUTTON> <down|up>" per non-blank, non-comment line, non-decreasing
+ * frames and at most MB_SCRIPT_MAX_EVENTS events.
+ */
+static int parse_script(const char *path, script_event *events, size_t *count)
+{
+    FILE *file;
+    char line[MB_SCRIPT_LINE_SIZE];
+    unsigned long line_no = 0u;
+    uint32_t last_frame = 0u;
+    bool have_last = false;
+    size_t event_count = 0u;
+
+    file = fopen(path, "r");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open input script %s\n", path);
+        return 1;
+    }
+
+    while (fgets(line, sizeof(line), file) != NULL) {
+        char *cursor = line;
+        char *token;
+        char *end = NULL;
+        unsigned long frame_value;
+        unsigned bit = 0u;
+        bool pressed;
+
+        line_no++;
+
+        if (strchr(line, '\n') == NULL && !feof(file)) {
+            fprintf(stderr, "FAIL: %s:%lu: line is too long\n", path, line_no);
+            fclose(file);
+            return 1;
+        }
+        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r') {
+            cursor++;
+        }
+        if (*cursor == '\0' || *cursor == '\n' || *cursor == '#') {
+            continue;
+        }
+
+        token = strtok(cursor, " \t\r\n");
+        if (token == NULL || token[0] < '0' || token[0] > '9') {
+            fprintf(stderr, "FAIL: %s:%lu: malformed frame\n", path, line_no);
+            fclose(file);
+            return 1;
+        }
+        errno = 0;
+        frame_value = strtoul(token, &end, 10);
+        if (end == token || *end != '\0' || errno == ERANGE ||
+            frame_value > (unsigned long)MB_SCRIPT_MAX_FRAME) {
+            fprintf(stderr, "FAIL: %s:%lu: invalid frame\n", path, line_no);
+            fclose(file);
+            return 1;
+        }
+
+        token = strtok(NULL, " \t\r\n");
+        if (token == NULL || button_bit(token, &bit) != 0) {
+            fprintf(stderr, "FAIL: %s:%lu: unknown button\n", path, line_no);
+            fclose(file);
+            return 1;
+        }
+
+        token = strtok(NULL, " \t\r\n");
+        if (token == NULL ||
+            (strcmp(token, "down") != 0 && strcmp(token, "up") != 0)) {
+            fprintf(stderr, "FAIL: %s:%lu: state must be down or up\n", path,
+                    line_no);
+            fclose(file);
+            return 1;
+        }
+        pressed = strcmp(token, "down") == 0;
+
+        if (strtok(NULL, " \t\r\n") != NULL) {
+            fprintf(stderr, "FAIL: %s:%lu: trailing tokens\n", path, line_no);
+            fclose(file);
+            return 1;
+        }
+        if (have_last && (uint32_t)frame_value < last_frame) {
+            fprintf(stderr, "FAIL: %s:%lu: frames must not decrease\n", path,
+                    line_no);
+            fclose(file);
+            return 1;
+        }
+        if (event_count >= (size_t)MB_SCRIPT_MAX_EVENTS) {
+            fprintf(stderr, "FAIL: %s:%lu: more than %u events\n", path,
+                    line_no, (unsigned)MB_SCRIPT_MAX_EVENTS);
+            fclose(file);
+            return 1;
+        }
+
+        events[event_count].frame = (uint32_t)frame_value;
+        events[event_count].bit = bit;
+        events[event_count].pressed = pressed;
+        event_count++;
+        last_frame = (uint32_t)frame_value;
+        have_last = true;
+    }
+
+    if (ferror(file) != 0) {
+        fprintf(stderr, "FAIL: cannot read input script %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    fclose(file);
+    *count = event_count;
+    return 0;
+}
+
+static void put_le16(uint8_t *out, uint16_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFu);
+    out[1] = (uint8_t)((value >> 8) & 0xFFu);
+}
+
+static void put_le32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFu);
+    out[1] = (uint8_t)((value >> 8) & 0xFFu);
+    out[2] = (uint8_t)((value >> 16) & 0xFFu);
+    out[3] = (uint8_t)((value >> 24) & 0xFFu);
+}
+
+/* Write the final frame exactly like src/main.c: a P6 PPM, 13-byte header. */
+static int write_ppm(const char *out_dir)
+{
+    char path[MB_PATH_SIZE];
+    FILE *file;
+    uint32_t x;
+    uint32_t y;
+
+    if (snprintf(path, sizeof(path), "%s/frame.ppm", out_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the frame path\n");
+        return 1;
+    }
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    if (fputs("P6\n96 64\n255\n", file) == EOF) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    for (y = 0u; y < MB_DISPLAY_HEIGHT; y++) {
+        for (x = 0u; x < MB_DISPLAY_WIDTH; x++) {
+            uint8_t value =
+                last_frame[y * MB_DISPLAY_WIDTH + x] != 0u ? 255u : 0u;
+            uint8_t rgb[3];
+
+            rgb[0] = value;
+            rgb[1] = value;
+            rgb[2] = value;
+            if (fwrite(rgb, 1u, sizeof(rgb), file) != sizeof(rgb)) {
+                fprintf(stderr, "FAIL: cannot write %s\n", path);
+                fclose(file);
+                return 1;
+            }
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+/* Write the collected mono samples like src/main.c: 44-byte RIFF header. */
+static int write_wav(const char *out_dir, const int16_t *samples, size_t count)
+{
+    char path[MB_PATH_SIZE];
+    FILE *file;
+    uint8_t header[44];
+    uint8_t bytes[2];
+    uint32_t data_size;
+    size_t i;
+
+    if (count > (SIZE_MAX / 2u)) {
+        fprintf(stderr, "FAIL: audio output is too large\n");
+        return 1;
+    }
+    data_size = (uint32_t)(count * 2u);
+    if (snprintf(path, sizeof(path), "%s/audio.wav", out_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the audio path\n");
+        return 1;
+    }
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+
+    memcpy(header, "RIFF", 4u);
+    put_le32(header + 4, 36u + data_size);
+    memcpy(header + 8, "WAVE", 4u);
+    memcpy(header + 12, "fmt ", 4u);
+    put_le32(header + 16, 16u);
+    put_le16(header + 20, 1u);                 /* PCM */
+    put_le16(header + 22, 1u);                 /* mono */
+    put_le32(header + 24, (uint32_t)MB_AUDIO_RATE);
+    put_le32(header + 28, (uint32_t)MB_AUDIO_RATE * 2u);
+    put_le16(header + 32, 2u);                 /* block align */
+    put_le16(header + 34, 16u);                /* bits per sample */
+    memcpy(header + 36, "data", 4u);
+    put_le32(header + 40, data_size);
+
+    if (fwrite(header, 1u, sizeof(header), file) != sizeof(header)) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    for (i = 0u; i < count; i++) {
+        uint16_t raw = (uint16_t)samples[i];
+
+        bytes[0] = (uint8_t)(raw & 0xFFu);
+        bytes[1] = (uint8_t)((raw >> 8) & 0xFFu);
+        if (fwrite(bytes, 1u, sizeof(bytes), file) != sizeof(bytes)) {
+            fprintf(stderr, "FAIL: cannot write %s\n", path);
+            fclose(file);
+            return 1;
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+/* Write the raw 8 KiB EEPROM payload the frontend would store as .srm. */
+static int write_save(const char *out_dir)
+{
+    char path[MB_PATH_SIZE];
+    FILE *file;
+    void *sram = g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    size_t size = g_core.get_memory_size(RETRO_MEMORY_SAVE_RAM);
+
+    if (sram == NULL || size != (size_t)MB_EEPROM_SIZE) {
+        fprintf(stderr, "FAIL: SRAM is unavailable for the save output\n");
+        return 1;
+    }
+    if (snprintf(path, sizeof(path), "%s/save.srm", out_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the save path\n");
+        return 1;
+    }
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    if (fwrite(sram, 1u, size, file) != size) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Run the authored 12-frame scenario through the artifact and write the same
+ * PPM, WAV and raw EEPROM payload the headless runner writes. The per-frame
+ * output, not an internal counter, proves frame advancement.
+ */
+static int run_scenario(const char *core_path, const char *cart_path,
+                        const char *input_path, const char *out_dir)
+{
+    uint8_t cart[MB_CART_MAX_SIZE];
+    size_t cart_len = 0u;
+    struct retro_game_info game;
+    script_event events[MB_SCRIPT_MAX_EVENTS];
+    size_t event_count = 0u;
+    size_t next_event = 0u;
+    bool pressed[MB_BTN_COUNT];
+    unsigned lit_by_frame[MB_SCENARIO_FRAMES];
+    uint32_t frame;
+    size_t i;
+    size_t lit;
+    void *sram;
+
+    memset(pressed, 0, sizeof(pressed));
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr, "FAIL: %s is too short for a cartridge\n", cart_path);
+        return 1;
+    }
+    if (parse_script(input_path, events, &event_count) != 0) {
+        return 1;
+    }
+
+    install_callbacks();
+    g_core.init();
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: retro_load_game rejected %s\n", cart_path);
+        return 1;
+    }
+
+    for (frame = 0u; frame < MB_SCENARIO_FRAMES; frame++) {
+        /*
+         * Apply every event whose frame is at or before the frame about to
+         * run, the same rule mb_input_apply uses.
+         */
+        while (next_event < event_count &&
+               events[next_event].frame <= frame) {
+            pressed[events[next_event].bit] = events[next_event].pressed;
+            next_event++;
+        }
+        current_mask = 0u;
+        for (i = 0u; i < (size_t)MB_BTN_COUNT; i++) {
+            if (pressed[i]) {
+                current_mask |= (uint8_t)(1u << i);
+            }
+        }
+        g_core.run();
+
+        lit = 0u;
+        for (i = 0u; i < sizeof(last_frame) / sizeof(last_frame[0]); i++) {
+            if (last_frame[i] != 0u) {
+                lit++;
+            }
+        }
+        lit_by_frame[frame] = (unsigned)lit;
+    }
+
+    if (video_calls != (int)MB_SCENARIO_FRAMES) {
+        fprintf(stderr, "FAIL: expected %u video callbacks, got %d\n",
+                (unsigned)MB_SCENARIO_FRAMES, video_calls);
+        return 1;
+    }
+    if (last_width != MB_DISPLAY_WIDTH || last_height != MB_DISPLAY_HEIGHT ||
+        last_pitch != MB_DISPLAY_WIDTH * sizeof(uint16_t)) {
+        fprintf(stderr, "FAIL: unexpected geometry or pitch\n");
+        return 1;
+    }
+    if (lit_by_frame[5] != 4u) {
+        fprintf(stderr, "FAIL: the pressed frame has %u lit pixels, expected 4\n",
+                lit_by_frame[5]);
+        return 1;
+    }
+    if (lit_by_frame[11] != 2u) {
+        fprintf(stderr, "FAIL: the final frame has %u lit pixels, expected 2\n",
+                lit_by_frame[11]);
+        return 1;
+    }
+    if (mono_accum_count != (size_t)MB_SCENARIO_TOTAL_SAMPLES) {
+        fprintf(stderr, "FAIL: %lu mono samples, expected %u\n",
+                (unsigned long)mono_accum_count,
+                (unsigned)MB_SCENARIO_TOTAL_SAMPLES);
+        return 1;
+    }
+    if (mono_peak != (int16_t)MB_SCENARIO_PEAK) {
+        fprintf(stderr, "FAIL: peak %d, expected %d\n", (int)mono_peak,
+                MB_SCENARIO_PEAK);
+        return 1;
+    }
+
+    sram = g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    if (sram == NULL) {
+        fprintf(stderr, "FAIL: SRAM is unavailable after the scenario\n");
+        return 1;
+    }
+    if (((const uint8_t *)sram)[0] != 0xA5u) {
+        fprintf(stderr, "FAIL: EEPROM byte 0 is 0x%02X, expected 0xA5\n",
+                (unsigned)((const uint8_t *)sram)[0]);
+        return 1;
+    }
+
+    if (write_ppm(out_dir) != 0 || write_wav(out_dir, mono_accum,
+                                             mono_accum_count) != 0 ||
+        write_save(out_dir) != 0) {
+        return 1;
+    }
+
+    g_core.unload_game();
+    g_core.deinit();
+    dlclose(g_lib);
+    g_lib = NULL;
+
+    printf("PASS: scenario (video %d, lit %u, samples %lu, peak %d, "
+           "eeprom 0xA5)\n", video_calls, lit_by_frame[11],
+           (unsigned long)mono_accum_count, (int)mono_peak);
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -736,6 +1173,9 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && strcmp(argv[1], "--lifecycle") == 0) {
         return run_lifecycle(argv[2], argv[3]);
+    }
+    if (argc >= 6 && strcmp(argv[1], "--scenario") == 0) {
+        return run_scenario(argv[2], argv[3], argv[4], argv[5]);
     }
     usage(argv[0]);
     return 2;
