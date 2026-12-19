@@ -8,6 +8,7 @@
 #include "bus.h"
 #include "cpu.h"
 #include "display.h"
+#include "input.h"
 
 typedef struct {
     mb_cpu cpu;
@@ -15,6 +16,7 @@ typedef struct {
     uint8_t ram[MB_RAM_SIZE];   /* per-instance; never file-static or global */
     uint8_t regs[MB_REG_SIZE];  /* per-instance; never file-static or global */
     mb_display display;
+    mb_input input;
     uint32_t frame_index;
     uint64_t next_frame_cycle;
     uint32_t frame_limit;

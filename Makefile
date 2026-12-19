@@ -6,17 +6,19 @@ BUILD = build
 
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
-CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/report.c \
-               src/main.c
+CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/input.c \
+               src/report.c src/main.c
 
-# Every target that links machine.o also links display.o. Keeping one shared
-# list means a new machine-linking target cannot silently omit the display.
+# Every target that links machine.o also links display.o and input.o. Keeping
+# one shared list means a new machine-linking target cannot silently omit a
+# device the machine references.
 CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-            $(BUILD)/display.o
+            $(BUILD)/display.o $(BUILD)/input.o
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
-     $(BUILD)/test_display $(BUILD)/test_faults $(BUILD)/test_runner
+     $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_faults \
+     $(BUILD)/test_runner
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -32,6 +34,9 @@ $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/
 
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/display.c -o $@
+
+$(BUILD)/input.o: src/input.c include/minibread/input.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/input.c -o $@
 
 $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/display.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
@@ -69,6 +74,9 @@ $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machi
 $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_display.c -o $@
 
+$(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_input.c -o $@
+
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -98,6 +106,9 @@ $(BUILD)/test_bus: $(CORE_OBJS) $(BUILD)/test_bus.o
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -109,13 +120,15 @@ test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_bus $(BUILD)/test_report $(BUILD)/test_display
+           $(BUILD)/test_bus $(BUILD)/test_report $(BUILD)/test_display \
+           $(BUILD)/test_input
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_report
 	./$(BUILD)/test_display
+	./$(BUILD)/test_input
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh

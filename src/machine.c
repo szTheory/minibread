@@ -62,14 +62,38 @@ static mb_dev_result rtc_write(void *ctx, uint32_t addr, uint8_t value)
     return MB_DEV_PASS;
 }
 
+/*
+ * Keypad register device. MB_KEYPAD_ADDR is read-only and active-low: the
+ * read returns the value latched for the current frame. A write is rejected
+ * with a bus fault rather than silently changing the latch.
+ */
+static mb_dev_result keypad_read(void *ctx, uint32_t addr, uint8_t *out)
+{
+    const mb_machine *m = ctx;
+
+    (void)addr;
+    *out = mb_input_read(&m->input);
+    return MB_DEV_HANDLED;
+}
+
+static mb_dev_result keypad_write(void *ctx, uint32_t addr, uint8_t value)
+{
+    (void)ctx;
+    (void)addr;
+    (void)value;
+    return MB_DEV_FAULT;
+}
+
 bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
                            uint8_t *cart, size_t cart_len)
 {
     mb_device rtc;
+    mb_device keypad;
     size_t cart_region;
 
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
+    mb_input_init(&m->input);
 
     if (bios == NULL || bios_len < MB_BIOS_SIZE || cart == NULL ||
         cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
@@ -106,6 +130,21 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
         return false;
     }
 
+    /*
+     * Register the read-only keypad once per instance, after the region
+     * mappings. Like the RTC device it is never registered from reset, which
+     * runs repeatedly and would append a duplicate device.
+     */
+    keypad.base = MB_KEYPAD_ADDR;
+    keypad.size = 1u;
+    keypad.read = keypad_read;
+    keypad.write = keypad_write;
+    keypad.ctx = m;
+    if (mb_bus_add_device(&m->bus, &keypad) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->marker_written = false;
@@ -138,6 +177,16 @@ void mb_machine_reset(mb_machine *m)
 
     mb_cpu_reset(&m->cpu, entry);
     mb_display_init(&m->display);
+
+    /*
+     * Reset the latch and rewind the script cursor. Frame 0's events are
+     * applied and latched here, before the guest runs the first frame; the
+     * frame tick applies each later frame at the preceding boundary.
+     */
+    mb_input_reset(&m->input);
+    mb_input_apply(&m->input, 0u);
+    mb_input_latch(&m->input);
+
     memset(&m->fault, 0, sizeof(m->fault));
     m->instr_pc = entry;
     m->marker_written = false;
@@ -255,6 +304,15 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             m->frame_index++;
             m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
             advance_frame_counter(m->regs);
+
+            /*
+             * Apply the events for the next frame and latch before the guest
+             * runs it. The render above shows the frame the guest just
+             * produced; that frame's input was latched at the previous
+             * boundary (frame 0 is applied during reset).
+             */
+            mb_input_apply(&m->input, m->frame_index);
+            mb_input_latch(&m->input);
 
             if (m->rtc_enabled && m->cpu.cycles >= m->next_rtc_cycle) {
                 m->rtc_seconds = (m->rtc_seconds + 1u) & 0xFFFFFFu;
