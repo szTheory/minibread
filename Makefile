@@ -183,6 +183,11 @@ test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
 planted-fault-check: test-unit $(BUILD)/minibread $(BUILD)/minibread-mutant
 	./tests/planted_fault.sh
 
+# Runner-level scenario: clean frames, determinism, fresh-process readback,
+# malformed-input/save refusal and the four independent planted faults.
+play-scenario: test-integration $(BUILD)/minibread $(BUILD)/test_report
+	sh tests/play_scenario.sh
+
 # Also compile and link the shipped runner so the host boundary (file-size and
 # CLI validation in src/main.c) is covered by the advertised check target.
 check: test-unit test-integration $(BUILD)/minibread
@@ -190,4 +195,5 @@ check: test-unit test-integration $(BUILD)/minibread
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test-tracer test-unit test-integration planted-fault-check check clean
+.PHONY: all test-tracer test-unit test-integration planted-fault-check \
+        play-scenario check clean

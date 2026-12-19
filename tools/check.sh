@@ -7,3 +7,4 @@ tools/check-core-purity.sh src/bus.c src/cpu.c src/machine.c src/display.c src/i
 sh tests/test_core_purity.sh
 make check
 make planted-fault-check
+sh tests/play_scenario.sh
