@@ -64,3 +64,43 @@
 ; subroutine: 2 + 2 + 2 + 2 + 4 = 12
 ; cart entry: 2 + 2 + 3     = 7
 ; total:      13 + 7 + 5 + 12 + 7 = 44 declared bus cycles
+
+; --- Planted fault variants: 256 bytes each, mapped at 0x2100-0x21FF ---
+;
+; Each variant is an original MiniBread cartridge derived from the witness.
+; Every variant keeps the witness header fields and the 0x2102 reset handoff
+; (CE C4 00) and changes only the cartridge entry or stop path below. The
+; shared 4096-byte BIOS drives all of them, so a variant differs from the
+; witness only in the bytes listed here.
+
+; planted_wrong_marker.min: entry jumps to the witness fail path.
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 E5 00 ; JRL 0x21EC   3 bus cycles (0x2105 + 0x00E5 + 2)
+21EC: B0 00 ; fail: LD A,#0x00   2 bus cycles
+21EE: 78 FF ; fail: LD [BR:0xFF],A   3 bus cycles -> marker 0x00
+21F0: F1 FF ; fail: JRS self-loop (not reached: the marker stops the run)
+; Expected stop: marker_reached with marker value 0x00. Status is
+; check_failure and the runner exits 1; this is not a fault (exit 3).
+
+; planted_unsupported.min: entry jumps to an unimplemented CE second byte.
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+21D0: CE D8 ; MLT (unimplemented) -> unsupported_opcode
+; Expected stop: unsupported_opcode at PC 0x21D0 with opcode bytes CE D8;
+; the runner exits 3.
+
+; planted_illegal_access.min: entry jumps to a store above the cartridge window.
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+21D0: B4 22 ; LD BR,#0x22   2 bus cycles
+21D2: B0 A5 ; LD A,#0xA5   2 bus cycles
+21D4: 78 00 ; LD [BR:0x00],A -> 0x2200 (unmapped) -> illegal_access
+; Expected stop: illegal_access at address 0x2200; the runner exits 3.
+
+; planted_budget.min: entry jumps to a one-instruction self-loop.
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+21D0: F1 FF ; JRS self-loop   2 bus cycles
+; Expected stop: cycle_budget_exhausted at or after the budget with
+; --cycles 40. The loop is reached after the 20-cycle BIOS/header handoff
+; (13 BIOS + 7 cartridge entry) and then runs 2 cycles per iteration.
