@@ -5,15 +5,25 @@
 #include <string.h>
 
 #include "minibread/machine.h"
+#include "minibread/audio.h"
 #include "minibread/input.h"
 #include "minibread/profile.h"
 #include "minibread/report.h"
+
+/*
+ * Caller-owned audio storage for the --audio-out path. It is file-scope so a
+ * 1.1M-sample buffer does not sit on the stack, and it is sized by the
+ * declared worst case; --frames is capped at MB_AUDIO_MAX_FRAMES whenever
+ * --audio-out is present, so the generator cannot overflow it.
+ */
+static int16_t audio_samples[MB_AUDIO_MAX_SAMPLES];
 
 static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
                  "[--frames N] [--input PATH] [--frame-out PATH] "
-                 "[--rtc SECONDS] [--json] [--help]\n", program);
+                 "[--audio-out PATH] [--rtc SECONDS] [--json] [--help]\n",
+            program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
     fprintf(out, "  --cycles N      cycle budget (default %u)\n",
@@ -21,6 +31,7 @@ static void usage(FILE *out, const char *program)
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
     fprintf(out, "  --input PATH    replay a frame-to-button input script\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a P6 PPM\n");
+    fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
     fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
     fprintf(out, "  --json          emit the fixed-schema JSON report\n");
     fprintf(out, "  --help          show this help\n");
@@ -283,12 +294,90 @@ static int write_ppm(const char *path, const mb_display *display)
     return 0;
 }
 
+static void put_le16(uint8_t *out, uint16_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFu);
+    out[1] = (uint8_t)((value >> 8) & 0xFFu);
+}
+
+static void put_le32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFu);
+    out[1] = (uint8_t)((value >> 8) & 0xFFu);
+    out[2] = (uint8_t)((value >> 16) & 0xFFu);
+    out[3] = (uint8_t)((value >> 24) & 0xFFu);
+}
+
+/*
+ * Write the collected samples as a canonical 44-byte-header RIFF/WAVE file:
+ * PCM, mono, 22,050 Hz, 16-bit, byte rate 44,100, block align 2. The data
+ * size is count * 2, so the declared sample count and the file length agree.
+ * Samples are written little-endian, low byte first. The path is a %s
+ * argument, never a format string.
+ */
+static int write_wav(const char *path, const mb_audio *audio)
+{
+    FILE *file;
+    uint8_t header[44];
+    uint8_t bytes[2];
+    uint32_t data_size;
+    size_t i;
+
+    if (audio->count > (SIZE_MAX / 2u)) {
+        fprintf(stderr, "error: audio output is too large %s\n", path);
+        return -1;
+    }
+    data_size = (uint32_t)(audio->count * 2u);
+
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open audio output %s\n", path);
+        return -1;
+    }
+
+    memcpy(header, "RIFF", 4u);
+    put_le32(header + 4, 36u + data_size);
+    memcpy(header + 8, "WAVE", 4u);
+    memcpy(header + 12, "fmt ", 4u);
+    put_le32(header + 16, 16u);
+    put_le16(header + 20, 1u);                  /* PCM */
+    put_le16(header + 22, 1u);                  /* mono */
+    put_le32(header + 24, MB_AUDIO_RATE);       /* sample rate */
+    put_le32(header + 28, MB_AUDIO_RATE * 2u);  /* byte rate */
+    put_le16(header + 32, 2u);                  /* block align */
+    put_le16(header + 34, 16u);                 /* bits per sample */
+    memcpy(header + 36, "data", 4u);
+    put_le32(header + 40, data_size);
+
+    if (fwrite(header, 1u, sizeof(header), file) != sizeof(header)) {
+        fprintf(stderr, "error: cannot write audio output %s\n", path);
+        fclose(file);
+        return -1;
+    }
+    for (i = 0u; i < audio->count; i++) {
+        uint16_t raw = (uint16_t)audio->samples[i];
+        bytes[0] = (uint8_t)(raw & 0xFFu);
+        bytes[1] = (uint8_t)((raw >> 8) & 0xFFu);
+        if (fwrite(bytes, 1u, sizeof(bytes), file) != sizeof(bytes)) {
+            fprintf(stderr, "error: cannot write audio output %s\n", path);
+            fclose(file);
+            return -1;
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "error: cannot close audio output %s\n", path);
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *bios_path = "fixtures/bios_reset_witness.bin";
     const char *cart_path = "fixtures/reset_witness.min";
     const char *input_path = NULL;
     const char *frame_out_path = NULL;
+    const char *audio_out_path = NULL;
     uint64_t budget = MB_DEFAULT_CYCLE_BUDGET;
     uint32_t frame_limit = 0u;
     uint32_t rtc_seconds = 0u;
@@ -389,6 +478,12 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             frame_out_path = argv[++i];
+        } else if (strcmp(arg, "--audio-out") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --audio-out requires a path\n");
+                return MB_EXIT_USAGE;
+            }
+            audio_out_path = argv[++i];
         } else if (strcmp(arg, "--rtc") == 0) {
             const char *text;
             char *end = NULL;
@@ -419,6 +514,24 @@ int main(int argc, char **argv)
         }
     }
 
+    /*
+     * --audio-out needs a bounded run so the fixed sample buffer cannot
+     * overflow. The MB_AUDIO_MAX_FRAMES cap applies only here: a display-only
+     * run keeps --frames independent of the audio bound.
+     */
+    if (audio_out_path != NULL) {
+        if (!frames_limited) {
+            fprintf(stderr, "error: --audio-out requires --frames\n");
+            return MB_EXIT_USAGE;
+        }
+        if (frame_limit > MB_AUDIO_MAX_FRAMES) {
+            fprintf(stderr,
+                    "error: --frames %u exceeds the %u-frame audio bound\n",
+                    (unsigned)frame_limit, (unsigned)MB_AUDIO_MAX_FRAMES);
+            return MB_EXIT_USAGE;
+        }
+    }
+
     memset(bios, 0, sizeof(bios));
     memset(cart, 0, sizeof(cart));
 
@@ -435,6 +548,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "error: cannot construct the machine\n");
         return MB_EXIT_USAGE;
     }
+
+    /*
+     * Bind the audio buffer after construction and before reset. Reset clears
+     * the run counters but keeps the caller-owned pointer and capacity.
+     */
+    mb_audio_init(&machine.audio, audio_samples, MB_AUDIO_MAX_SAMPLES);
 
     /*
      * Parse the script after the machine is constructed and before reset, so
@@ -471,6 +590,12 @@ int main(int argc, char **argv)
 
     if (frame_out_path != NULL) {
         if (write_ppm(frame_out_path, &machine.display) != 0) {
+            return MB_EXIT_USAGE;
+        }
+    }
+
+    if (audio_out_path != NULL) {
+        if (write_wav(audio_out_path, &machine.audio) != 0) {
             return MB_EXIT_USAGE;
         }
     }

@@ -110,6 +110,16 @@
 #define MB_AUDIO_AMP 16384
 #define MB_AUDIO_MAX_FRAMES 3600u
 
+/*
+ * Worst-case sample buffer for MB_AUDIO_MAX_FRAMES. The fractional
+ * accumulator never emits more than one extra sample per frame, so the
+ * declared rate over the declared frame bound plus one sample per frame is a
+ * hard upper bound. The runner's --audio-out path caps --frames at
+ * MB_AUDIO_MAX_FRAMES, so this buffer can never overflow.
+ */
+#define MB_AUDIO_MAX_SAMPLES \
+    (MB_AUDIO_RATE * MB_AUDIO_MAX_FRAMES / MB_FPS + MB_AUDIO_MAX_FRAMES)
+
 /* Declared input register. */
 #define MB_KEYPAD_ADDR 0x2052u
 

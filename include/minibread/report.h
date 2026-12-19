@@ -15,8 +15,9 @@
  * codes are 0 pass, 1 check failure, 2 usage error and 3 first-fault stop;
  * the runner maps them exactly once.
  *
- * Schema 2 adds the top-level "frames" counter and the "display" object
- * (lit_pixels, width, height), and the injected "rtc" seconds value.
+ * Schema 2 adds the top-level "frames" counter, the "display" object
+ * (lit_pixels, width, height), the injected "rtc" seconds value and the
+ * "audio" object (samples, rate, peak, clipped).
  */
 #define MB_JSON_SCHEMA_VERSION 2
 

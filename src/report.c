@@ -61,6 +61,9 @@ void mb_report_human(const mb_machine *m, FILE *out)
             (unsigned long)mb_display_lit_pixels(&m->display),
             (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
     fprintf(out, "rtc: %u\n", (unsigned)m->rtc_seconds);
+    fprintf(out, "audio: samples=%u rate=%u peak=%d clipped=%s\n",
+            (unsigned)m->audio.generated, (unsigned)MB_AUDIO_RATE,
+            (int)m->audio.peak, m->audio.clipped ? "true" : "false");
 
     if (m->bus.marker_written) {
         fprintf(out, "marker: 0x%04X = 0x%02X\n",
@@ -122,6 +125,11 @@ void mb_report_json(const mb_machine *m, FILE *out)
             (unsigned long)mb_display_lit_pixels(&m->display),
             (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
     fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc_seconds);
+    fprintf(out,
+            "  \"audio\": {\"samples\": %u, \"rate\": %u, \"peak\": %d, "
+            "\"clipped\": %s},\n",
+            (unsigned)m->audio.generated, (unsigned)MB_AUDIO_RATE,
+            (int)m->audio.peak, m->audio.clipped ? "true" : "false");
 
     if (m->bus.marker_written) {
         fprintf(out,

@@ -241,11 +241,16 @@ static int assert_fault(const char *json, const char *expect_reason,
 
 static int assert_frames(const char *json, int have_frames,
                          long long expect_frames, int have_lit,
-                         long long expect_lit)
+                         long long expect_lit, int have_audio_samples,
+                         long long expect_audio_samples,
+                         int have_audio_peak, long long expect_audio_peak)
 {
     char reason[64];
     long long frames = -1;
     long long lit = -1;
+    long long samples = -1;
+    long long rate = -1;
+    long long peak = -1;
 
     if (assert_common(json, "pass") != 0) {
         return 1;
@@ -259,6 +264,19 @@ static int assert_frames(const char *json, int have_frames,
     TEST_ASSERT_EQ(0, json_int(json, "lit_pixels", &lit));
     if (have_lit) {
         TEST_ASSERT_EQ(expect_lit, lit);
+    }
+    /* The audio object is always present; samples and peak are asserted. */
+    TEST_ASSERT_TRUE(find_key(json, "audio") != NULL);
+    TEST_ASSERT_EQ(0, json_int(json, "samples", &samples));
+    TEST_ASSERT_EQ(0, json_int(json, "rate", &rate));
+    TEST_ASSERT_EQ(MB_AUDIO_RATE, rate);
+    TEST_ASSERT_EQ(0, json_int(json, "peak", &peak));
+    TEST_ASSERT_TRUE(strstr(json, "\"clipped\": false") != NULL);
+    if (have_audio_samples) {
+        TEST_ASSERT_EQ(expect_audio_samples, samples);
+    }
+    if (have_audio_peak) {
+        TEST_ASSERT_EQ(expect_audio_peak, peak);
     }
     return 0;
 }
@@ -309,6 +327,9 @@ static int constructed_frames(void)
     m.frame_index = 2u;
     /* Two set bits in the logical framebuffer: pixels (0,0) and (1,0). */
     m.display.logical[0] = 0xC0u;
+    /* A constructed frame-limited run also carries the audio properties. */
+    m.audio.generated = 612u;
+    m.audio.peak = 16384;
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
@@ -319,7 +340,7 @@ static int constructed_frames(void)
         return 1;
     }
     fclose(file);
-    return assert_frames(json, 1, 2, 1, 2);
+    return assert_frames(json, 1, 2, 1, 2, 1, 612, 1, 16384);
 }
 
 static int constructed_unsupported(void)
@@ -389,7 +410,8 @@ static void usage(const char *program)
     fprintf(stderr,
             "Usage: %s <json-file> pass|fault|check_failure [reason] "
             "[--address N] [--min-cycles N]\n"
-            "       %s <json-file> frames [--frames N] [--lit-pixels N]\n",
+            "       %s <json-file> frames [--frames N] [--lit-pixels N] "
+            "[--audio-samples N] [--audio-peak N]\n",
             program, program);
 }
 
@@ -404,8 +426,12 @@ int main(int argc, char **argv)
     int have_min_cycles = 0;
     long long expect_frames = 0;
     long long expect_lit = 0;
+    long long expect_audio_samples = 0;
+    long long expect_audio_peak = 0;
     int have_frames = 0;
     int have_lit = 0;
+    int have_audio_samples = 0;
+    int have_audio_peak = 0;
     int i;
 
     if (argc == 1) {
@@ -459,6 +485,20 @@ int main(int argc, char **argv)
             }
             expect_lit = strtoll(argv[++i], NULL, 10);
             have_lit = 1;
+        } else if (strcmp(argv[i], "--audio-samples") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_audio_samples = strtoll(argv[++i], NULL, 10);
+            have_audio_samples = 1;
+        } else if (strcmp(argv[i], "--audio-peak") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_audio_peak = strtoll(argv[++i], NULL, 10);
+            have_audio_peak = 1;
         } else if (reason == NULL && argv[i][0] != '-') {
             reason = argv[i];
         } else {
@@ -477,7 +517,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "frames") == 0) {
         return assert_frames(json, have_frames, expect_frames, have_lit,
-                             expect_lit);
+                             expect_lit, have_audio_samples,
+                             expect_audio_samples, have_audio_peak,
+                             expect_audio_peak);
     }
     if (strcmp(mode, "check_failure") == 0) {
         return assert_check_failure(json);
