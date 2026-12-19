@@ -242,6 +242,38 @@ static int test_partial_address_no_overflow(void)
     return 0;
 }
 
+/*
+ * A sequential read advances through the whole 8 KiB array and rolls over at
+ * the top; it does not wrap inside the 32-byte write page.
+ */
+static int test_sequential_read_rollover(void)
+{
+    mb_eeprom e;
+    uint16_t i;
+    uint8_t value = 0u;
+
+    mb_eeprom_init(&e);
+    for (i = 0u; i < 0x21u; i++) {
+        e.data[i] = (uint8_t)i;
+    }
+
+    drv_start(&e);
+    (void)drv_write_byte(&e, 0xA0u);
+    (void)drv_write_byte(&e, 0x00u);
+    (void)drv_write_byte(&e, 0x00u);
+    drv_start(&e);
+    (void)drv_write_byte(&e, 0xA1u);
+    for (i = 0u; i < 33u; i++) {
+        value = drv_read_byte(&e, i < 32u);
+    }
+    drv_stop(&e);
+
+    /* Offset 32 must decode data[0x20], not wrap back to data[0]. */
+    TEST_ASSERT_EQ(0x20u, e.last_read);
+    TEST_ASSERT_EQ(0x20u, (uint8_t)(~value));
+    return 0;
+}
+
 static int test_no_overflow(void)
 {
     mb_eeprom e;
@@ -407,6 +439,7 @@ static int run_tests(void)
     failures += test_busy_nack();
     failures += test_address_mask();
     failures += test_partial_address_no_overflow();
+    failures += test_sequential_read_rollover();
     failures += test_no_overflow();
     failures += test_mapped_register();
 

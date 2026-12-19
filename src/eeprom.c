@@ -142,8 +142,13 @@ static void on_rising(mb_eeprom *e, bool sda)
         if (e->bits < 8u) {
             e->bits++;
         } else if (!sda) {
-            /* Ninth clock ACK: advance and queue the next read byte. */
-            e->address = page_advance(e->address);
+            /*
+             * Ninth clock ACK: advance linearly and queue the next read byte.
+             * A sequential read rolls over the whole 8 KiB array; only a write
+             * wraps inside the 32-byte page.
+             */
+            e->address =
+                (uint16_t)((e->address + 1u) & MB_EEPROM_ADDR_MASK);
             e->pending_read = true;
         } else {
             /* Ninth clock NACK: the transaction ends. */
