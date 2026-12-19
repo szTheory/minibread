@@ -170,6 +170,76 @@ static int test_init_rejects_null_buffers(void)
     return 0;
 }
 
+/*
+ * A device whose range covers 0x2000 intercepts that read. A PASS result at
+ * 0x2001 (outside the device range) falls through to the mapped register
+ * byte, proving the hook is narrow rather than a whole-region override.
+ */
+static mb_dev_result stub_read(void *ctx, uint32_t addr, uint8_t *out)
+{
+    (void)ctx;
+    if (addr == 0x2000u) {
+        *out = 0x5Au;
+        return MB_DEV_HANDLED;
+    }
+    return MB_DEV_PASS;
+}
+
+static int test_device_hook(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_bus bus;
+    mb_device dev;
+    uint8_t value = 0u;
+
+    memset(regs, 0, sizeof(regs));
+    regs[1] = 0x77u;
+    mb_bus_init(&bus);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(&bus, 0x2000u, MB_REG_SIZE, regs, true));
+
+    dev.base = 0x2000u;
+    dev.size = 1u;
+    dev.read = stub_read;
+    dev.write = NULL;
+    dev.ctx = NULL;
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_add_device(&bus, &dev));
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&bus, 0x2000u, &value));
+    TEST_ASSERT_EQ(0x5Au, value);
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&bus, 0x2001u, &value));
+    TEST_ASSERT_EQ(0x77u, value);
+    return 0;
+}
+
+/* An overlapping map is rejected and leaves the region table unchanged. */
+static int test_overlapping_map_rejected(void)
+{
+    uint8_t ram[MB_RAM_SIZE];
+    uint8_t other[MB_REG_SIZE];
+    mb_bus bus;
+
+    memset(ram, 0, sizeof(ram));
+    memset(other, 0, sizeof(other));
+    mb_bus_init(&bus);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(&bus, MB_RAM_BASE, MB_RAM_SIZE, ram, true));
+    TEST_ASSERT_EQ(1u, bus.region_count);
+
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_map(&bus, 0x1800u, MB_REG_SIZE, other, true));
+    TEST_ASSERT_EQ(1u, bus.region_count);
+
+    /* An adjacent map is still accepted: the check is overlap, not proximity. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(&bus, MB_RAM_BASE + MB_RAM_SIZE, MB_REG_SIZE,
+                              other, true));
+    TEST_ASSERT_EQ(2u, bus.region_count);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -181,13 +251,15 @@ static int run_tests(void)
     failures += test_marker_latch();
     failures += test_short_cartridge_zero_fill();
     failures += test_init_rejects_null_buffers();
+    failures += test_device_hook();
+    failures += test_overlapping_map_rejected();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: bus suite had %d failing case(s)\n", failures);
         return 1;
     }
 
-    printf("PASS: bus regions, boundaries, unmapped access and marker latch\n");
+    printf("PASS: bus regions, boundaries, devices, overlap and marker latch\n");
     return 0;
 }
 
