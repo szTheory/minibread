@@ -44,9 +44,19 @@ void mb_audio_init(mb_audio *a, int16_t *samples, size_t capacity);
 /*
  * Clear the run state (count, accumulators, generated, peak and clipped) but
  * keep the bound sample buffer and capacity, so a reset preserves the
- * caller's storage across runs.
+ * caller's storage across runs. This is a run reset: do not call it per frame,
+ * because it also clears frac_acc and phase and the waveform clicks. Use
+ * mb_audio_frame_begin at a frame boundary instead.
  */
 void mb_audio_reset(mb_audio *a);
+
+/*
+ * Begin a new output frame: clear the per-frame cursor (count), peak and
+ * clipped, but preserve frac_acc, phase, generated, samples and capacity.
+ * Consecutive frames therefore keep waveform continuity and the cumulative
+ * generated count. This is the per-frame entry point the consumers share.
+ */
+void mb_audio_frame_begin(mb_audio *a);
 
 /*
  * Generate one declared frame of samples from the register window. Reads the

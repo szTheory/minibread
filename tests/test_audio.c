@@ -179,6 +179,60 @@ static int test_tone_frequency(void)
     return 0;
 }
 
+/*
+ * The per-frame cursor verb clears only the per-frame output state: count,
+ * peak and clipped. frac_acc, phase, generated, samples and capacity survive,
+ * so two frames separated by frame_begin emit the same combined count as a
+ * normal run and the waveform does not restart at a click.
+ */
+static int test_frame_begin_continuity(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    int16_t buffer[MB_TEST_AUDIO_BUFFER];
+    int16_t reference[MB_TEST_AUDIO_BUFFER];
+    mb_audio audio;
+    mb_audio normal;
+    size_t first_count;
+    uint32_t frac_acc;
+    uint32_t phase;
+    uint32_t generated;
+
+    set_440hz(regs);
+    mb_audio_init(&audio, buffer, MB_TEST_AUDIO_BUFFER);
+    mb_audio_generate(&audio, regs);
+    first_count = audio.count;
+    TEST_ASSERT_EQ(306u, first_count);
+    TEST_ASSERT_EQ(MB_AUDIO_AMP, audio.peak);
+
+    frac_acc = audio.frac_acc;
+    phase = audio.phase;
+    generated = audio.generated;
+
+    mb_audio_frame_begin(&audio);
+    TEST_ASSERT_EQ(0u, audio.count);
+    TEST_ASSERT_EQ(0, audio.peak);
+    TEST_ASSERT_TRUE(!audio.clipped);
+    TEST_ASSERT_EQ(frac_acc, audio.frac_acc);
+    TEST_ASSERT_EQ(phase, audio.phase);
+    TEST_ASSERT_EQ(generated, audio.generated);
+    TEST_ASSERT_TRUE(audio.samples == buffer);
+    TEST_ASSERT_EQ((size_t)MB_TEST_AUDIO_BUFFER, audio.capacity);
+
+    mb_audio_generate(&audio, regs);
+    TEST_ASSERT_EQ(306u, audio.count);
+    TEST_ASSERT_EQ(612u, audio.generated);
+
+    /* A normal two-frame run emits the same combined sample count. */
+    mb_audio_init(&normal, reference, MB_TEST_AUDIO_BUFFER);
+    mb_audio_generate(&normal, regs);
+    mb_audio_generate(&normal, regs);
+    TEST_ASSERT_EQ(normal.count, first_count + audio.count);
+    TEST_ASSERT_EQ(normal.generated, audio.generated);
+    TEST_ASSERT_EQ(normal.frac_acc, audio.frac_acc);
+    TEST_ASSERT_EQ(normal.phase, audio.phase);
+    return 0;
+}
+
 static int test_determinism(void)
 {
     uint8_t regs[MB_REG_SIZE];
@@ -211,6 +265,7 @@ static int run_tests(void)
     failures += test_silence_conditions();
     failures += test_volume_levels();
     failures += test_tone_frequency();
+    failures += test_frame_begin_continuity();
     failures += test_determinism();
 
     if (failures != 0) {
@@ -219,8 +274,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: audio sample count, non-silence, bounds, silence, tone and "
-           "determinism\n");
+    printf("PASS: audio sample count, non-silence, bounds, silence, tone, "
+           "frame continuity and determinism\n");
     return 0;
 }
 

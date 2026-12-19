@@ -53,6 +53,20 @@ void mb_audio_reset(mb_audio *a)
 }
 
 /*
+ * Begin a new output frame without restarting the waveform. Only the
+ * per-frame output cursor and its statistics are cleared; the fractional
+ * accumulator, the Q32 phase, the cumulative generated count and the bound
+ * buffer survive so consecutive frames stay continuous.
+ */
+void mb_audio_frame_begin(mb_audio *a)
+{
+    a->count = 0u;
+    a->peak = 0;
+    a->clipped = false;
+    /* frac_acc, phase, generated, samples and capacity are preserved. */
+}
+
+/*
  * Emit one sample into the bound buffer when there is room, then update the
  * generated count and the amplitude statistics. A sample is measured even
  * when the buffer is absent or full, so the report is buffer-independent.
