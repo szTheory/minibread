@@ -20,7 +20,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
-     $(BUILD)/test_runner
+     $(BUILD)/test_runner $(BUILD)/test_scenario
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -99,6 +99,9 @@ $(BUILD)/test_eeprom.o: tests/test_eeprom.c tests/test.h include/minibread/eepro
 $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_save.c -o $@
 
+$(BUILD)/test_scenario.o: tests/test_scenario.c tests/test.h include/minibread/machine.h include/minibread/eeprom.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_scenario.c -o $@
+
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -147,6 +150,12 @@ $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/play_scene_bytes.o $(BUILD)/test_runner.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+# The fresh-instance persistence test links the save container and the scene
+# mirror, so it exercises the host boundary and the authored cartridge.
+$(BUILD)/test_scenario: $(CORE_OBJS) $(BUILD)/save.o \
+                        $(BUILD)/play_scene_bytes.o $(BUILD)/test_scenario.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
@@ -165,7 +174,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_save
 
-test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
+test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
+                   $(BUILD)/test_scenario
 	./tests/run_tests.sh
 
 # Build the clean and mutant runners, then prove every injected defect,
