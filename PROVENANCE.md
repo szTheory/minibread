@@ -16,6 +16,38 @@ No manual text or tables were copied into the source. The opcode and cycle
 table at the top of `src/cpu.c` is an original summary written for MiniBread,
 citing the manual sections each implemented mnemonic comes from.
 
+## Phase 2 documented facts
+
+The Phase 2 display, input, audio, EEPROM, save and RTC models use documented
+community facts only:
+
+- **logicplace Pokémon mini Development Documentation** — the memory map and
+  RAM layout, the register map, the LCD/PRC registers and tile format, the
+  Timer 3 sound registers, the timer and interrupt registers, and the
+  EEPROM/I²C transaction.
+- **pokemon-mini.net documentation** — the RAM map, PRC behavior, audio
+  formulas and volume, the RTC seconds counter, and the cartridge header
+  layout.
+- **MAME `src/mame/nintendo/pokemini.cpp`** — read only as a cross-check of
+  the keypad bit layout; no code, table or implementation was copied.
+- **Microchip 24AA64/24FC64/24LC64 datasheet (DS20001189)** — the 32-byte
+  page and 5 ms maximum write-cycle facts for the 64 Kbit serial EEPROM.
+
+Only facts were used. The display renderer, input latch, audio generator,
+EEPROM target, save container and RTC model are original MiniBread
+implementations, and the authored scene is original synthetic data. Where
+sources disagree (the cartridge magic, the keypad A/B/C order, the PRC_MODE
+enable bits, the tile bit-order wording, the EEPROM page size and the frame
+cycle count), `include/minibread/profile.h` declares one value and records
+the conflict; every such value is a declared profile assumption, not a
+hardware-verified fact.
+
+`fixtures/play_scene.asm` is the reviewed documentation of record for the
+authored scene: every byte, address, mnemonic, planted-variant offset and
+declared cycle value. The `MBSV` save container is a project file format, not
+a hardware format; its layout and validation order are documented in
+`include/minibread/save.h`.
+
 ## Behavior and structure review
 
 PokeMini and SameBoy were read for behavior and structure only. No code was
@@ -26,7 +58,10 @@ without a documented license and provenance review.
 
 Every fixture in `fixtures/` is original, synthetic and redistributable. The
 images were authored for MiniBread and contain no proprietary firmware,
-retail cartridge image or owner save. `fixtures/reset_witness_bytes.c` is a
-byte-for-byte mirror of the tracked binaries, and `fixtures/reset_witness.asm`
-is the reviewed documentation of record for every byte, address, mnemonic and
-cycle.
+retail cartridge image or owner save. `fixtures/reset_witness_bytes.c` and
+`fixtures/play_scene_bytes.c` are byte-for-byte mirrors of the tracked
+binaries. `fixtures/reset_witness.asm` and `fixtures/play_scene.asm` are the
+reviewed documentation of record for every byte, address, mnemonic and cycle.
+The four `fixtures/planted_*.min` images are `play_scene.min` with exactly one
+documented subsystem byte changed, and `fixtures/malformed_save.bin` is an
+original bad-magic container used to prove bounded refusal.
