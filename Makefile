@@ -33,7 +33,7 @@ $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/display.c -o $@
 
-$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/display.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
 
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)

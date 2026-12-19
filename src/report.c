@@ -30,7 +30,7 @@ const char *mb_report_reason_name(mb_stop_reason reason)
     return "unknown";
 }
 
-static const char *status_name(const mb_machine *m)
+const char *mb_report_status_name(const mb_machine *m)
 {
     if (m->fault.reason == MB_STOP_MARKER_REACHED) {
         if (m->bus.marker_written &&
@@ -52,10 +52,15 @@ void mb_report_human(const mb_machine *m, FILE *out)
     const mb_registers *r = &f->regs;
     size_t i;
 
-    fprintf(out, "status: %s\n", status_name(m));
+    fprintf(out, "status: %s\n", mb_report_status_name(m));
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
     fprintf(out, "pc: 0x%04X\n", (unsigned)f->instr_pc);
     fprintf(out, "cycles: %" PRIu64 "\n", f->cycles);
+    fprintf(out, "frames: %u\n", (unsigned)m->frame_index);
+    fprintf(out, "display: lit_pixels=%lu width=%u height=%u\n",
+            (unsigned long)mb_display_lit_pixels(&m->display),
+            (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
+    fprintf(out, "rtc: %u\n", (unsigned)m->rtc_seconds);
 
     if (m->bus.marker_written) {
         fprintf(out, "marker: 0x%04X = 0x%02X\n",
@@ -104,12 +109,19 @@ void mb_report_json(const mb_machine *m, FILE *out)
 
     fprintf(out, "{\n");
     fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
-    fprintf(out, "  \"status\": \"%s\",\n", status_name(m));
+    fprintf(out, "  \"status\": \"%s\",\n", mb_report_status_name(m));
     fprintf(out, "  \"reason\": \"%s\",\n",
             mb_report_reason_name(f->reason));
     fprintf(out, "  \"instr_pc\": %u,\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"instr_pc_hex\": \"0x%04X\",\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);
+    fprintf(out, "  \"frames\": %u,\n", (unsigned)m->frame_index);
+    fprintf(out,
+            "  \"display\": {\"lit_pixels\": %lu, \"width\": %u, "
+            "\"height\": %u},\n",
+            (unsigned long)mb_display_lit_pixels(&m->display),
+            (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
+    fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc_seconds);
 
     if (m->bus.marker_written) {
         fprintf(out,

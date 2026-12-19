@@ -1,15 +1,17 @@
 /*
  * Report validator.
  *
- * With no arguments it formats a constructed pass state and constructed fault
+ * With no arguments it formats constructed pass, frames_elapsed and fault
  * states through mb_report_json, reads each document back and asserts the
  * fixed schema and fields.
  *
  * With arguments it reads a document produced by the runner:
  *   test_report <json-file> pass|fault|check_failure [reason]
  *               [--address N] [--min-cycles N]
+ *   test_report <json-file> frames [--frames N] [--lit-pixels N]
  * It exits nonzero on a missing or wrong field. Plans 01-04 and 01-05 pass the
- * exact reason and address for every fault case.
+ * exact reason and address for every fault case; the frames mode validates a
+ * frame-limited run's schema-2 fields.
  */
 
 #include <errno.h>
@@ -156,6 +158,10 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key(json, "opcode") != NULL);
     TEST_ASSERT_EQ(0, json_string(json, "opcode_hex", opcode_hex,
                                   sizeof(opcode_hex)));
+    /* Schema 2: every document carries the frame count and the display object. */
+    TEST_ASSERT_TRUE(find_key(json, "frames") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "display") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "lit_pixels") != NULL);
     return 0;
 }
 
@@ -233,6 +239,30 @@ static int assert_fault(const char *json, const char *expect_reason,
     return 0;
 }
 
+static int assert_frames(const char *json, int have_frames,
+                         long long expect_frames, int have_lit,
+                         long long expect_lit)
+{
+    char reason[64];
+    long long frames = -1;
+    long long lit = -1;
+
+    if (assert_common(json, "pass") != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
+    TEST_ASSERT_TRUE(strcmp(reason, "frames_elapsed") == 0);
+    TEST_ASSERT_EQ(0, json_int(json, "frames", &frames));
+    if (have_frames) {
+        TEST_ASSERT_EQ(expect_frames, frames);
+    }
+    TEST_ASSERT_EQ(0, json_int(json, "lit_pixels", &lit));
+    if (have_lit) {
+        TEST_ASSERT_EQ(expect_lit, lit);
+    }
+    return 0;
+}
+
 static int constructed_pass(void)
 {
     mb_machine m;
@@ -250,6 +280,8 @@ static int constructed_pass(void)
     m.bus.marker_addr = MB_CART_MARKER_ADDR;
     m.bus.marker_value = MB_CART_MARKER_VALUE;
     m.bus.marker_written = true;
+    /* A constructed display with two lit bits keeps the object non-trivial. */
+    m.display.logical[0] = 0xC0u;
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
@@ -261,6 +293,33 @@ static int constructed_pass(void)
     }
     fclose(file);
     return assert_pass(json);
+}
+
+static int constructed_frames(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.fault.instr_pc = 0x21DAu;
+    m.fault.cycles = 111112u;
+    m.fault.regs.a = 0x01u;
+    m.frame_index = 2u;
+    /* Two set bits in the logical framebuffer: pixels (0,0) and (1,0). */
+    m.display.logical[0] = 0xC0u;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed frames document\n");
+        return 1;
+    }
+    fclose(file);
+    return assert_frames(json, 1, 2, 1, 2);
 }
 
 static int constructed_unsupported(void)
@@ -329,7 +388,9 @@ static void usage(const char *program)
 {
     fprintf(stderr,
             "Usage: %s <json-file> pass|fault|check_failure [reason] "
-            "[--address N] [--min-cycles N]\n", program);
+            "[--address N] [--min-cycles N]\n"
+            "       %s <json-file> frames [--frames N] [--lit-pixels N]\n",
+            program, program);
 }
 
 int main(int argc, char **argv)
@@ -341,19 +402,25 @@ int main(int argc, char **argv)
     long long min_cycles = 0;
     int have_address = 0;
     int have_min_cycles = 0;
+    long long expect_frames = 0;
+    long long expect_lit = 0;
+    int have_frames = 0;
+    int have_lit = 0;
     int i;
 
     if (argc == 1) {
         int failures = 0;
 
         failures += constructed_pass();
+        failures += constructed_frames();
         failures += constructed_unsupported();
         failures += constructed_illegal();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;
         }
-        printf("PASS: report schema and fields for pass and fault documents\n");
+        printf("PASS: report schema and fields for pass, frames and fault "
+               "documents\n");
         return 0;
     }
 
@@ -378,6 +445,20 @@ int main(int argc, char **argv)
             }
             min_cycles = strtoll(argv[++i], NULL, 0);
             have_min_cycles = 1;
+        } else if (strcmp(argv[i], "--frames") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_frames = strtoll(argv[++i], NULL, 10);
+            have_frames = 1;
+        } else if (strcmp(argv[i], "--lit-pixels") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_lit = strtoll(argv[++i], NULL, 10);
+            have_lit = 1;
         } else if (reason == NULL && argv[i][0] != '-') {
             reason = argv[i];
         } else {
@@ -393,6 +474,10 @@ int main(int argc, char **argv)
 
     if (strcmp(mode, "pass") == 0) {
         return assert_pass(json);
+    }
+    if (strcmp(mode, "frames") == 0) {
+        return assert_frames(json, have_frames, expect_frames, have_lit,
+                             expect_lit);
     }
     if (strcmp(mode, "check_failure") == 0) {
         return assert_check_failure(json);

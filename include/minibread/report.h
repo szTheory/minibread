@@ -10,11 +10,15 @@
  *
  * The JSON schema version is part of the stable document. Reason codes are a
  * closed set of fixed strings: marker_reached, unsupported_opcode,
- * illegal_access and cycle_budget_exhausted. Status is one of pass,
- * check_failure or fault. Exit codes are 0 pass, 1 check failure, 2 usage
- * error and 3 first-fault stop; the runner maps them exactly once.
+ * illegal_access, cycle_budget_exhausted and frames_elapsed. Status is one of
+ * pass, check_failure or fault, classified in exactly one function. Exit
+ * codes are 0 pass, 1 check failure, 2 usage error and 3 first-fault stop;
+ * the runner maps them exactly once.
+ *
+ * Schema 2 adds the top-level "frames" counter and the "display" object
+ * (lit_pixels, width, height), and the injected "rtc" seconds value.
  */
-#define MB_JSON_SCHEMA_VERSION 1
+#define MB_JSON_SCHEMA_VERSION 2
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1
@@ -23,6 +27,14 @@
 
 /* Fixed string for a stop reason; never NULL. */
 const char *mb_report_reason_name(mb_stop_reason reason);
+
+/*
+ * The single authority for pass/check-failure/fault classification. A
+ * marker_reached stop is "pass" only when the declared marker value latched;
+ * frames_elapsed is a success stop; every other reason is "fault". Never
+ * NULL. The runner maps these three strings to exit codes exactly once.
+ */
+const char *mb_report_status_name(const mb_machine *m);
 
 /* Line-oriented human report with one field per line. */
 void mb_report_human(const mb_machine *m, FILE *out);
