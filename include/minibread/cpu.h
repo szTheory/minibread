@@ -43,6 +43,28 @@ typedef struct {
     uint64_t cycles;
 } mb_cpu;
 
+/*
+ * Register snapshot captured with a stop. It mirrors the reporting contract
+ * (BOOT-02): every register the report names, including both bank values.
+ */
+typedef struct {
+    uint8_t a;
+    uint8_t b;
+    uint8_t l;
+    uint8_t h;
+    uint16_t ix;
+    uint16_t iy;
+    uint16_t sp;
+    uint8_t br;
+    uint8_t sc;
+    uint8_t cc;
+    uint8_t nb;
+    uint8_t cb;
+    uint8_t ep;
+    uint8_t xp;
+    uint8_t yp;
+} mb_registers;
+
 typedef struct {
     mb_stop_reason reason;
     uint16_t instr_pc;
@@ -50,6 +72,8 @@ typedef struct {
     uint8_t opcode_len;
     uint32_t address;
     bool has_address;
+    uint64_t cycles;      /* cycles accumulated when the stop was recorded */
+    mb_registers regs;    /* CPU registers at the stop */
 } mb_fault;
 
 /*

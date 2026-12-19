@@ -3,6 +3,28 @@
 
 #include <string.h>
 
+/* Copy the stop context (cycles and register snapshot) into the fault. */
+static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
+{
+    fault->instr_pc = instr_pc;
+    fault->cycles = cpu->cycles;
+    fault->regs.a = cpu->a;
+    fault->regs.b = cpu->b;
+    fault->regs.l = cpu->l;
+    fault->regs.h = cpu->h;
+    fault->regs.ix = cpu->ix;
+    fault->regs.iy = cpu->iy;
+    fault->regs.sp = cpu->sp;
+    fault->regs.br = cpu->br;
+    fault->regs.sc = cpu->sc;
+    fault->regs.cc = cpu->cc;
+    fault->regs.nb = cpu->nb;
+    fault->regs.cb = cpu->cb;
+    fault->regs.ep = cpu->ep;
+    fault->regs.xp = cpu->xp;
+    fault->regs.yp = cpu->yp;
+}
+
 void mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
 {
     memset(m, 0, sizeof(*m));
@@ -47,7 +69,7 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         if (m->cpu.cycles >= m->budget) {
             memset(&m->fault, 0, sizeof(m->fault));
             m->fault.reason = MB_STOP_CYCLE_BUDGET_EXHAUSTED;
-            m->fault.instr_pc = m->cpu.pc;
+            fill_context(&m->fault, &m->cpu, m->cpu.pc);
             return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
         }
 
@@ -60,13 +82,13 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             m->marker_written = true;
             memset(&m->fault, 0, sizeof(m->fault));
             m->fault.reason = MB_STOP_MARKER_REACHED;
-            m->fault.instr_pc = m->instr_pc;
+            fill_context(&m->fault, &m->cpu, m->instr_pc);
             return MB_STOP_MARKER_REACHED;
         }
 
         if (reason != MB_STOP_NONE) {
             m->fault = fault;
-            m->fault.instr_pc = m->instr_pc;
+            fill_context(&m->fault, &m->cpu, m->instr_pc);
             return reason;
         }
     }

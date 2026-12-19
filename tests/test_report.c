@@ -1,0 +1,408 @@
+/*
+ * Report validator.
+ *
+ * With no arguments it formats a constructed pass state and constructed fault
+ * states through mb_report_json, reads each document back and asserts the
+ * fixed schema and fields.
+ *
+ * With arguments it reads a document produced by the runner:
+ *   test_report <json-file> pass|fault|check_failure [reason]
+ *               [--address N] [--min-cycles N]
+ * It exits nonzero on a missing or wrong field. Plans 01-04 and 01-05 pass the
+ * exact reason and address for every fault case.
+ */
+
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "minibread/machine.h"
+#include "minibread/profile.h"
+#include "minibread/report.h"
+#include "test.h"
+
+/* Return the value position for "key": ... or NULL. */
+static const char *find_key(const char *json, const char *key)
+{
+    char pattern[64];
+    size_t n = strlen(key);
+    const char *p;
+
+    if (n + 3u > sizeof(pattern)) {
+        return NULL;
+    }
+    pattern[0] = '"';
+    memcpy(pattern + 1, key, n);
+    pattern[n + 1] = '"';
+    pattern[n + 2] = '\0';
+
+    p = strstr(json, pattern);
+    if (p == NULL) {
+        return NULL;
+    }
+    p += n + 2u;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        p++;
+    }
+    if (*p != ':') {
+        return NULL;
+    }
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        p++;
+    }
+    return p;
+}
+
+static int json_int(const char *json, const char *key, long long *out)
+{
+    const char *p = find_key(json, key);
+    char *end = NULL;
+    long long value;
+
+    if (p == NULL) {
+        return -1;
+    }
+    errno = 0;
+    value = strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE) {
+        return -1;
+    }
+    *out = value;
+    return 0;
+}
+
+static int json_string(const char *json, const char *key, char *out,
+                       size_t capacity)
+{
+    const char *p = find_key(json, key);
+    size_t len = 0u;
+
+    if (p == NULL || *p != '"') {
+        return -1;
+    }
+    p++;
+    while (*p != '\0' && *p != '"') {
+        if (len + 1u >= capacity) {
+            return -1;
+        }
+        out[len++] = *p++;
+    }
+    if (*p != '"') {
+        return -1;
+    }
+    out[len] = '\0';
+    return 0;
+}
+
+static int read_document(FILE *file, char *buffer, size_t capacity)
+{
+    size_t count;
+
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        return -1;
+    }
+    count = fread(buffer, 1u, capacity - 1u, file);
+    if (ferror(file) != 0) {
+        return -1;
+    }
+    buffer[count] = '\0';
+    return 0;
+}
+
+static int read_path(const char *path, char *buffer, size_t capacity)
+{
+    FILE *file = fopen(path, "rb");
+    size_t count;
+
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    count = fread(buffer, 1u, capacity - 1u, file);
+    if (ferror(file) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read %s\n", path);
+        return 1;
+    }
+    buffer[count] = '\0';
+    fclose(file);
+    return 0;
+}
+
+static int assert_common(const char *json, const char *expect_status)
+{
+    char status[32];
+    char opcode_hex[64];
+    long long schema = -1;
+    long long cycles = -1;
+    long long bank = -1;
+    long long a = -1;
+    long long sp = -1;
+
+    TEST_ASSERT_EQ(0, json_int(json, "schema", &schema));
+    TEST_ASSERT_EQ(MB_JSON_SCHEMA_VERSION, schema);
+    TEST_ASSERT_EQ(0, json_string(json, "status", status, sizeof(status)));
+    TEST_ASSERT_TRUE(strcmp(status, expect_status) == 0);
+    TEST_ASSERT_EQ(0, json_int(json, "cycles", &cycles));
+    TEST_ASSERT_TRUE(cycles >= 0);
+    TEST_ASSERT_EQ(0, json_int(json, "bank", &bank));
+    TEST_ASSERT_TRUE(find_key(json, "registers") != NULL);
+    TEST_ASSERT_EQ(0, json_int(json, "a", &a));
+    TEST_ASSERT_EQ(0, json_int(json, "sp", &sp));
+    TEST_ASSERT_TRUE(find_key(json, "opcode") != NULL);
+    TEST_ASSERT_EQ(0, json_string(json, "opcode_hex", opcode_hex,
+                                  sizeof(opcode_hex)));
+    return 0;
+}
+
+static int assert_pass(const char *json)
+{
+    char reason[64];
+    long long cycles = -1;
+    long long address = -1;
+    long long value = -1;
+
+    if (assert_common(json, "pass") != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
+    TEST_ASSERT_TRUE(strcmp(reason, "marker_reached") == 0);
+    TEST_ASSERT_EQ(0, json_int(json, "cycles", &cycles));
+    TEST_ASSERT_EQ(44, cycles);
+    TEST_ASSERT_TRUE(find_key(json, "marker") != NULL);
+    TEST_ASSERT_EQ(0, json_int(json, "address", &address));
+    TEST_ASSERT_EQ(MB_CART_MARKER_ADDR, address);
+    TEST_ASSERT_EQ(0, json_int(json, "value", &value));
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, value);
+    return 0;
+}
+
+static int assert_check_failure(const char *json)
+{
+    char reason[64];
+    long long value = -1;
+
+    if (assert_common(json, "check_failure") != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
+    TEST_ASSERT_TRUE(strcmp(reason, "marker_reached") == 0);
+    TEST_ASSERT_TRUE(find_key(json, "marker") != NULL);
+    TEST_ASSERT_EQ(0, json_int(json, "value", &value));
+    TEST_ASSERT_TRUE(value != MB_CART_MARKER_VALUE);
+    return 0;
+}
+
+static int assert_fault(const char *json, const char *expect_reason,
+                        int have_address, long long expect_address,
+                        int have_min_cycles, long long min_cycles)
+{
+    char reason[64];
+    char opcode_hex[64];
+    long long cycles = -1;
+    long long address = -1;
+
+    if (assert_common(json, "fault") != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
+    if (expect_reason != NULL) {
+        TEST_ASSERT_TRUE(strcmp(reason, expect_reason) == 0);
+    }
+    TEST_ASSERT_TRUE(strcmp(reason, "marker_reached") != 0);
+    TEST_ASSERT_EQ(0, json_int(json, "cycles", &cycles));
+    if (have_min_cycles) {
+        TEST_ASSERT_TRUE(cycles >= min_cycles);
+    }
+    if (strcmp(reason, "unsupported_opcode") == 0) {
+        TEST_ASSERT_EQ(0, json_string(json, "opcode_hex", opcode_hex,
+                                      sizeof(opcode_hex)));
+        TEST_ASSERT_TRUE(opcode_hex[0] != '\0');
+    }
+    if (strcmp(reason, "illegal_access") == 0) {
+        TEST_ASSERT_TRUE(find_key(json, "address") != NULL);
+    }
+    if (have_address) {
+        TEST_ASSERT_EQ(0, json_int(json, "address", &address));
+        TEST_ASSERT_EQ(expect_address, address);
+    }
+    return 0;
+}
+
+static int constructed_pass(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_MARKER_REACHED;
+    m.fault.instr_pc = 0x21D6u;
+    m.fault.cycles = 44u;
+    m.fault.regs.a = 0xA5u;
+    m.fault.regs.sp = 0x2000u;
+    m.fault.regs.br = 0x21u;
+    m.fault.regs.sc = 0xC0u;
+    m.bus.marker_addr = MB_CART_MARKER_ADDR;
+    m.bus.marker_value = MB_CART_MARKER_VALUE;
+    m.bus.marker_written = true;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed pass document\n");
+        return 1;
+    }
+    fclose(file);
+    return assert_pass(json);
+}
+
+static int constructed_unsupported(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_UNSUPPORTED_OPCODE;
+    m.fault.instr_pc = 0x1000u;
+    m.fault.cycles = 7u;
+    m.fault.opcode[0] = 0xFEu;
+    m.fault.opcode_len = 1u;
+    m.fault.regs.a = 0x11u;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed fault document\n");
+        return 1;
+    }
+    fclose(file);
+
+    if (assert_fault(json, "unsupported_opcode", 0, 0, 0, 0) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(json, "\"opcode_hex\": \"0xFE\"") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "address") == NULL);
+    return 0;
+}
+
+static int constructed_illegal(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_ILLEGAL_ACCESS;
+    m.fault.instr_pc = 0x5000u;
+    m.fault.cycles = 3u;
+    m.fault.address = 0x5000u;
+    m.fault.has_address = true;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed illegal-access document\n");
+        return 1;
+    }
+    fclose(file);
+
+    if (assert_fault(json, "illegal_access", 1, 0x5000, 0, 0) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(json, "\"marker\": null") != NULL);
+    return 0;
+}
+
+static void usage(const char *program)
+{
+    fprintf(stderr,
+            "Usage: %s <json-file> pass|fault|check_failure [reason] "
+            "[--address N] [--min-cycles N]\n", program);
+}
+
+int main(int argc, char **argv)
+{
+    char json[8192];
+    const char *mode;
+    const char *reason = NULL;
+    long long expect_address = 0;
+    long long min_cycles = 0;
+    int have_address = 0;
+    int have_min_cycles = 0;
+    int i;
+
+    if (argc == 1) {
+        int failures = 0;
+
+        failures += constructed_pass();
+        failures += constructed_unsupported();
+        failures += constructed_illegal();
+        if (failures != 0) {
+            fprintf(stderr, "FAIL: constructed report validation\n");
+            return 1;
+        }
+        printf("PASS: report schema and fields for pass and fault documents\n");
+        return 0;
+    }
+
+    if (argc < 3) {
+        usage(argv[0]);
+        return 2;
+    }
+
+    mode = argv[2];
+    for (i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "--address") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_address = strtoll(argv[++i], NULL, 0);
+            have_address = 1;
+        } else if (strcmp(argv[i], "--min-cycles") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            min_cycles = strtoll(argv[++i], NULL, 0);
+            have_min_cycles = 1;
+        } else if (reason == NULL && argv[i][0] != '-') {
+            reason = argv[i];
+        } else {
+            fprintf(stderr, "FAIL: unknown argument %s\n", argv[i]);
+            usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (read_path(argv[1], json, sizeof(json)) != 0) {
+        return 1;
+    }
+
+    if (strcmp(mode, "pass") == 0) {
+        return assert_pass(json);
+    }
+    if (strcmp(mode, "check_failure") == 0) {
+        return assert_check_failure(json);
+    }
+    if (strcmp(mode, "fault") == 0) {
+        return assert_fault(json, reason, have_address, expect_address,
+                            have_min_cycles, min_cycles);
+    }
+
+    fprintf(stderr, "FAIL: unknown mode %s\n", mode);
+    usage(argv[0]);
+    return 2;
+}

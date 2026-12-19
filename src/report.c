@@ -1,0 +1,152 @@
+#include "minibread/report.h"
+
+#include <inttypes.h>
+#include <stddef.h>
+
+#include "minibread/profile.h"
+
+/*
+ * Report formatting. Every value is a fixed reason string, a number or a
+ * caller-owned path passed as an argument; nothing from an input file is
+ * used as a format string.
+ */
+
+const char *mb_report_reason_name(mb_stop_reason reason)
+{
+    switch (reason) {
+    case MB_STOP_NONE:
+        return "none";
+    case MB_STOP_MARKER_REACHED:
+        return "marker_reached";
+    case MB_STOP_UNSUPPORTED_OPCODE:
+        return "unsupported_opcode";
+    case MB_STOP_ILLEGAL_ACCESS:
+        return "illegal_access";
+    case MB_STOP_CYCLE_BUDGET_EXHAUSTED:
+        return "cycle_budget_exhausted";
+    }
+    return "unknown";
+}
+
+static const char *status_name(const mb_machine *m)
+{
+    if (m->fault.reason == MB_STOP_MARKER_REACHED) {
+        if (m->bus.marker_written &&
+            m->bus.marker_value == MB_CART_MARKER_VALUE) {
+            return "pass";
+        }
+        return "check_failure";
+    }
+    return "fault";
+}
+
+void mb_report_human(const mb_machine *m, FILE *out)
+{
+    const mb_fault *f = &m->fault;
+    const mb_registers *r = &f->regs;
+    size_t i;
+
+    fprintf(out, "status: %s\n", status_name(m));
+    fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
+    fprintf(out, "pc: 0x%04X\n", (unsigned)f->instr_pc);
+    fprintf(out, "cycles: %" PRIu64 "\n", f->cycles);
+
+    if (m->bus.marker_written) {
+        fprintf(out, "marker: 0x%04X = 0x%02X\n",
+                (unsigned)m->bus.marker_addr, (unsigned)m->bus.marker_value);
+    }
+
+    fprintf(out,
+            "registers: a=0x%02X b=0x%02X l=0x%02X h=0x%02X "
+            "ix=0x%04X iy=0x%04X sp=0x%04X br=0x%02X "
+            "sc=0x%02X cc=0x%02X nb=0x%02X cb=0x%02X "
+            "ep=0x%02X xp=0x%02X yp=0x%02X\n",
+            (unsigned)r->a, (unsigned)r->b, (unsigned)r->l, (unsigned)r->h,
+            (unsigned)r->ix, (unsigned)r->iy, (unsigned)r->sp,
+            (unsigned)r->br, (unsigned)r->sc, (unsigned)r->cc,
+            (unsigned)r->nb, (unsigned)r->cb, (unsigned)r->ep,
+            (unsigned)r->xp, (unsigned)r->yp);
+    fprintf(out, "bank: 0x%02X\n", (unsigned)r->cb);
+
+    if (f->opcode_len > 0u) {
+        size_t len = (size_t)f->opcode_len;
+        if (len > 2u) {
+            len = 2u;
+        }
+        fprintf(out, "opcode:");
+        for (i = 0u; i < len; i++) {
+            fprintf(out, " 0x%02X", (unsigned)f->opcode[i]);
+        }
+        fprintf(out, "\n");
+    }
+
+    if (f->has_address) {
+        fprintf(out, "address: 0x%04X\n", (unsigned)f->address);
+    }
+}
+
+void mb_report_json(const mb_machine *m, FILE *out)
+{
+    const mb_fault *f = &m->fault;
+    const mb_registers *r = &f->regs;
+    size_t i;
+    size_t len = (size_t)f->opcode_len;
+
+    if (len > 2u) {
+        len = 2u;
+    }
+
+    fprintf(out, "{\n");
+    fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
+    fprintf(out, "  \"status\": \"%s\",\n", status_name(m));
+    fprintf(out, "  \"reason\": \"%s\",\n",
+            mb_report_reason_name(f->reason));
+    fprintf(out, "  \"instr_pc\": %u,\n", (unsigned)f->instr_pc);
+    fprintf(out, "  \"instr_pc_hex\": \"0x%04X\",\n", (unsigned)f->instr_pc);
+    fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);
+
+    if (m->bus.marker_written) {
+        fprintf(out,
+                "  \"marker\": {\"address\": %u, \"address_hex\": \"0x%04X\", "
+                "\"value\": %u},\n",
+                (unsigned)m->bus.marker_addr, (unsigned)m->bus.marker_addr,
+                (unsigned)m->bus.marker_value);
+    } else {
+        fprintf(out, "  \"marker\": null,\n");
+    }
+
+    fprintf(out, "  \"registers\": {\n");
+    fprintf(out, "    \"a\": %u, \"b\": %u, \"l\": %u, \"h\": %u,\n",
+            (unsigned)r->a, (unsigned)r->b, (unsigned)r->l, (unsigned)r->h);
+    fprintf(out, "    \"ix\": %u, \"iy\": %u, \"sp\": %u, \"br\": %u,\n",
+            (unsigned)r->ix, (unsigned)r->iy, (unsigned)r->sp,
+            (unsigned)r->br);
+    fprintf(out, "    \"sc\": %u, \"cc\": %u, \"nb\": %u, \"cb\": %u,\n",
+            (unsigned)r->sc, (unsigned)r->cc, (unsigned)r->nb,
+            (unsigned)r->cb);
+    fprintf(out, "    \"ep\": %u, \"xp\": %u, \"yp\": %u\n",
+            (unsigned)r->ep, (unsigned)r->xp, (unsigned)r->yp);
+    fprintf(out, "  },\n");
+    fprintf(out, "  \"bank\": %u,\n", (unsigned)r->cb);
+
+    fprintf(out, "  \"opcode\": [");
+    for (i = 0u; i < len; i++) {
+        fprintf(out, "%s%u", (i == 0u) ? "" : ", ",
+                (unsigned)f->opcode[i]);
+    }
+    fprintf(out, "],\n");
+
+    fprintf(out, "  \"opcode_hex\": \"");
+    for (i = 0u; i < len; i++) {
+        fprintf(out, "%s0x%02X", (i == 0u) ? "" : " ",
+                (unsigned)f->opcode[i]);
+    }
+    fprintf(out, "\"");
+
+    if (f->has_address) {
+        fprintf(out, ",\n  \"address\": %u,\n  \"address_hex\": \"0x%04X\"",
+                (unsigned)f->address, (unsigned)f->address);
+    }
+
+    fprintf(out, "\n}\n");
+}

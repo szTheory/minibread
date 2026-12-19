@@ -5,7 +5,7 @@ CPPFLAGS = -Iinclude
 BUILD = build
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
-     $(BUILD)/test_cpu
+     $(BUILD)/test_cpu $(BUILD)/test_report
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -19,7 +19,10 @@ $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h includ
 $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/machine.c -o $@
 
-$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
+
+$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/main.c -o $@
 
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
@@ -34,8 +37,11 @@ $(BUILD)/test_reset.o: tests/test_reset.c tests/test.h include/minibread/machine
 $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_cpu.c -o $@
 
+$(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_report.c -o $@
+
 $(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                    $(BUILD)/main.o
+                    $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 $(BUILD)/test_tracer: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
@@ -50,13 +56,19 @@ $(BUILD)/test_cpu: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                    $(BUILD)/reset_witness_bytes.o $(BUILD)/test_cpu.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_report: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
+                      $(BUILD)/report.o $(BUILD)/test_report.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
-test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu
+test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
+           $(BUILD)/test_report
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
+	./$(BUILD)/test_report
 
 check: test-unit
 
