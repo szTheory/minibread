@@ -11,13 +11,17 @@
 static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
+                 "[--frames N] [--frame-out PATH] [--rtc SECONDS] "
                  "[--json] [--help]\n", program);
-    fprintf(out, "  --bios PATH  BIOS image (default fixtures/bios_reset_witness.bin)\n");
-    fprintf(out, "  --cart PATH  cartridge image (default fixtures/reset_witness.min)\n");
-    fprintf(out, "  --cycles N   cycle budget (default %u)\n",
+    fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
+    fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
+    fprintf(out, "  --cycles N      cycle budget (default %u)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
-    fprintf(out, "  --json       emit the fixed-schema JSON report\n");
-    fprintf(out, "  --help       show this help\n");
+    fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
+    fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a P6 PPM\n");
+    fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
+    fprintf(out, "  --json          emit the fixed-schema JSON report\n");
+    fprintf(out, "  --help          show this help\n");
 }
 
 /*
@@ -86,31 +90,80 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
     return 0;
 }
 
-/* Map the finished run to an exit code exactly once. */
+/*
+ * Map the finished run to an exit code exactly once. The report module is the
+ * only classifier; the runner translates its three status strings.
+ */
 static int exit_code_for(const mb_machine *m)
 {
-    if (m->fault.reason == MB_STOP_MARKER_REACHED) {
-        if (m->bus.marker_written &&
-            m->bus.marker_value == MB_CART_MARKER_VALUE) {
-            return MB_EXIT_PASS;
-        }
-        return MB_EXIT_CHECK_FAILURE;
-    }
-    /* Reaching the declared frame limit is a success stop, not a fault. */
-    if (m->fault.reason == MB_STOP_FRAMES_ELAPSED) {
+    const char *status = mb_report_status_name(m);
+
+    if (strcmp(status, "pass") == 0) {
         return MB_EXIT_PASS;
     }
+    if (strcmp(status, "check_failure") == 0) {
+        return MB_EXIT_CHECK_FAILURE;
+    }
     return MB_EXIT_FAULT;
+}
+
+/*
+ * Write the logical framebuffer as a binary P6 PPM: the fixed 13-byte header
+ * "P6\n96 64\n255\n", then one RGB triple per pixel, top-to-bottom and
+ * left-to-right. A lit bit is white and a clear bit is black, so the file is
+ * exactly 13 + 96*64*3 = 18445 bytes. The path is a %s argument, never a
+ * format string.
+ */
+static int write_ppm(const char *path, const mb_display *display)
+{
+    FILE *file;
+    uint8_t row[MB_DISPLAY_WIDTH * 3u];
+    uint32_t x;
+    uint32_t y;
+
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open frame output %s\n", path);
+        return -1;
+    }
+    if (fputs("P6\n96 64\n255\n", file) == EOF) {
+        fprintf(stderr, "error: cannot write frame output %s\n", path);
+        fclose(file);
+        return -1;
+    }
+    for (y = 0u; y < MB_DISPLAY_HEIGHT; y++) {
+        for (x = 0u; x < MB_DISPLAY_WIDTH; x++) {
+            uint8_t value = mb_display_pixel(display, x, y) != 0u ? 255u : 0u;
+            row[x * 3u] = value;
+            row[x * 3u + 1u] = value;
+            row[x * 3u + 2u] = value;
+        }
+        if (fwrite(row, 1u, sizeof(row), file) != sizeof(row)) {
+            fprintf(stderr, "error: cannot write frame output %s\n", path);
+            fclose(file);
+            return -1;
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "error: cannot close frame output %s\n", path);
+        return -1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
     const char *bios_path = "fixtures/bios_reset_witness.bin";
     const char *cart_path = "fixtures/reset_witness.min";
+    const char *frame_out_path = NULL;
     uint64_t budget = MB_DEFAULT_CYCLE_BUDGET;
+    uint32_t frame_limit = 0u;
+    uint32_t rtc_seconds = 0u;
+    bool frames_limited = false;
+    bool have_rtc = false;
     bool json_output = false;
     uint8_t bios[MB_BIOS_SIZE];
-    uint8_t cart[MB_CART_SIZE];
+    uint8_t cart[MB_CART_MAX_SIZE];
     size_t bios_len = 0u;
     size_t cart_len = 0u;
     mb_machine machine;
@@ -163,6 +216,63 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             budget = (uint64_t)value;
+        } else if (strcmp(arg, "--frames") == 0) {
+            const char *text;
+            char *end = NULL;
+            unsigned long long value;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --frames requires a number\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            /*
+             * Base 10 only: a leading zero is not octal here, and a leading
+             * sign would wrap past the hard frame bound. Require a digit and
+             * reject 0 and any value wider than uint32_t.
+             */
+            if (text[0] < '0' || text[0] > '9') {
+                fprintf(stderr, "error: invalid --frames value\n");
+                return MB_EXIT_USAGE;
+            }
+            errno = 0;
+            value = strtoull(text, &end, 10);
+            if (end == text || *end != '\0' || errno == ERANGE ||
+                value == 0u || value > (unsigned long long)UINT32_MAX) {
+                fprintf(stderr, "error: invalid --frames value\n");
+                return MB_EXIT_USAGE;
+            }
+            frame_limit = (uint32_t)value;
+            frames_limited = true;
+        } else if (strcmp(arg, "--frame-out") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --frame-out requires a path\n");
+                return MB_EXIT_USAGE;
+            }
+            frame_out_path = argv[++i];
+        } else if (strcmp(arg, "--rtc") == 0) {
+            const char *text;
+            char *end = NULL;
+            unsigned long long value;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --rtc requires a number\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (text[0] < '0' || text[0] > '9') {
+                fprintf(stderr, "error: invalid --rtc value\n");
+                return MB_EXIT_USAGE;
+            }
+            errno = 0;
+            value = strtoull(text, &end, 10);
+            if (end == text || *end != '\0' || errno == ERANGE ||
+                value > 0xFFFFFFu) {
+                fprintf(stderr, "error: invalid --rtc value\n");
+                return MB_EXIT_USAGE;
+            }
+            rtc_seconds = (uint32_t)value;
+            have_rtc = true;
         } else {
             fprintf(stderr, "error: unknown argument %s\n", arg);
             usage(stderr, argv[0]);
@@ -177,19 +287,44 @@ int main(int argc, char **argv)
                    &bios_len) != 0) {
         return MB_EXIT_USAGE;
     }
-    if (load_image("cartridge", cart_path, cart, MB_CART_SIZE,
+    if (load_image("cartridge", cart_path, cart, MB_CART_MAX_SIZE,
                    MB_CART_MIN_SIZE, &cart_len) != 0) {
         return MB_EXIT_USAGE;
     }
 
-    if (!mb_machine_init(&machine, bios, cart)) {
+    if (!mb_machine_init_sized(&machine, bios, bios_len, cart, cart_len)) {
         fprintf(stderr, "error: cannot construct the machine\n");
         return MB_EXIT_USAGE;
     }
+
+    /*
+     * Inject the RTC start before reset: reset keeps the injected counter and
+     * re-arms the cycle-driven advance from the fresh cycle count.
+     */
+    if (have_rtc) {
+        mb_machine_set_rtc(&machine, rtc_seconds);
+    }
     mb_machine_reset(&machine);
+
     machine.budget = budget;
+    /*
+     * Reset clears the frame fields, so arm the frame limit afterwards. The
+     * budget and the frame limit stay independent: whichever is reached first
+     * stops the run. No audio frame cap applies without --audio-out.
+     */
+    if (frames_limited) {
+        machine.frames_limited = true;
+        machine.frame_limit = frame_limit;
+        machine.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    }
 
     (void)mb_machine_run(&machine);
+
+    if (frame_out_path != NULL) {
+        if (write_ppm(frame_out_path, &machine.display) != 0) {
+            return MB_EXIT_USAGE;
+        }
+    }
 
     if (json_output) {
         mb_report_json(&machine, stdout);
