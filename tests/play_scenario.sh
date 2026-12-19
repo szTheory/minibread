@@ -81,6 +81,20 @@ if run_expect "clean frame 12" 0 build/play_clean12.json \
     fi
 fi
 
+# --- Long frame run: --frames beyond the default cycle budget completes. ---
+# The default 1,000,000-cycle budget only covers ~17 frames; without --cycles
+# the runner must derive a budget from the frame limit.
+if run_expect "long frame run" 0 build/play_frames60.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 60 --json; then
+    if build/test_report build/play_frames60.json frames --frames 60 \
+            --lit-pixels 2 --eeprom-readback 165; then
+        pass "long frame run (--frames 60 derives a budget and reaches frame 60)"
+    else
+        fail "long frame run: report validation failed"
+    fi
+fi
+
 # --- Determinism: two runs with separate artifacts are byte-identical. ---
 rm -f build/play_det_a.save build/play_det_b.save
 if run_expect "determinism run A" 0 build/play_det_a.json \

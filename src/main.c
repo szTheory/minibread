@@ -28,7 +28,8 @@ static void usage(FILE *out, const char *program)
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
-    fprintf(out, "  --cycles N      cycle budget (default %u)\n",
+    fprintf(out, "  --cycles N      cycle budget (default %u, or derived "
+                 "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
     fprintf(out, "  --input PATH    replay a frame-to-button input script\n");
@@ -386,6 +387,7 @@ int main(int argc, char **argv)
     uint32_t frame_limit = 0u;
     uint32_t rtc_seconds = 0u;
     bool frames_limited = false;
+    bool have_cycles = false;
     bool have_rtc = false;
     bool json_output = false;
     uint8_t bios[MB_BIOS_SIZE];
@@ -442,6 +444,7 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             budget = (uint64_t)value;
+            have_cycles = true;
         } else if (strcmp(arg, "--frames") == 0) {
             const char *text;
             char *end = NULL;
@@ -539,6 +542,23 @@ int main(int argc, char **argv)
                     "error: --frames %u exceeds the %u-frame audio bound\n",
                     (unsigned)frame_limit, (unsigned)MB_AUDIO_MAX_FRAMES);
             return MB_EXIT_USAGE;
+        }
+    }
+
+    /*
+     * A frame-limited run must be able to reach its final frame. The default
+     * budget only covers about 17 declared frames, so when the caller sets
+     * --frames without --cycles, derive a budget that covers the request plus
+     * one frame of headroom. An explicit --cycles always wins, so a caller can
+     * still bound a frame run more tightly.
+     */
+    if (frames_limited && !have_cycles) {
+        uint64_t needed = (uint64_t)frame_limit *
+                              (uint64_t)MB_CYCLES_PER_FRAME +
+                          (uint64_t)MB_CYCLES_PER_FRAME;
+
+        if (needed > budget) {
+            budget = needed;
         }
     }
 

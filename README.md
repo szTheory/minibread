@@ -25,7 +25,9 @@ build/minibread [--bios PATH] [--cart PATH] [--cycles N] [--frames N]
 - `--bios PATH` loads a 4096-byte BIOS image (default
   `fixtures/bios_reset_witness.bin`).
 - `--cart PATH` loads a cartridge image (default `fixtures/reset_witness.min`).
-- `--cycles N` sets the cycle budget; the run stops when it is reached.
+- `--cycles N` sets the cycle budget; the run stops when it is reached. When
+  `--frames` is set without `--cycles`, the budget is derived from the frame
+  limit (with one frame of headroom) so a long frame run is not cut short.
 - `--frames N` stops after N declared frames as a success stop.
 - `--input PATH` replays a frame-to-button input script.
 - `--save PATH` loads the EEPROM payload before reset and stores it after a
