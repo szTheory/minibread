@@ -95,6 +95,20 @@ if run_expect "long frame run" 0 build/play_frames60.json \
     fi
 fi
 
+# --- Leading-zero --cycles is decimal, not octal (base 10 like --frames). ---
+# Base-0 parsing read 0800 as invalid octal and rejected it; base 10 must
+# accept it as 800 and stop at the cycle budget.
+if run_expect "cycles leading zero" 3 build/play_cycles_leading_zero.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --cycles 0800 --json; then
+    if build/test_report build/play_cycles_leading_zero.json fault \
+            cycle_budget_exhausted --min-cycles 800; then
+        pass "cycles leading zero (0800 parses as decimal 800, not rejected octal)"
+    else
+        fail "cycles leading zero: report validation failed"
+    fi
+fi
+
 # --- Determinism: two runs with separate artifacts are byte-identical. ---
 rm -f build/play_det_a.save build/play_det_b.save
 if run_expect "determinism run A" 0 build/play_det_a.json \

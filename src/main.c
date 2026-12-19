@@ -438,7 +438,7 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             errno = 0;
-            value = strtoull(text, &end, 0);
+            value = strtoull(text, &end, 10);
             if (end == text || *end != '\0' || errno == ERANGE) {
                 fprintf(stderr, "error: invalid --cycles value\n");
                 return MB_EXIT_USAGE;
