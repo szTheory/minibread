@@ -16,8 +16,11 @@
  * the runner maps them exactly once.
  *
  * Schema 2 adds the top-level "frames" counter, the "display" object
- * (lit_pixels, width, height), the injected "rtc" seconds value and the
- * "audio" object (samples, rate, peak, clipped).
+ * (lit_pixels, width, height), the injected "rtc" seconds value, the
+ * "audio" object (samples, rate, peak, clipped) and the "eeprom" object
+ * (writes, reads, readback). readback is the decoded stored value (for
+ * example 0xA5), never the raw wire complement, and is null when no byte was
+ * read.
  */
 #define MB_JSON_SCHEMA_VERSION 2
 

@@ -162,6 +162,11 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key(json, "frames") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "display") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "lit_pixels") != NULL);
+    /* The eeprom object is always present; writes and reads are numbers. */
+    TEST_ASSERT_TRUE(find_key(json, "eeprom") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "writes") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "reads") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "readback") != NULL);
     return 0;
 }
 
@@ -243,7 +248,12 @@ static int assert_frames(const char *json, int have_frames,
                          long long expect_frames, int have_lit,
                          long long expect_lit, int have_audio_samples,
                          long long expect_audio_samples,
-                         int have_audio_peak, long long expect_audio_peak)
+                         int have_audio_peak, long long expect_audio_peak,
+                         int have_eeprom_writes,
+                         long long expect_eeprom_writes,
+                         int have_eeprom_reads, long long expect_eeprom_reads,
+                         int have_eeprom_readback,
+                         long long expect_eeprom_readback)
 {
     char reason[64];
     long long frames = -1;
@@ -251,6 +261,9 @@ static int assert_frames(const char *json, int have_frames,
     long long samples = -1;
     long long rate = -1;
     long long peak = -1;
+    long long writes = -1;
+    long long reads = -1;
+    long long readback = -1;
 
     if (assert_common(json, "pass") != 0) {
         return 1;
@@ -277,6 +290,21 @@ static int assert_frames(const char *json, int have_frames,
     }
     if (have_audio_peak) {
         TEST_ASSERT_EQ(expect_audio_peak, peak);
+    }
+    /* The eeprom object carries the write, read and decoded readback values. */
+    TEST_ASSERT_EQ(0, json_int(json, "writes", &writes));
+    TEST_ASSERT_EQ(0, json_int(json, "reads", &reads));
+    TEST_ASSERT_TRUE(writes >= 0);
+    TEST_ASSERT_TRUE(reads >= 0);
+    if (have_eeprom_writes) {
+        TEST_ASSERT_EQ(expect_eeprom_writes, writes);
+    }
+    if (have_eeprom_reads) {
+        TEST_ASSERT_EQ(expect_eeprom_reads, reads);
+    }
+    if (have_eeprom_readback) {
+        TEST_ASSERT_EQ(0, json_int(json, "readback", &readback));
+        TEST_ASSERT_EQ(expect_eeprom_readback, readback);
     }
     return 0;
 }
@@ -310,7 +338,12 @@ static int constructed_pass(void)
         return 1;
     }
     fclose(file);
-    return assert_pass(json);
+    if (assert_pass(json) != 0) {
+        return 1;
+    }
+    /* The constructed pass document performed no EEPROM read. */
+    TEST_ASSERT_TRUE(strstr(json, "\"readback\": null") != NULL);
+    return 0;
 }
 
 static int constructed_frames(void)
@@ -330,6 +363,11 @@ static int constructed_frames(void)
     /* A constructed frame-limited run also carries the audio properties. */
     m.audio.generated = 612u;
     m.audio.peak = 16384;
+    /* And one completed EEPROM write/read pair with its decoded readback. */
+    m.eeprom.writes = 1u;
+    m.eeprom.reads = 1u;
+    m.eeprom.last_read = 0xA5u;
+    m.eeprom.has_last_read = true;
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
@@ -340,7 +378,8 @@ static int constructed_frames(void)
         return 1;
     }
     fclose(file);
-    return assert_frames(json, 1, 2, 1, 2, 1, 612, 1, 16384);
+    return assert_frames(json, 1, 2, 1, 2, 1, 612, 1, 16384,
+                         1, 1, 1, 1, 1, 0xA5);
 }
 
 static int constructed_unsupported(void)
@@ -411,7 +450,8 @@ static void usage(const char *program)
             "Usage: %s <json-file> pass|fault|check_failure [reason] "
             "[--address N] [--min-cycles N]\n"
             "       %s <json-file> frames [--frames N] [--lit-pixels N] "
-            "[--audio-samples N] [--audio-peak N]\n",
+            "[--audio-samples N] [--audio-peak N] "
+            "[--eeprom-writes N] [--eeprom-reads N] [--eeprom-readback N]\n",
             program, program);
 }
 
@@ -428,10 +468,16 @@ int main(int argc, char **argv)
     long long expect_lit = 0;
     long long expect_audio_samples = 0;
     long long expect_audio_peak = 0;
+    long long expect_eeprom_writes = 0;
+    long long expect_eeprom_reads = 0;
+    long long expect_eeprom_readback = 0;
     int have_frames = 0;
     int have_lit = 0;
     int have_audio_samples = 0;
     int have_audio_peak = 0;
+    int have_eeprom_writes = 0;
+    int have_eeprom_reads = 0;
+    int have_eeprom_readback = 0;
     int i;
 
     if (argc == 1) {
@@ -499,6 +545,27 @@ int main(int argc, char **argv)
             }
             expect_audio_peak = strtoll(argv[++i], NULL, 10);
             have_audio_peak = 1;
+        } else if (strcmp(argv[i], "--eeprom-writes") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_eeprom_writes = strtoll(argv[++i], NULL, 10);
+            have_eeprom_writes = 1;
+        } else if (strcmp(argv[i], "--eeprom-reads") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_eeprom_reads = strtoll(argv[++i], NULL, 10);
+            have_eeprom_reads = 1;
+        } else if (strcmp(argv[i], "--eeprom-readback") == 0) {
+            if (i + 1 >= argc) {
+                usage(argv[0]);
+                return 2;
+            }
+            expect_eeprom_readback = strtoll(argv[++i], NULL, 10);
+            have_eeprom_readback = 1;
         } else if (reason == NULL && argv[i][0] != '-') {
             reason = argv[i];
         } else {
@@ -519,7 +586,10 @@ int main(int argc, char **argv)
         return assert_frames(json, have_frames, expect_frames, have_lit,
                              expect_lit, have_audio_samples,
                              expect_audio_samples, have_audio_peak,
-                             expect_audio_peak);
+                             expect_audio_peak, have_eeprom_writes,
+                             expect_eeprom_writes, have_eeprom_reads,
+                             expect_eeprom_reads, have_eeprom_readback,
+                             expect_eeprom_readback);
     }
     if (strcmp(mode, "check_failure") == 0) {
         return assert_check_failure(json);

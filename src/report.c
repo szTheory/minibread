@@ -64,6 +64,14 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "audio: samples=%u rate=%u peak=%d clipped=%s\n",
             (unsigned)m->audio.generated, (unsigned)MB_AUDIO_RATE,
             (int)m->audio.peak, m->audio.clipped ? "true" : "false");
+    if (m->eeprom.has_last_read) {
+        fprintf(out, "eeprom: writes=%u reads=%u readback=0x%02X\n",
+                (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads,
+                (unsigned)m->eeprom.last_read);
+    } else {
+        fprintf(out, "eeprom: writes=%u reads=%u readback=none\n",
+                (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads);
+    }
 
     if (m->bus.marker_written) {
         fprintf(out, "marker: 0x%04X = 0x%02X\n",
@@ -130,6 +138,19 @@ void mb_report_json(const mb_machine *m, FILE *out)
             "\"clipped\": %s},\n",
             (unsigned)m->audio.generated, (unsigned)MB_AUDIO_RATE,
             (int)m->audio.peak, m->audio.clipped ? "true" : "false");
+    /*
+     * Fixed eeprom object: "writes", "reads" and "readback". readback is the
+     * decoded stored value and is null when no byte was read.
+     */
+    fprintf(out, "  \"eeprom\": {\"writes\": %u, \"reads\": %u, "
+                 "\"readback\": ",
+            (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads);
+    if (m->eeprom.has_last_read) {
+        fprintf(out, "%u", (unsigned)m->eeprom.last_read);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, "},\n");
 
     if (m->bus.marker_written) {
         fprintf(out,

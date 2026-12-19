@@ -31,8 +31,8 @@
 #define MB_WITNESS_FIXTURE "fixtures/reset_witness.min"
 #define MB_PLAY_SCENE_FIXTURE "fixtures/play_scene.min"
 
-/* The authored tile scene is 512 bytes, twice the Phase 1 witness window. */
-#define MB_PLAY_SCENE_SIZE 512u
+/* The authored scene is 1024 bytes: header, EEPROM scene code and tiles. */
+#define MB_PLAY_SCENE_SIZE 1024u
 
 /* The byte-for-byte C mirror of both fixture images. */
 extern const size_t mb_fixture_bios_reset_witness_size;
@@ -128,9 +128,9 @@ static int test_fixture_mirrors(void){
 }
 
 /*
- * The authored 512-byte tile scene and its C mirror must not drift. The scene
- * is larger than the Phase 1 cartridge window, so it is loaded into a local
- * 512-byte buffer rather than the MB_CART_SIZE buffer. The marker cell at
+ * The authored 1024-byte scene and its C mirror must not drift. The scene is
+ * larger than the Phase 1 cartridge window, so it is loaded into a local
+ * 1024-byte buffer rather than the MB_CART_SIZE buffer. The marker cell at
  * cartridge offset 0xFF must stay clear: this scene is not the marker witness.
  */
 static int test_play_scene_mirror(void)
