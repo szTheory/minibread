@@ -42,7 +42,7 @@ int main(void)
 
     reason = mb_machine_run(&machine);
     CHECK(reason == MB_STOP_MARKER_REACHED);
-    CHECK(machine.marker_written);
+    CHECK(machine.bus.marker_written);
     CHECK(machine.bus.marker_addr == MB_CART_MARKER_ADDR);
     CHECK(machine.bus.marker_value == MB_CART_MARKER_VALUE);
     CHECK(machine.cpu.cycles == 44u);

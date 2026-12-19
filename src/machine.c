@@ -221,7 +221,6 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
 
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
-    m->marker_written = false;
     return true;
 }
 
@@ -269,7 +268,6 @@ void mb_machine_reset(mb_machine *m)
 
     memset(&m->fault, 0, sizeof(m->fault));
     m->instr_pc = entry;
-    m->marker_written = false;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;
 
@@ -326,6 +324,49 @@ void mb_machine_render_now(mb_machine *m)
     mb_display_render(&m->display, &m->bus, m->regs, render_tiles);
 }
 
+/*
+ * Declared frame tick order: the guest has just run for a frame of cycles, so
+ * the render sees the frame it produced. The frame counter, the RTC second and
+ * later input/audio all advance on this same boundary. Both mb_machine_run and
+ * mb_machine_step_frame call this one function, so the two consumers share a
+ * single frame timeline.
+ */
+static void frame_tick(mb_machine *m)
+{
+    mb_machine_render_now(m);
+
+    /*
+     * Generate the finished frame's samples from the registers the guest
+     * wrote, before the frame index advances. A count-only machine (no bound
+     * buffer) still advances the generated count.
+     */
+    mb_audio_generate(&m->audio, m->regs);
+
+    /*
+     * Advance the EEPROM's self-timed write window by the same frame of
+     * cycles, so a busy device becomes ready for the next poll.
+     */
+    mb_eeprom_tick(&m->eeprom, MB_CYCLES_PER_FRAME);
+
+    m->frame_index++;
+    m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
+    advance_frame_counter(m->regs);
+
+    /*
+     * Apply the events for the next frame and latch before the guest runs it.
+     * The render above shows the frame the guest just produced; that frame's
+     * input was latched at the previous boundary (frame 0 is applied during
+     * reset).
+     */
+    mb_input_apply(&m->input, m->frame_index);
+    mb_input_latch(&m->input);
+
+    if (m->rtc_enabled && m->cpu.cycles >= m->next_rtc_cycle) {
+        m->rtc_seconds = (m->rtc_seconds + 1u) & 0xFFFFFFu;
+        m->next_rtc_cycle += (uint64_t)MB_CYCLES_PER_SECOND;
+    }
+}
+
 mb_stop_reason mb_machine_run(mb_machine *m)
 {
     /* A fault recorded during reset (unreadable vector) stops the run first. */
@@ -372,7 +413,6 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         }
 
         if (m->bus.marker_written) {
-            m->marker_written = true;
             memset(&m->fault, 0, sizeof(m->fault));
             m->fault.reason = MB_STOP_MARKER_REACHED;
             fill_context(&m->fault, &m->cpu, m->instr_pc);
@@ -380,44 +420,12 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         }
 
         /*
-         * Declared frame tick order: the guest has just run for a frame of
-         * cycles, so the render sees the frame it produced. The frame
-         * counter, the RTC second and later input/audio all advance on this
-         * same boundary. The cycle budget above wins when it expires first.
+         * The run-level frame_limit guard stays here; frame_tick contains
+         * only the boundary body, so mb_machine_step_frame never inherits it.
+         * The cycle budget above wins when it expires first.
          */
         if (m->frames_limited && m->cpu.cycles >= m->next_frame_cycle) {
-            mb_machine_render_now(m);
-
-            /*
-             * Generate the finished frame's samples from the registers the
-             * guest wrote, before the frame index advances. A count-only
-             * machine (no bound buffer) still advances the generated count.
-             */
-            mb_audio_generate(&m->audio, m->regs);
-
-            /*
-             * Advance the EEPROM's self-timed write window by the same frame
-             * of cycles, so a busy device becomes ready for the next poll.
-             */
-            mb_eeprom_tick(&m->eeprom, MB_CYCLES_PER_FRAME);
-
-            m->frame_index++;
-            m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
-            advance_frame_counter(m->regs);
-
-            /*
-             * Apply the events for the next frame and latch before the guest
-             * runs it. The render above shows the frame the guest just
-             * produced; that frame's input was latched at the previous
-             * boundary (frame 0 is applied during reset).
-             */
-            mb_input_apply(&m->input, m->frame_index);
-            mb_input_latch(&m->input);
-
-            if (m->rtc_enabled && m->cpu.cycles >= m->next_rtc_cycle) {
-                m->rtc_seconds = (m->rtc_seconds + 1u) & 0xFFFFFFu;
-                m->next_rtc_cycle += (uint64_t)MB_CYCLES_PER_SECOND;
-            }
+            frame_tick(m);
 
             if (m->frame_index >= m->frame_limit) {
                 memset(&m->fault, 0, sizeof(m->fault));
@@ -427,4 +435,62 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             }
         }
     }
+}
+
+mb_stop_reason mb_machine_step_frame(mb_machine *m)
+{
+    /*
+     * Only a guest fault is sticky. The frame-complete and budget returns are
+     * non-sticky so a consumer can call this once per frontend frame without
+     * erasing real fault context or memset-ing the fault.
+     */
+    if (m->fault.reason == MB_STOP_UNSUPPORTED_OPCODE ||
+        m->fault.reason == MB_STOP_ILLEGAL_ACCESS) {
+        return m->fault.reason;
+    }
+    memset(&m->fault, 0, sizeof(m->fault));
+
+    /* mb_machine_reset leaves the boundary unarmed; arm it on first use. */
+    if (m->next_frame_cycle == 0u) {
+        m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    }
+
+    for (;;) {
+        mb_fault fault;
+        uint32_t cost = 0u;
+        mb_stop_reason reason;
+
+        if (m->cpu.cycles >= m->next_frame_cycle) {
+            frame_tick(m);
+            return MB_STOP_FRAMES_ELAPSED; /* one frame done; non-sticky */
+        }
+
+        if (m->cpu.cycles >= m->budget) {
+            memset(&m->fault, 0, sizeof(m->fault));
+            m->fault.reason = MB_STOP_CYCLE_BUDGET_EXHAUSTED;
+            fill_context(&m->fault, &m->cpu, m->cpu.pc);
+            return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
+        }
+
+        memset(&fault, 0, sizeof(fault));
+        m->instr_pc = m->cpu.pc;
+        reason = mb_cpu_step(&m->cpu, &m->bus, &fault, &cost);
+        m->cpu.cycles += (uint64_t)cost;
+
+        if (reason != MB_STOP_NONE) {
+            m->fault = fault;
+            fill_context(&m->fault, &m->cpu, m->instr_pc);
+            return reason;
+        }
+    }
+}
+
+void mb_machine_set_buttons(mb_machine *m, uint8_t mask)
+{
+    size_t i;
+
+    for (i = 0u; i < (size_t)MB_BTN_COUNT; i++) {
+        m->input.pressed[i] = ((mask >> i) & 1u) != 0u;
+    }
+    mb_input_latch(&m->input);
 }

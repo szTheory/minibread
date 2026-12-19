@@ -194,7 +194,7 @@ static int test_witness_contract(void)
     reason = mb_machine_run(&m);
 
     TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, reason);
-    TEST_ASSERT_TRUE(m.marker_written);
+    TEST_ASSERT_TRUE(m.bus.marker_written);
     TEST_ASSERT_EQ(44u, m.cpu.cycles);
     TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
     TEST_ASSERT_EQ(0x21D6u, m.fault.instr_pc);

@@ -48,8 +48,12 @@ extern uint8_t mb_fixture_play_scene[];
 static uint8_t bios[MB_BIOS_SIZE];
 static uint8_t cart_a[MB_SCENARIO_CART_SIZE];
 static uint8_t cart_b[MB_SCENARIO_CART_SIZE];
+static uint8_t fault_cart[MB_CART_SIZE];
 static mb_machine machine_a;
 static mb_machine machine_b;
+static mb_machine step_machine;
+static mb_machine fault_machine;
+static mb_machine button_machine;
 
 static void build_bios(void)
 {
@@ -92,6 +96,139 @@ static void arm_frames(mb_machine *m)
     m->frames_limited = true;
     m->frame_limit = MB_SCENARIO_FRAMES;
     m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+}
+
+/* Build, reset and arm a machine over the shared BIOS and one cartridge. */
+static int init_armed(mb_machine *m, uint8_t *cart, size_t cart_len)
+{
+    if (!mb_machine_init_sized(m, bios, MB_BIOS_SIZE, cart, cart_len)) {
+        fprintf(stderr, "FAIL: cannot construct a scenario machine\n");
+        return 1;
+    }
+    mb_machine_reset(m);
+    arm_frames(m);
+    return 0;
+}
+
+/*
+ * The one-frame verb is resumable: the first call runs frame 1 and returns
+ * frames_elapsed, and the second call runs frame 2 instead of returning the
+ * previous frame's non-sticky stop immediately.
+ */
+static int test_step_frame_resumes(void)
+{
+    mb_machine *m = &step_machine;
+
+    if (init_armed(m, cart_a, MB_SCENARIO_CART_SIZE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(1u, m->frame_index);
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m->display));
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(2u, m->frame_index);
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m->display));
+    TEST_ASSERT_EQ(612u, m->audio.generated);
+    return 0;
+}
+
+/*
+ * A cycle-budget stop is non-sticky: clearing it lets the next call run the
+ * next frame once the caller raises the bound again.
+ */
+static int test_step_frame_budget_is_not_sticky(void)
+{
+    mb_machine *m = &step_machine;
+
+    if (init_armed(m, cart_a, MB_SCENARIO_CART_SIZE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(1u, m->frame_index);
+
+    m->budget = m->cpu.cycles;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, m->fault.reason);
+    TEST_ASSERT_EQ(1u, m->frame_index);
+
+    m->budget = MB_DEFAULT_CYCLE_BUDGET;
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(2u, m->frame_index);
+    return 0;
+}
+
+/* An unsupported opcode stays sticky across a second one-frame call. */
+static int test_step_frame_keeps_unsupported_sticky(void)
+{
+    mb_machine *m = &fault_machine;
+    uint64_t cycles;
+
+    memset(fault_cart, 0, sizeof(fault_cart));
+    fault_cart[2] = 0xCEu; /* 0x2102: CE prefix */
+    fault_cart[3] = 0xD8u; /* unsupported CE second byte */
+    if (init_armed(m, fault_cart, MB_CART_SIZE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, mb_machine_step_frame(m));
+    cycles = m->cpu.cycles;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m->fault.reason);
+    TEST_ASSERT_EQ(cycles, m->cpu.cycles);
+    TEST_ASSERT_EQ(0u, m->frame_index);
+    return 0;
+}
+
+/* An illegal access stays sticky across a second one-frame call. */
+static int test_step_frame_keeps_illegal_sticky(void)
+{
+    mb_machine *m = &fault_machine;
+    uint64_t cycles;
+
+    memset(fault_cart, 0, sizeof(fault_cart));
+    fault_cart[2] = 0xB4u; /* LD NB,#0x22 */
+    fault_cart[3] = 0x22u;
+    fault_cart[4] = 0x44u; /* LD A,[0x2200]: past the 256-byte window */
+    fault_cart[5] = 0x00u;
+    if (init_armed(m, fault_cart, MB_CART_SIZE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, mb_machine_step_frame(m));
+    cycles = m->cpu.cycles;
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m->fault.reason);
+    TEST_ASSERT_EQ(cycles, m->cpu.cycles);
+    TEST_ASSERT_EQ(0u, m->frame_index);
+    return 0;
+}
+
+/*
+ * The button verb latches before the frame: holding A changes the tile the
+ * authored scene writes for the frame the step renders (4 lit pixels instead
+ * of the released 2).
+ */
+static int test_set_buttons_before_frame(void)
+{
+    mb_machine *m = &button_machine;
+
+    if (init_armed(m, cart_a, MB_SCENARIO_CART_SIZE) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m->display));
+
+    mb_machine_reset(m);
+    arm_frames(m);
+    mb_machine_set_buttons(m, (uint8_t)(1u << MB_BTN_A));
+    TEST_ASSERT_TRUE(m->input.pressed[MB_BTN_A]);
+    TEST_ASSERT_EQ(0u, (unsigned)(m->input.latched & 0x01u));
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
+    TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&m->display));
+    return 0;
 }
 
 /*
@@ -189,8 +326,17 @@ static int run_tests(void)
     }
 
     remove(MB_SCENARIO_SAVE_PATH);
-    printf("PASS: EEPROM write then fresh-instance read-back from the save "
-           "container\n");
+
+    if (test_step_frame_resumes() != 0 ||
+        test_step_frame_budget_is_not_sticky() != 0 ||
+        test_step_frame_keeps_unsupported_sticky() != 0 ||
+        test_step_frame_keeps_illegal_sticky() != 0 ||
+        test_set_buttons_before_frame() != 0) {
+        return 1;
+    }
+
+    printf("PASS: EEPROM write then fresh-instance read-back, resumable "
+           "step_frame, sticky faults and pre-frame buttons\n");
     return 0;
 }
 

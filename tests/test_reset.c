@@ -48,7 +48,7 @@ static int test_reset_state(void)
     TEST_ASSERT_EQ(0x00u, m.cpu.br);
     TEST_ASSERT_EQ(0x00u, m.cpu.cc);
     TEST_ASSERT_EQ(0u, m.cpu.cycles);
-    TEST_ASSERT_TRUE(!m.marker_written);
+    TEST_ASSERT_TRUE(!m.bus.marker_written);
     return 0;
 }
 
@@ -83,7 +83,6 @@ static int test_reset_clears_previous_state(void)
     m.cpu.a = 0xAAu;
     m.cpu.sp = 0x1234u;
     m.cpu.cb = 0x05u;
-    m.marker_written = true;
     m.bus.marker_written = true;
     m.bus.marker_value = 0x77u;
 
@@ -92,7 +91,6 @@ static int test_reset_clears_previous_state(void)
     TEST_ASSERT_EQ(0x00u, m.cpu.a);
     TEST_ASSERT_EQ(0x0000u, m.cpu.sp);
     TEST_ASSERT_EQ(0x01u, m.cpu.cb);
-    TEST_ASSERT_TRUE(!m.marker_written);
     TEST_ASSERT_TRUE(!m.bus.marker_written);
     TEST_ASSERT_EQ(0x00u, m.bus.marker_value);
     return 0;

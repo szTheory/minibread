@@ -12,6 +12,16 @@
 #include "audio.h"
 #include "eeprom.h"
 
+/*
+ * mb_machine is non-copyable: it embeds the bus region table, its own RAM and
+ * register arrays, and device context pointers that point back into the same
+ * instance. A struct copy would leave the copy's bus and devices addressing the
+ * original, so savestates are unsupported; construct a fresh instance instead.
+ *
+ * The authoritative cartridge-marker latch is m->bus.marker_written. There is
+ * deliberately no duplicate machine-level field: a second writer could diverge
+ * from the bus copy that the marker write actually sets.
+ */
 typedef struct {
     mb_cpu cpu;
     mb_bus bus;
@@ -30,7 +40,6 @@ typedef struct {
     bool rtc_enabled;
     uint64_t budget;
     uint16_t instr_pc;
-    bool marker_written;
     mb_fault fault;
 } mb_machine;
 
@@ -68,6 +77,26 @@ void mb_machine_reset(mb_machine *m);
 
 /* Run until the marker latches, the budget is spent, or the first fault. */
 mb_stop_reason mb_machine_run(mb_machine *m);
+
+/*
+ * Execute exactly one declared frame and return MB_STOP_FRAMES_ELAPSED (or the
+ * first fault). Unlike mb_machine_run, the frame-complete return is
+ * non-sticky: a later call clears it and runs the next frame, so a consumer
+ * that steps once per frontend frame sees advancing video and audio.
+ * MB_STOP_UNSUPPORTED_OPCODE and MB_STOP_ILLEGAL_ACCESS remain sticky and are
+ * returned unchanged on every call. The run-level frame_limit guard does not
+ * apply here. When next_frame_cycle is zero (the state mb_machine_reset
+ * leaves), the first call arms it to MB_CYCLES_PER_FRAME.
+ */
+mb_stop_reason mb_machine_step_frame(mb_machine *m);
+
+/*
+ * Set the pressed state of all MB_BTN_COUNT buttons from the mask bits (bit i
+ * maps to button i) and latch the active-low keypad byte. Call it before
+ * mb_machine_step_frame so the scripted press reaches the frame being run
+ * instead of arriving one frame late.
+ */
+void mb_machine_set_buttons(mb_machine *m, uint8_t mask);
 
 /*
  * Render the current frame immediately, using the same PRC_MODE-derived

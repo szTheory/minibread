@@ -192,7 +192,6 @@ static int test_witness_outcome(void)
         return 1;
     }
     TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, m.fault.reason);
-    TEST_ASSERT_TRUE(m.marker_written);
     TEST_ASSERT_TRUE(m.bus.marker_written);
     TEST_ASSERT_EQ(MB_CART_MARKER_ADDR, m.bus.marker_addr);
     TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
