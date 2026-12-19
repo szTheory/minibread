@@ -1,14 +1,52 @@
-CC = cc
-CFLAGS = -std=c99 -Wall -Wextra -Werror -pedantic
-CPPFLAGS = -Iinclude
+CC ?= cc
+PROJECT_CFLAGS = -std=c99 -Wall -Wextra -pedantic
+WARN_CFLAGS ?= -Werror
+CFLAGS ?=
+LDFLAGS ?=
 
 BUILD = build
 
-# Version single source: the CLI, the core and the generated .info all read it.
+# Version single source: the CLI, the core, the generated .info and the
+# generated .pc all read it. Never derive it from git at build time; the
+# release tarball has no .git.
 VERSION := $(shell cat VERSION)
+
+# Install layout, all overridable by a packager.
+PREFIX ?= /usr/local
+DESTDIR ?=
+BINDIR ?= $(PREFIX)/bin
+LIBDIR ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include
+PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
+CORE_DIR ?= $(LIBDIR)/libretro
+CORE_INFO_DIR ?= $(CORE_DIR)
+INSTALL ?= install
 
 # Platform selectors for the shared libretro artifact and its export control.
 UNAME_S := $(shell uname -s)
+
+# Reproducible builds (REPRO=1): strip the build path, enforce the date
+# policy and disable link-time build IDs. Off by default so an ordinary build
+# keeps its source paths.
+REPRO ?= 0
+ifeq ($(REPRO),1)
+REPRO_CFLAGS = -ffile-prefix-map=$(CURDIR)=. -Wdate-time
+ifeq ($(UNAME_S),Darwin)
+REPRO_LDFLAGS = -Wl,-no_uuid
+else
+REPRO_LDFLAGS = -Wl,--build-id=none
+endif
+else
+REPRO_CFLAGS =
+REPRO_LDFLAGS =
+endif
+
+# Required project flags stay separate from packager overrides: a packager can
+# clear WARN_CFLAGS (no forced -Werror) or add hardening flags to CFLAGS
+# without losing the C99 standard flags.
+MB_CFLAGS = $(PROJECT_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(REPRO_CFLAGS)
+
+CPPFLAGS = -Iinclude -DMB_VERSION=\"$(VERSION)\"
 
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
@@ -53,39 +91,39 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/bus.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/bus.c -o $@
 
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/cpu.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cpu.c -o $@
 
 $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/machine.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/machine.c -o $@
 
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/display.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/display.c -o $@
 
 $(BUILD)/input.o: src/input.c include/minibread/input.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/input.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/input.c -o $@
 
 $(BUILD)/audio.o: src/audio.c include/minibread/audio.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/audio.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/audio.c -o $@
 
 $(BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/eeprom.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/eeprom.c -o $@
 
 # save.c owns host file I/O, so it is linked into the runner and its test but
 # is never part of CORE_OBJS or the core-purity scan.
 $(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/save.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/save.c -o $@
 
 $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/report.c -o $@
 
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/main.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
 # --- Shared libretro core -------------------------------------------------
 # The adapter links CORE_OBJS + libretro.o + reset_witness_bytes.o only; the
@@ -95,21 +133,20 @@ $(PIC_BUILD):
 	mkdir -p $(PIC_BUILD)
 
 $(PIC_BUILD)/%.o: src/%.c | $(PIC_BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c $< -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c $< -o $@
 
 $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
                          include/minibread/machine.h include/minibread/audio.h \
                          include/minibread/input.h include/minibread/profile.h \
                          | $(PIC_BUILD)
-	$(CC) $(CPPFLAGS) -Ivendor/libretro -DMB_VERSION=\"$(VERSION)\" \
-	    $(CFLAGS) -fPIC -c src/libretro.c -o $@
+	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) -fPIC -c src/libretro.c -o $@
 
 $(PIC_BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(PIC_BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c fixtures/reset_witness_bytes.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c fixtures/reset_witness_bytes.c -o $@
 
 $(LIBRETRO_ARTIFACT): $(PIC_OBJS) libretro/libretro.map libretro/libretro.exp \
                       | $(BUILD)
-	$(LIBRETRO_LINK) $(PIC_OBJS) -o $@
+	$(LIBRETRO_LINK) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $(PIC_OBJS) -o $@
 
 # Generated from the tracked template; never hand-edit the output.
 $(LIBRETRO_INFO): libretro/minibread_libretro.info.in VERSION | $(BUILD)
@@ -120,106 +157,106 @@ libretro: $(LIBRETRO_ARTIFACT) $(LIBRETRO_INFO)
 $(BUILD)/test_libretro_host: tests/test_libretro_host.c vendor/libretro/libretro.h \
                              include/minibread/input.h include/minibread/profile.h \
                              | $(BUILD)
-	$(CC) $(CPPFLAGS) -Ivendor/libretro $(CFLAGS) tests/test_libretro_host.c \
-	    $(DLLIB) -o $@
+	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) \
+	    tests/test_libretro_host.c $(DLLIB) -o $@
 
 test-libretro: $(BUILD)/test_libretro_host
 
 $(BUILD)/play_scene_bytes.o: fixtures/play_scene_bytes.c | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/play_scene_bytes.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/play_scene_bytes.c -o $@
 
 $(BUILD)/test_tracer.o: tests/test_tracer.c include/minibread/machine.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_tracer.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_tracer.c -o $@
 
 $(BUILD)/test_reset.o: tests/test_reset.c tests/test.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_reset.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_reset.c -o $@
 
 $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_cpu.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_cpu.c -o $@
 
 $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_report.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_report.c -o $@
 
 $(BUILD)/test_bus.o: tests/test_bus.c tests/test.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_bus.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_bus.c -o $@
 
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_faults.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_faults.c -o $@
 
 $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_runner.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_runner.c -o $@
 
 $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_display.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_display.c -o $@
 
 $(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_input.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_input.c -o $@
 
 $(BUILD)/test_audio.o: tests/test_audio.c tests/test.h include/minibread/audio.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_audio.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_audio.c -o $@
 
 $(BUILD)/test_eeprom.o: tests/test_eeprom.c tests/test.h include/minibread/eeprom.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_eeprom.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_eeprom.c -o $@
 
 $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_save.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_save.c -o $@
 
 $(BUILD)/test_scenario.o: tests/test_scenario.c tests/test.h include/minibread/machine.h include/minibread/eeprom.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_scenario.c -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_scenario.c -o $@
 
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 # Test-only mutant: same sources as the clean runner plus the deliberate
 # ADD A,#imm defect. Never part of `all` and never the gated artifact.
 $(BUILD)/minibread-mutant: $(BUILD)/minibread $(CORE_SOURCES)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DMB_TEST_MUTATE_ADD $(CORE_SOURCES) -o $@
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -DMB_TEST_MUTATE_ADD $(CORE_SOURCES) -o $@
 
 $(BUILD)/test_tracer: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/test_tracer.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_reset: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                      $(BUILD)/test_reset.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_cpu: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                    $(BUILD)/test_cpu.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_bus: $(CORE_OBJS) $(BUILD)/test_bus.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_audio: $(CORE_OBJS) $(BUILD)/test_audio.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_eeprom: $(CORE_OBJS) $(BUILD)/test_eeprom.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/play_scene_bytes.o $(BUILD)/test_runner.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 # The fresh-instance persistence test links the save container and the scene
 # mirror, so it exercises the host boundary and the authored cartridge.
 $(BUILD)/test_scenario: $(CORE_OBJS) $(BUILD)/save.o \
                         $(BUILD)/play_scene_bytes.o $(BUILD)/test_scenario.o
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer

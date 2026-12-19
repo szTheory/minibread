@@ -12,6 +12,15 @@
 #include "minibread/save.h"
 
 /*
+ * The Makefile passes the VERSION file through -DMB_VERSION. A direct compile
+ * without the Makefile still builds, and --version then says unknown rather
+ * than printing nothing.
+ */
+#ifndef MB_VERSION
+#define MB_VERSION "unknown"
+#endif
+
+/*
  * Caller-owned audio storage for the --audio-out path. It is file-scope so a
  * 1.1M-sample buffer does not sit on the stack, and it is sized by the
  * declared worst case; --frames is capped at MB_AUDIO_MAX_FRAMES whenever
@@ -24,7 +33,7 @@ static void usage(FILE *out, const char *program)
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
                  "[--frames N] [--input PATH] [--frame-out PATH] "
                  "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
-                 "[--help]\n",
+                 "[--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
@@ -39,6 +48,7 @@ static void usage(FILE *out, const char *program)
     fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
     fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
     fprintf(out, "  --json          emit the fixed-schema JSON report\n");
+    fprintf(out, "  --version       print the program version and exit\n");
     fprintf(out, "  --help          show this help\n");
 }
 
@@ -403,6 +413,9 @@ int main(int argc, char **argv)
 
         if (strcmp(arg, "--help") == 0) {
             usage(stdout, argv[0]);
+            return MB_EXIT_PASS;
+        } else if (strcmp(arg, "--version") == 0) {
+            printf("%s %s\n", argv[0], MB_VERSION);
             return MB_EXIT_PASS;
         } else if (strcmp(arg, "--json") == 0) {
             json_output = true;

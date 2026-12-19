@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: minibread
+Description: MiniBread portable Pokemon Mini machine core
+Version: @VERSION@
+Libs: -L${libdir} -lminibread
+Cflags: -I${includedir}
