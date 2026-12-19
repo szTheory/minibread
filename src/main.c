@@ -33,7 +33,8 @@ static void usage(FILE *out, const char *program)
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
     fprintf(out, "  --input PATH    replay a frame-to-button input script\n");
-    fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a P6 PPM\n");
+    fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a "
+                 "P6 PPM (requires --frames)\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
     fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
     fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
@@ -543,6 +544,16 @@ int main(int argc, char **argv)
                     (unsigned)frame_limit, (unsigned)MB_AUDIO_MAX_FRAMES);
             return MB_EXIT_USAGE;
         }
+    }
+
+    /*
+     * --frame-out needs a frame boundary: the logical frame is rendered on
+     * the frame tick, so without --frames the run would write an all-black
+     * PPM. Require the same frame bound as --audio-out.
+     */
+    if (frame_out_path != NULL && !frames_limited) {
+        fprintf(stderr, "error: --frame-out requires --frames\n");
+        return MB_EXIT_USAGE;
     }
 
     /*

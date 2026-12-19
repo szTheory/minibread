@@ -33,7 +33,8 @@ build/minibread [--bios PATH] [--cart PATH] [--cycles N] [--frames N]
 - `--save PATH` loads the EEPROM payload before reset and stores it after a
   passing run. The path is always explicit; MiniBread never writes a save
   beside the cartridge or into a derived directory.
-- `--frame-out PATH` writes the final 96x64 logical frame as a binary P6 PPM.
+- `--frame-out PATH` writes the final 96x64 logical frame as a binary P6 PPM
+  (requires `--frames`).
 - `--audio-out PATH` writes the collected samples as a 22,050 Hz signed
   16-bit mono RIFF/PCM WAV (requires `--frames`).
 - `--rtc SECONDS` injects the initial 24-bit RTC seconds counter.

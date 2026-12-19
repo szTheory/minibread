@@ -152,6 +152,18 @@ if run_expect "fresh process run 1" 0 build/play_fresh_1.json \
     fi
 fi
 
+# --- --frame-out without --frames is a usage error, not a black frame. ---
+rm -f build/play_no_frames.ppm
+if run_expect "frame-out without frames" 2 build/play_no_frames.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --frame-out build/play_no_frames.ppm --json; then
+    if [ ! -e build/play_no_frames.ppm ]; then
+        pass "frame-out without frames rejected (exit 2, no artifact)"
+    else
+        fail "frame-out without frames: artifact was written"
+    fi
+fi
+
 # --- Malformed save: exit 2 and the file is byte-identical afterwards. ---
 before=$(cksum fixtures/malformed_save.bin)
 if run_expect "malformed save" 2 build/play_malformed_save.json \
