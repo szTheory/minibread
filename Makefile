@@ -7,7 +7,7 @@ BUILD = build
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
 CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/input.c \
-               src/audio.c src/eeprom.c src/report.c src/main.c
+               src/audio.c src/eeprom.c src/save.c src/report.c src/main.c
 
 # Every target that links machine.o also links display.o, input.o, audio.o and
 # eeprom.o. Keeping one shared list means a new machine-linking target cannot
@@ -19,7 +19,8 @@ CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
-     $(BUILD)/test_eeprom $(BUILD)/test_faults $(BUILD)/test_runner
+     $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
+     $(BUILD)/test_runner
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -45,10 +46,15 @@ $(BUILD)/audio.o: src/audio.c include/minibread/audio.h include/minibread/profil
 $(BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/eeprom.c -o $@
 
+# save.c owns host file I/O, so it is linked into the runner and its test but
+# is never part of CORE_OBJS or the core-purity scan.
+$(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/save.c -o $@
+
 $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
 
-$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/main.c -o $@
 
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
@@ -90,7 +96,10 @@ $(BUILD)/test_audio.o: tests/test_audio.c tests/test.h include/minibread/audio.h
 $(BUILD)/test_eeprom.o: tests/test_eeprom.c tests/test.h include/minibread/eeprom.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_eeprom.c -o $@
 
-$(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/main.o
+$(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_save.c -o $@
+
+$(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 # Test-only mutant: same sources as the clean runner plus the deliberate
@@ -128,6 +137,9 @@ $(BUILD)/test_audio: $(CORE_OBJS) $(BUILD)/test_audio.o
 $(BUILD)/test_eeprom: $(CORE_OBJS) $(BUILD)/test_eeprom.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -140,7 +152,8 @@ test-tracer: $(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_bus $(BUILD)/test_report $(BUILD)/test_display \
-           $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom
+           $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
+           $(BUILD)/test_save
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -150,6 +163,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_input
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_eeprom
+	./$(BUILD)/test_save
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh

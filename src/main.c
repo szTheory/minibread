@@ -9,6 +9,7 @@
 #include "minibread/input.h"
 #include "minibread/profile.h"
 #include "minibread/report.h"
+#include "minibread/save.h"
 
 /*
  * Caller-owned audio storage for the --audio-out path. It is file-scope so a
@@ -22,7 +23,8 @@ static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
                  "[--frames N] [--input PATH] [--frame-out PATH] "
-                 "[--audio-out PATH] [--rtc SECONDS] [--json] [--help]\n",
+                 "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
+                 "[--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
@@ -32,6 +34,7 @@ static void usage(FILE *out, const char *program)
     fprintf(out, "  --input PATH    replay a frame-to-button input script\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a P6 PPM\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
+    fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
     fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
     fprintf(out, "  --json          emit the fixed-schema JSON report\n");
     fprintf(out, "  --help          show this help\n");
@@ -378,6 +381,7 @@ int main(int argc, char **argv)
     const char *input_path = NULL;
     const char *frame_out_path = NULL;
     const char *audio_out_path = NULL;
+    const char *save_path = NULL;
     uint64_t budget = MB_DEFAULT_CYCLE_BUDGET;
     uint32_t frame_limit = 0u;
     uint32_t rtc_seconds = 0u;
@@ -484,6 +488,12 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             audio_out_path = argv[++i];
+        } else if (strcmp(arg, "--save") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --save requires a path\n");
+                return MB_EXIT_USAGE;
+            }
+            save_path = argv[++i];
         } else if (strcmp(arg, "--rtc") == 0) {
             const char *text;
             char *end = NULL;
@@ -556,6 +566,31 @@ int main(int argc, char **argv)
     mb_audio_init(&machine.audio, audio_samples, MB_AUDIO_MAX_SAMPLES);
 
     /*
+     * Load the save before reset so the 8 KiB EEPROM payload survives into
+     * the run. A missing file is not an error: the array stays zeroed. Any
+     * other refusal is bounded and stops before the guest runs.
+     */
+    if (save_path != NULL) {
+        size_t save_len = 0u;
+        mb_save_result load_result =
+            mb_save_load(save_path, machine.eeprom.data, MB_EEPROM_SIZE,
+                         &save_len);
+
+        if (load_result != MB_SAVE_OK && load_result != MB_SAVE_MISSING) {
+            fprintf(stderr, "error: save %s: %s\n", save_path,
+                    mb_save_result_name(load_result));
+            return MB_EXIT_USAGE;
+        }
+        if (load_result == MB_SAVE_OK && save_len != MB_EEPROM_SIZE) {
+            fprintf(stderr,
+                    "error: save %s: expected %u payload bytes, got %lu\n",
+                    save_path, (unsigned)MB_EEPROM_SIZE,
+                    (unsigned long)save_len);
+            return MB_EXIT_USAGE;
+        }
+    }
+
+    /*
      * Parse the script after the machine is constructed and before reset, so
      * the loaded events survive the reset and frame 0 sees them.
      */
@@ -596,6 +631,22 @@ int main(int argc, char **argv)
 
     if (audio_out_path != NULL) {
         if (write_wav(audio_out_path, &machine.audio) != 0) {
+            return MB_EXIT_USAGE;
+        }
+    }
+
+    /*
+     * Persist the EEPROM only after a passing run, so a fault can never
+     * replace a good save with a partial one. A failed store is bounded and
+     * leaves any existing save byte-identical.
+     */
+    if (save_path != NULL && strcmp(mb_report_status_name(&machine), "pass") == 0) {
+        mb_save_result store_result =
+            mb_save_store(save_path, machine.eeprom.data, MB_EEPROM_SIZE);
+
+        if (store_result != MB_SAVE_OK) {
+            fprintf(stderr, "error: save %s: %s\n", save_path,
+                    mb_save_result_name(store_result));
             return MB_EXIT_USAGE;
         }
     }
