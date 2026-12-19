@@ -655,6 +655,14 @@ int main(int argc, char **argv)
     (void)mb_machine_run(&machine);
 
     if (frame_out_path != NULL) {
+        /*
+         * A run can stop before the first frame tick (marker, fault or a
+         * short budget). Render the current state once so the artifact
+         * never silently becomes an all-black frame.
+         */
+        if (machine.display.frames_rendered == 0u) {
+            mb_machine_render_now(&machine);
+        }
         if (write_ppm(frame_out_path, &machine.display) != 0) {
             return MB_EXIT_USAGE;
         }

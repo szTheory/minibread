@@ -69,4 +69,12 @@ void mb_machine_reset(mb_machine *m);
 /* Run until the marker latches, the budget is spent, or the first fault. */
 mb_stop_reason mb_machine_run(mb_machine *m);
 
+/*
+ * Render the current frame immediately, using the same PRC_MODE-derived
+ * tile/direct selection as the frame tick. The runner calls this before a
+ * --frame-out write when the run stopped before rendering any frame, so the
+ * artifact reflects the machine state instead of a blank buffer.
+ */
+void mb_machine_render_now(mb_machine *m);
+
 #endif /* MB_MACHINE_H */

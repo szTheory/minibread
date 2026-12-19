@@ -289,7 +289,13 @@ static int test_symlink_temp_not_followed(void)
 
     TEST_ASSERT_EQ(0, write_file(victim, (const uint8_t *)victim_text,
                                  strlen(victim_text)));
-    TEST_ASSERT_EQ(0, symlink(victim, temp));
+    /*
+     * The link lives in build/, so its target must be relative to build/ or
+     * absolute. A bare basename resolves inside build/ and actually points at
+     * the victim, so a regression that followed the link would clobber it and
+     * fail this assertion.
+     */
+    TEST_ASSERT_EQ(0, symlink("test_save_symlink_victim.txt", temp));
 
     memset(payload, 0x44, sizeof(payload));
     TEST_ASSERT_EQ(MB_SAVE_OK, mb_save_store(path, payload, sizeof(payload)));
