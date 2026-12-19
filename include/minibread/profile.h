@@ -57,8 +57,8 @@
  *
  * The PRC_MODE map-enable bit is a declared choice where community sources
  * disagree (one source puts map enable on bit 1, another on bit 2). This
- * profile declares bit 2 and the direct-write path is tested first, so the
- * disagreement cannot silently change what the authored scene renders.
+ * profile declares bit 1 (0x02) and the direct-write path is tested first, so
+ * the disagreement cannot silently change what the authored scene renders.
  */
 
 /* Cartridge window. The loaded image is mapped from MB_CART_BASE upward. */
