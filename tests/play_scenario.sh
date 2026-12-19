@@ -132,22 +132,28 @@ if run_expect "determinism run A" 0 build/play_det_a.json \
 fi
 
 # --- Fresh process: a second process loads the save and reads it back. ---
+# The second process runs the read-only variant (state-init 0x03 at cartridge
+# offset 0x103) so it performs zero EEPROM writes; the 0xA5 it reads and
+# records can only come from the loaded container, not from its own write.
 rm -f build/play_fresh.save
+cp fixtures/play_scene.min build/play_scene_readonly.min
+printf '\003' | dd of=build/play_scene_readonly.min bs=1 seek=259 conv=notrunc 2>/dev/null
 if run_expect "fresh process run 1" 0 build/play_fresh_1.json \
         build/minibread --cart fixtures/play_scene.min \
         --input fixtures/play_input.txt --frames 12 \
         --save build/play_fresh.save --json; then
     if run_expect "fresh process run 2" 0 build/play_fresh_2.json \
-            build/minibread --cart fixtures/play_scene.min \
+            build/minibread --cart build/play_scene_readonly.min \
             --input fixtures/play_input.txt --frames 12 \
             --save build/play_fresh.save --json; then
         size=$(wc -c < build/play_fresh.save | tr -d ' ')
         if [ "$size" -eq 8206 ] \
                 && build/test_report build/play_fresh_2.json frames \
-                    --frames 12 --lit-pixels 2 --eeprom-readback 165; then
-            pass "fresh process (8206-byte container, second process reads back 165)"
+                    --frames 12 --lit-pixels 2 --eeprom-writes 0 \
+                    --eeprom-readback 165; then
+            pass "fresh process (8206-byte container, read-only second process reads back 165 with zero writes)"
         else
-            fail "fresh process: container size or second readback wrong"
+            fail "fresh process: container size, zero writes or second readback wrong"
         fi
     fi
 fi
