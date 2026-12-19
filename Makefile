@@ -4,7 +4,7 @@ CPPFLAGS = -Iinclude
 
 BUILD = build
 
-all: $(BUILD)/test_tracer
+all: $(BUILD)/minibread $(BUILD)/test_tracer
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -18,11 +18,18 @@ $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h includ
 $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/machine.c -o $@
 
+$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/main.c -o $@
+
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
 $(BUILD)/test_tracer.o: tests/test_tracer.c include/minibread/machine.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_tracer.c -o $@
+
+$(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
+                    $(BUILD)/main.o
+	$(CC) $(CFLAGS) $^ -o $@
 
 $(BUILD)/test_tracer: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                       $(BUILD)/reset_witness_bytes.o $(BUILD)/test_tracer.o

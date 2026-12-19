@@ -1,0 +1,66 @@
+; MiniBread authored reset witness
+;
+; Provenance: instruction encodings and bus-cycle counts are derived from
+; documented facts in the Epson S1C88 Core CPU Manual (MF658-05, 2001).
+; No manual text or tables were copied. PokeMini and SameBoy were read for
+; behavior and structure only; no code was copied.
+;
+; These images are original, synthetic bytes authored for MiniBread. They
+; contain no firmware, retail cartridge data or owner save. The witness is
+; synthetic evidence only; the declared cycle values are profile bus cycles,
+; not a hardware-verified timing claim.
+;
+; Address map (declared profile):
+;   BIOS       0x0000-0x0FFF  read-only   4096 bytes
+;   RAM        0x1000-0x1FFF  read-write  4096 bytes
+;   registers  0x2000-0x20FF  read-write   256 bytes
+;   cartridge  0x2100-0x21FF  read-only   256 bytes (marker cell at 0x21FF)
+;
+; Format: four uppercase hex digits, colon, then uppercase hex bytes separated
+; by single spaces, then an optional "; comment". Comment lines begin with ";".
+; Padding is documented as a range on the first line of the range.
+
+; --- BIOS image: 4096 bytes, mapped at 0x0000-0x0FFF ---
+0000: 10 00 ; reset vector, little-endian word -> PC 0x0010
+0002: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ; zero fill to 0x000F (14 bytes)
+0010: CF 6E 00 20 ; LD SP,#0x2000   4 bus cycles
+0014: B4 21 ; LD BR,#0x21   2 bus cycles
+0016: CE C4 00 ; LD NB,#0x00   4 bus cycles
+0019: F3 E7 20 ; JRL 0x2102   3 bus cycles (0x0019 + 0x20E7 + 2)
+001C: FF ; 0xFF padding to 0x0FFF (4068 bytes)
+
+; --- Cartridge image: 256 bytes, mapped at 0x2100-0x21FF ---
+2100: 4D 4E ; "MN" cartridge marker
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+2108: 00 ; zero fill: IRQ vectors and reserved header to 0x21A3 (156 bytes)
+21A4: 4E 49 4E 54 45 4E 44 4F ; "NINTENDO"
+21AC: 48 4D 42 45 ; game code "HMBE"
+21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title "MINIBREAD"
+21BC: 32 50 ; "2P"
+21BE: 00 ; zero fill to 0x21CF (18 bytes)
+21D0: F0 0F ; CARS 0x21E0   5 bus cycles (target 0x21D0 + 0x0F + 1)
+21D2: B4 21 ; LD BR,#0x21   2 bus cycles
+21D4: B0 A5 ; LD A,#0xA5   2 bus cycles
+21D6: 78 FF ; LD [BR:0xFF],A   3 bus cycles -> marker 0x21FF
+21D8: F1 FF ; JRS self-loop   2 bus cycles (not reached on success)
+21DA: FF ; 0xFF padding to 0x21DF (6 bytes)
+21E0: B0 5A ; LD A,#0x5A   2 bus cycles
+21E2: 02 4B ; ADD A,#0x4B   2 bus cycles
+21E4: 32 A5 ; CP A,#0xA5   2 bus cycles
+21E6: E7 05 ; JRS NZ,0x21EC   2 bus cycles (not taken, Z=1)
+21E8: F8 ; RET   4 bus cycles (pops return 0x21D2)
+21E9: FF FF FF ; 0xFF padding (3 bytes)
+21EC: B0 00 ; fail: LD A,#0x00   2 bus cycles
+21EE: 78 FF ; fail: LD [BR:0xFF],A   3 bus cycles -> wrong marker 0x00
+21F0: F1 FF ; fail: JRS self-loop   2 bus cycles
+21F2: FF ; 0xFF padding to 0x21FE (13 bytes)
+21FF: 00 ; marker cell (bus latch; not a ROM store)
+
+; --- Success-path bus-cycle accounting ---
+; BIOS:       4 + 2 + 4 + 3 = 13
+; header:     4 + 3         = 7
+; CARS:       5             = 5
+; subroutine: 2 + 2 + 2 + 2 + 4 = 12
+; cart entry: 2 + 2 + 3     = 7
+; total:      13 + 7 + 5 + 12 + 7 = 44 declared bus cycles
