@@ -140,7 +140,38 @@ static int test_illegal_access(void)
     TEST_ASSERT_TRUE(m.fault.has_address);
     TEST_ASSERT_EQ(0x2200, m.fault.address);
     TEST_ASSERT_EQ(0x21D4, m.fault.instr_pc);
+    /* 0x21D4 is LD [BR:0x00],A; the first-fault log carries its byte. */
+    TEST_ASSERT_EQ(1, m.fault.opcode_len);
+    TEST_ASSERT_EQ(0x78, m.fault.opcode[0]);
     TEST_ASSERT_TRUE(!m.bus.marker_written);
+
+    {
+        FILE *file = tmpfile();
+        char text[4096];
+        size_t count;
+
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_human(&m, file);
+        rewind(file);
+        count = fread(text, 1u, sizeof(text) - 1u, file);
+        text[count] = '\0';
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(text, "opcode: 0x78") != NULL);
+    }
+    {
+        FILE *file = tmpfile();
+        char json[4096];
+        size_t count;
+
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        rewind(file);
+        count = fread(json, 1u, sizeof(json) - 1u, file);
+        json[count] = '\0';
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"opcode\": [120]") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"opcode_hex\": \"0x78\"") != NULL);
+    }
     return 0;
 }
 

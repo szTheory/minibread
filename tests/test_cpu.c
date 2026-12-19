@@ -253,6 +253,23 @@ static int test_illegal_data_access(void)
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, step_one(&m, &fault, &cost));
     TEST_ASSERT_TRUE(fault.has_address);
     TEST_ASSERT_EQ(0x121FFu, fault.address);
+    TEST_ASSERT_EQ(1u, fault.opcode_len);
+    TEST_ASSERT_EQ(0x78u, fault.opcode[0]);
+
+    /* A CE-prefixed store records both fetched opcode bytes. */
+    {
+        static const uint8_t code_ce[] = { 0xCEu, 0x44u, 0xFEu };
+        prepare(&m);
+        poke(&m, 0x1000u, code_ce, sizeof(code_ce));
+        m.cpu.pc = 0x1000u;
+        m.cpu.a = 0x11u;
+        m.cpu.ix = 0x1000u;
+        m.cpu.xp = 0x01u; /* page 1 composes to 0x10FFE, which is unmapped */
+        TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, step_one(&m, &fault, &cost));
+        TEST_ASSERT_EQ(2u, fault.opcode_len);
+        TEST_ASSERT_EQ(0xCEu, fault.opcode[0]);
+        TEST_ASSERT_EQ(0x44u, fault.opcode[1]);
+    }
     return 0;
 }
 

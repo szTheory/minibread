@@ -110,6 +110,8 @@ typedef struct {
     mb_bus *bus;
     mb_fault *fault;
     uint16_t instr;
+    uint8_t opcode[2]; /* bytes fetched so far, for an illegal-access fault */
+    uint8_t opcode_len;
 } mb_exec_ctx;
 
 static uint8_t read_reg8(const mb_cpu *cpu, uint8_t code)
@@ -148,6 +150,9 @@ static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr)
 {
     ctx->fault->reason = MB_STOP_ILLEGAL_ACCESS;
     ctx->fault->instr_pc = ctx->instr;
+    ctx->fault->opcode[0] = ctx->opcode[0];
+    ctx->fault->opcode[1] = ctx->opcode[1];
+    ctx->fault->opcode_len = ctx->opcode_len;
     ctx->fault->address = addr;
     ctx->fault->has_address = true;
     return MB_STOP_ILLEGAL_ACCESS;
@@ -497,11 +502,16 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
     ctx.bus = bus;
     ctx.fault = fault;
     ctx.instr = cpu->pc;
+    ctx.opcode[0] = 0u;
+    ctx.opcode[1] = 0u;
+    ctx.opcode_len = 0u;
     fault->instr_pc = ctx.instr;
 
     if (!fetch8(&ctx, &op)) {
         return MB_STOP_ILLEGAL_ACCESS;
     }
+    ctx.opcode[0] = op;
+    ctx.opcode_len = 1u;
 
     /* Register-direct 8-bit transfers: 40..5B with a 3-bit source. */
     if (op >= 0x40u && op <= 0x5Bu && (op & 0x07u) <= 3u) {
@@ -854,6 +864,8 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch8(&ctx, &sub)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
+        ctx.opcode[1] = sub;
+        ctx.opcode_len = 2u;
         switch (sub) {
         case 0xC4u: {
             uint8_t value = 0u;
@@ -949,6 +961,8 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch8(&ctx, &sub)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
+        ctx.opcode[1] = sub;
+        ctx.opcode_len = 2u;
         if (sub == 0x6Eu) {
             uint16_t value = 0u;
             if (!fetch16(&ctx, &value)) {
