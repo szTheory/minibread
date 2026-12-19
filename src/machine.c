@@ -94,6 +94,7 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
     mb_input_init(&m->input);
+    mb_audio_init(&m->audio, NULL, 0u);
 
     if (bios == NULL || bios_len < MB_BIOS_SIZE || cart == NULL ||
         cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
@@ -177,6 +178,7 @@ void mb_machine_reset(mb_machine *m)
 
     mb_cpu_reset(&m->cpu, entry);
     mb_display_init(&m->display);
+    mb_audio_reset(&m->audio);
 
     /*
      * Reset the latch and rewind the script cursor. Frame 0's events are
@@ -301,6 +303,14 @@ mb_stop_reason mb_machine_run(mb_machine *m)
                  MB_PRC_MODE_MAP_ENABLE) != 0u;
 
             mb_display_render(&m->display, &m->bus, m->regs, render_tiles);
+
+            /*
+             * Generate the finished frame's samples from the registers the
+             * guest wrote, before the frame index advances. A count-only
+             * machine (no bound buffer) still advances the generated count.
+             */
+            mb_audio_generate(&m->audio, m->regs);
+
             m->frame_index++;
             m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
             advance_frame_counter(m->regs);
