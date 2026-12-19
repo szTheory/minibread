@@ -76,6 +76,27 @@ if run_expect "planted_illegal_access" 3 build/planted_illegal_access.json \
     fi
 fi
 
+# --- Marker write that faults in the same instruction: exit 3, fault at
+# 0x21FE (8702). PUSH BA latches 0xA5 at the marker 0x21FF and then faults on
+# the read-only 0x21FE; the latched marker must not turn this into a pass. ---
+if run_expect "planted_marker_masked" 3 build/planted_marker_masked.json \
+        build/minibread --json --cart fixtures/planted_marker_masked.min; then
+    if build/test_report build/planted_marker_masked.json fault \
+            illegal_access; then
+        # test_report's address lookup finds the marker's address first, so
+        # assert the fault address by its unique hex form. The value check
+        # proves the marker latch happened without producing a pass.
+        if grep -Eq '"address_hex": "0x21FE"' build/planted_marker_masked.json \
+                && grep -Eq '"value": 165([,}])' build/planted_marker_masked.json; then
+            pass "planted_marker_masked (exit 3, fault illegal_access at 0x21FE, marker latch not a pass)"
+        else
+            fail "planted_marker_masked: fault address or marker latch missing"
+        fi
+    else
+        fail "planted_marker_masked: report validation failed"
+    fi
+fi
+
 # --- Cycle budget: exit 3, fault at or after 40 cycles with --cycles 40. ---
 if run_expect "planted_budget" 3 build/planted_budget.json \
         build/minibread --json --cart fixtures/planted_budget.min \

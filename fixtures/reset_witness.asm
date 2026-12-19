@@ -97,6 +97,19 @@
 21D4: 78 00 ; LD [BR:0x00],A -> 0x2200 (unmapped) -> illegal_access
 ; Expected stop: illegal_access at address 0x2200; the runner exits 3.
 
+; planted_marker_masked.min: entry pushes onto the marker address and faults.
+; PUSH BA writes the high byte 0xA5 to the marker at 0x21FF (latching it) and
+; then faults writing the low byte to the read-only 0x21FE in the same
+; instruction. The runner must stop at the fault, not report the marker.
+2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+21D0: CF 6E 00 22 ; LD SP,#0x2200   4 bus cycles
+21D4: B1 A5 ; LD B,#0xA5   2 bus cycles
+21D6: A0 ; PUSH BA -> 0xA5 to 0x21FF (marker latch), then low byte to
+     ; read-only 0x21FE -> illegal_access
+; Expected stop: illegal_access at address 0x21FE with instr_pc 0x21D6; the
+; runner exits 3. The marker latch (0x21FF = 0xA5) must not produce a pass.
+
 ; planted_budget.min: entry jumps to a one-instruction self-loop.
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
 2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)

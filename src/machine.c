@@ -112,18 +112,26 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         reason = mb_cpu_step(&m->cpu, &m->bus, &fault, &cost);
         m->cpu.cycles += (uint64_t)cost;
 
+        /*
+         * Ordering rule: a stop reason from this instruction wins over a
+         * marker write it performed first. The marker is a success signal
+         * only when the instruction completed cleanly; checking
+         * m->bus.marker_written before this branch would mask a fault raised
+         * by the same instruction (for example a stack push that latches the
+         * marker high byte and then faults on the low byte) as a pass.
+         */
+        if (reason != MB_STOP_NONE) {
+            m->fault = fault;
+            fill_context(&m->fault, &m->cpu, m->instr_pc);
+            return reason;
+        }
+
         if (m->bus.marker_written) {
             m->marker_written = true;
             memset(&m->fault, 0, sizeof(m->fault));
             m->fault.reason = MB_STOP_MARKER_REACHED;
             fill_context(&m->fault, &m->cpu, m->instr_pc);
             return MB_STOP_MARKER_REACHED;
-        }
-
-        if (reason != MB_STOP_NONE) {
-            m->fault = fault;
-            fill_context(&m->fault, &m->cpu, m->instr_pc);
-            return reason;
         }
     }
 }

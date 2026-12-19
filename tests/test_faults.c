@@ -5,9 +5,10 @@
  * and drives them through the real machine. Paths are relative to the
  * repository root; tests/run_tests.sh changes to the root before running.
  *
- * The four planted cartridges make every stop reason reachable from the same
+ * The five planted cartridges make every stop reason reachable from the same
  * authored BIOS: marker_reached (clean witness and wrong marker),
- * unsupported_opcode, illegal_access and cycle_budget_exhausted.
+ * unsupported_opcode, illegal_access (including a marker write that faults in
+ * the same instruction) and cycle_budget_exhausted.
  */
 
 #include <stddef.h>
@@ -25,6 +26,7 @@
 #define MB_WRONG_MARKER_FIXTURE "fixtures/planted_wrong_marker.min"
 #define MB_UNSUPPORTED_FIXTURE "fixtures/planted_unsupported.min"
 #define MB_ILLEGAL_FIXTURE "fixtures/planted_illegal_access.min"
+#define MB_MARKER_MASKED_FIXTURE "fixtures/planted_marker_masked.min"
 #define MB_BUDGET_FIXTURE "fixtures/planted_budget.min"
 
 /* Read exactly `size` bytes and reject a shorter or longer file. */
@@ -142,6 +144,54 @@ static int test_illegal_access(void)
     return 0;
 }
 
+/*
+ * A marker write and a fault in the same instruction must stop at the fault,
+ * not report a pass. PUSH BA writes the high byte 0xA5 to the marker 0x21FF,
+ * then faults writing the low byte to the read-only 0x21FE. The latched
+ * marker must not mask the illegal access.
+ */
+static int test_marker_masked(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    mb_stop_reason reason;
+
+    if (prepare(MB_MARKER_MASKED_FIXTURE, MB_DEFAULT_CYCLE_BUDGET, &m, bios,
+                cart) != 0) {
+        return 1;
+    }
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, reason);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.has_address);
+    TEST_ASSERT_EQ(0x21FE, m.fault.address);
+    TEST_ASSERT_EQ(0x21D6, m.fault.instr_pc);
+
+    /* The bus did latch the high byte; the latch must not mean success. */
+    TEST_ASSERT_TRUE(m.bus.marker_written);
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
+
+    {
+        FILE *file = tmpfile();
+        char json[4096];
+        size_t count;
+
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        rewind(file);
+        count = fread(json, 1u, sizeof(json) - 1u, file);
+        json[count] = '\0';
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"status\": \"fault\"") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"reason\": \"illegal_access\"") !=
+                         NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"status\": \"pass\"") == NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"value\": 165") != NULL);
+    }
+    return 0;
+}
+
 /* The self-loop is reached and the budget stops at or after 40 cycles. */
 static int test_cycle_budget(void)
 {
@@ -211,6 +261,7 @@ static int run_tests(void)
     failures += test_clean_witness();
     failures += test_unsupported_opcode();
     failures += test_illegal_access();
+    failures += test_marker_masked();
     failures += test_cycle_budget();
     failures += test_wrong_marker();
 
@@ -220,8 +271,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: planted faults unsupported, illegal access, budget and "
-           "wrong marker\n");
+    printf("PASS: planted faults unsupported, illegal access, masked marker, "
+           "budget and wrong marker\n");
     return 0;
 }
 
