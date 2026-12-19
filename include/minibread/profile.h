@@ -25,7 +25,10 @@
 #define MB_CART_BASE 0x2100u
 #define MB_CART_SIZE 256u
 
-/* Reset and authored entry points. */
+/*
+ * Reset and authored entry points. The authored BIOS jumps to
+ * MB_CART_VECTOR_ADDR, the executable handoff just past the cartridge magic.
+ */
 #define MB_RESET_VECTOR_ADDR 0x0000u
 #define MB_BIOS_ENTRY 0x0010u
 #define MB_CART_VECTOR_ADDR 0x2102u
@@ -34,7 +37,10 @@
 #define MB_CART_MARKER_ADDR 0x21FFu
 #define MB_CART_MARKER_VALUE 0xA5u
 
-/* Declared stack page and default run bound. */
+/*
+ * Declared stack page and default run bound. The stack page extends the
+ * 16-bit SP to the full bus address; zero is the declared profile value.
+ */
 #define MB_STACK_PAGE 0x00u
 #define MB_DEFAULT_CYCLE_BUDGET 1000000u
 

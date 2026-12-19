@@ -98,6 +98,7 @@
 
 #include "minibread/cpu.h"
 #include "minibread/bus.h"
+#include "minibread/profile.h"
 
 #include <string.h>
 
@@ -206,11 +207,22 @@ static bool fetch16(mb_exec_ctx *ctx, uint16_t *out)
     return true;
 }
 
+/*
+ * The declared stack page extends the 16-bit SP to the full bus address, the
+ * same page-register pattern used for EP/XP/YP. MB_STACK_PAGE is zero in the
+ * declared profile, so the composed address equals SP; changing the declared
+ * page now moves stack traffic instead of being a silent no-op.
+ */
+static uint32_t stack_addr(const mb_cpu *cpu)
+{
+    return ((uint32_t)MB_STACK_PAGE << 16) | (uint32_t)cpu->sp;
+}
+
 /* The stack pre-decrements on push and post-increments on pop. */
 static bool push8(mb_exec_ctx *ctx, uint8_t value)
 {
     ctx->cpu->sp--;
-    return write8(ctx, ctx->cpu->sp, value);
+    return write8(ctx, stack_addr(ctx->cpu), value);
 }
 
 /* Push high byte then low byte so a later pop16 yields low then high. */
@@ -227,7 +239,7 @@ static bool push16(mb_exec_ctx *ctx, uint16_t value)
 
 static bool pop8(mb_exec_ctx *ctx, uint8_t *out)
 {
-    if (!read8(ctx, ctx->cpu->sp, out)) {
+    if (!read8(ctx, stack_addr(ctx->cpu), out)) {
         return false;
     }
     ctx->cpu->sp++;

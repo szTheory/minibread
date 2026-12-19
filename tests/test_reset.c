@@ -113,6 +113,46 @@ static int test_reset_faults_when_vector_unreadable(void)
     return 0;
 }
 
+/*
+ * The authored BIOS jumps to the declared cartridge vector, and that vector
+ * begins with the executable handoff. Changing MB_CART_VECTOR_ADDR without
+ * updating the fixture now fails here instead of being a silent no-op.
+ */
+static int test_cartridge_vector(void)
+{
+    mb_machine m;
+    uint8_t rr = 0u;
+    uint8_t qq = 0u;
+    uint8_t op[3] = { 0u, 0u, 0u };
+    uint16_t qqrr;
+    uint16_t target;
+
+    prepare(&m);
+
+    /* 0x0019: F3 rr qq (JRL); target = instr_pc + qqrr + 2. */
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x0019u, &op[0]) == MB_BUS_OK);
+    TEST_ASSERT_EQ(0xF3u, op[0]);
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x001Au, &rr) == MB_BUS_OK);
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x001Bu, &qq) == MB_BUS_OK);
+    qqrr = (uint16_t)((uint16_t)rr | ((uint16_t)qq << 8));
+    target = (uint16_t)(0x0019u + qqrr + 2u);
+    TEST_ASSERT_EQ(MB_CART_VECTOR_ADDR, target);
+
+    /* The declared vector lies in the cartridge window and holds CE C4 00. */
+    TEST_ASSERT_TRUE(MB_CART_VECTOR_ADDR >= MB_CART_BASE);
+    TEST_ASSERT_TRUE(MB_CART_VECTOR_ADDR < MB_CART_BASE + MB_CART_SIZE);
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, MB_CART_VECTOR_ADDR, &op[0]) ==
+                     MB_BUS_OK);
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, MB_CART_VECTOR_ADDR + 1u, &op[1]) ==
+                     MB_BUS_OK);
+    TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, MB_CART_VECTOR_ADDR + 2u, &op[2]) ==
+                     MB_BUS_OK);
+    TEST_ASSERT_EQ(0xCEu, op[0]);
+    TEST_ASSERT_EQ(0xC4u, op[1]);
+    TEST_ASSERT_EQ(0x00u, op[2]);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -122,6 +162,7 @@ static int run_tests(void)
     failures += test_reset_vector_word();
     failures += test_reset_clears_previous_state();
     failures += test_reset_faults_when_vector_unreadable();
+    failures += test_cartridge_vector();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: reset suite had %d failing case(s)\n", failures);
