@@ -6,11 +6,17 @@ BUILD = build
 
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
-CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/report.c src/main.c
+CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/report.c \
+               src/main.c
+
+# Every target that links machine.o also links display.o. Keeping one shared
+# list means a new machine-linking target cannot silently omit the display.
+CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
+            $(BUILD)/display.o
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
-     $(BUILD)/test_faults $(BUILD)/test_runner
+     $(BUILD)/test_display $(BUILD)/test_faults $(BUILD)/test_runner
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -21,8 +27,11 @@ $(BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | 
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/cpu.c -o $@
 
-$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/display.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/machine.c -o $@
+
+$(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/display.c -o $@
 
 $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
@@ -54,8 +63,10 @@ $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machi
 $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_runner.c -o $@
 
-$(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                    $(BUILD)/report.o $(BUILD)/main.o
+$(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_display.c -o $@
+
+$(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 # Test-only mutant: same sources as the clean runner plus the deliberate
@@ -63,44 +74,45 @@ $(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
 $(BUILD)/minibread-mutant: $(BUILD)/minibread $(CORE_SOURCES)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DMB_TEST_MUTATE_ADD $(CORE_SOURCES) -o $@
 
-$(BUILD)/test_tracer: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                      $(BUILD)/reset_witness_bytes.o $(BUILD)/test_tracer.o
+$(BUILD)/test_tracer: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                      $(BUILD)/test_tracer.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_reset: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                     $(BUILD)/reset_witness_bytes.o $(BUILD)/test_reset.o
+$(BUILD)/test_reset: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                     $(BUILD)/test_reset.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_cpu: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                   $(BUILD)/reset_witness_bytes.o $(BUILD)/test_cpu.o
+$(BUILD)/test_cpu: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                   $(BUILD)/test_cpu.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_report: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                      $(BUILD)/report.o $(BUILD)/test_report.o
+$(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_bus: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                   $(BUILD)/test_bus.o
+$(BUILD)/test_bus: $(CORE_OBJS) $(BUILD)/test_bus.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_faults: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                      $(BUILD)/report.o $(BUILD)/test_faults.o
+$(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/test_runner: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-                      $(BUILD)/reset_witness_bytes.o $(BUILD)/test_runner.o
+$(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                      $(BUILD)/test_runner.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_bus $(BUILD)/test_report
+           $(BUILD)/test_bus $(BUILD)/test_report $(BUILD)/test_display
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_report
+	./$(BUILD)/test_display
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh

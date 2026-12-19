@@ -14,6 +14,8 @@ void mb_bus_init(mb_bus *bus)
 mb_bus_result mb_bus_map(mb_bus *bus, uint32_t base, uint32_t size,
                          uint8_t *data, bool writable)
 {
+    size_t i;
+
     if (data == NULL || size == 0u) {
         return MB_BUS_FAULT;
     }
@@ -24,6 +26,16 @@ mb_bus_result mb_bus_map(mb_bus *bus, uint32_t base, uint32_t size,
     if (size > (uint32_t)(UINT32_MAX - base)) {
         return MB_BUS_FAULT;
     }
+    /*
+     * Reject an overlapping region before inserting it. Each existing region
+     * was itself checked for overflow, so base + size cannot wrap here.
+     */
+    for (i = 0u; i < bus->region_count; i++) {
+        const mb_region *r = &bus->regions[i];
+        if (base < r->base + r->size && r->base < base + size) {
+            return MB_BUS_FAULT;
+        }
+    }
 
     bus->regions[bus->region_count].base = base;
     bus->regions[bus->region_count].size = size;
@@ -33,9 +45,45 @@ mb_bus_result mb_bus_map(mb_bus *bus, uint32_t base, uint32_t size,
     return MB_BUS_OK;
 }
 
+mb_bus_result mb_bus_add_device(mb_bus *bus, const mb_device *dev)
+{
+    if (dev == NULL || dev->size == 0u) {
+        return MB_BUS_FAULT;
+    }
+    if (bus->device_count >= MB_BUS_MAX_DEVICES) {
+        return MB_BUS_FAULT;
+    }
+    /* Reject any device whose end would wrap the 32-bit address space. */
+    if (dev->size > (uint32_t)(UINT32_MAX - dev->base)) {
+        return MB_BUS_FAULT;
+    }
+
+    bus->devices[bus->device_count] = *dev;
+    bus->device_count++;
+    return MB_BUS_OK;
+}
+
 mb_bus_result mb_bus_read8(const mb_bus *bus, uint32_t addr, uint8_t *out)
 {
     size_t i;
+
+    /*
+     * In-range devices are tried before the region table: a register-backed
+     * device (the RTC counter) overrides the plain register storage it sits
+     * on. PASS falls through to the region loop unchanged.
+     */
+    for (i = 0u; i < bus->device_count; i++) {
+        const mb_device *d = &bus->devices[i];
+        if (addr >= d->base && (addr - d->base) < d->size) {
+            mb_dev_result result = d->read(d->ctx, addr, out);
+            if (result == MB_DEV_HANDLED) {
+                return MB_BUS_OK;
+            }
+            if (result == MB_DEV_FAULT) {
+                return MB_BUS_FAULT;
+            }
+        }
+    }
 
     for (i = 0u; i < bus->region_count; i++) {
         const mb_region *r = &bus->regions[i];
@@ -60,6 +108,24 @@ mb_bus_result mb_bus_write8(mb_bus *bus, uint32_t addr, uint8_t value)
         bus->marker_value = value;
         bus->marker_written = true;
         return MB_BUS_OK;
+    }
+
+    /*
+     * After the marker latch, an in-range device services the write before
+     * the plain region table. PASS falls through, so a device may leave an
+     * address to its backing register storage (the RTC control byte does).
+     */
+    for (i = 0u; i < bus->device_count; i++) {
+        const mb_device *d = &bus->devices[i];
+        if (addr >= d->base && (addr - d->base) < d->size) {
+            mb_dev_result result = d->write(d->ctx, addr, value);
+            if (result == MB_DEV_HANDLED) {
+                return MB_BUS_OK;
+            }
+            if (result == MB_DEV_FAULT) {
+                return MB_BUS_FAULT;
+            }
+        }
     }
 
     for (i = 0u; i < bus->region_count; i++) {

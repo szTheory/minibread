@@ -24,6 +24,8 @@ const char *mb_report_reason_name(mb_stop_reason reason)
         return "illegal_access";
     case MB_STOP_CYCLE_BUDGET_EXHAUSTED:
         return "cycle_budget_exhausted";
+    case MB_STOP_FRAMES_ELAPSED:
+        return "frames_elapsed";
     }
     return "unknown";
 }
@@ -36,6 +38,10 @@ static const char *status_name(const mb_machine *m)
             return "pass";
         }
         return "check_failure";
+    }
+    /* Reaching the declared frame limit is a success stop, not a fault. */
+    if (m->fault.reason == MB_STOP_FRAMES_ELAPSED) {
+        return "pass";
     }
     return "fault";
 }

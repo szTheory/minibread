@@ -96,6 +96,10 @@ static int exit_code_for(const mb_machine *m)
         }
         return MB_EXIT_CHECK_FAILURE;
     }
+    /* Reaching the declared frame limit is a success stop, not a fault. */
+    if (m->fault.reason == MB_STOP_FRAMES_ELAPSED) {
+        return MB_EXIT_PASS;
+    }
     return MB_EXIT_FAULT;
 }
 

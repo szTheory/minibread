@@ -7,12 +7,21 @@
 #include "profile.h"
 #include "bus.h"
 #include "cpu.h"
+#include "display.h"
 
 typedef struct {
     mb_cpu cpu;
     mb_bus bus;
     uint8_t ram[MB_RAM_SIZE];   /* per-instance; never file-static or global */
     uint8_t regs[MB_REG_SIZE];  /* per-instance; never file-static or global */
+    mb_display display;
+    uint32_t frame_index;
+    uint64_t next_frame_cycle;
+    uint32_t frame_limit;
+    bool frames_limited;
+    uint32_t rtc_seconds;
+    uint64_t next_rtc_cycle;
+    bool rtc_enabled;
     uint64_t budget;
     uint16_t instr_pc;
     bool marker_written;
@@ -21,12 +30,28 @@ typedef struct {
 
 /*
  * Bind caller-owned BIOS and cartridge buffers and map the per-instance RAM
- * and register arrays. bios must point to at least MB_BIOS_SIZE bytes and
- * cart to at least MB_CART_SIZE bytes; callers zero-fill the backing buffer.
- * Returns false if any region cannot be mapped (a NULL buffer or a full
- * region table), so a construction failure is not silently degraded.
+ * and register arrays. bios must point to at least bios_len bytes (and at
+ * least MB_BIOS_SIZE); cart must point to at least max(cart_len, MB_CART_SIZE)
+ * bytes so the declared minimum cartridge window is always addressable.
+ * Callers zero-fill the backing buffers. The cartridge region maps the
+ * loaded length with the MB_CART_SIZE minimum window, so a short Phase 1
+ * fixture still leaves 0x2200 unmapped. On any failure the machine is
+ * cleared and false is returned, so no partial mapping survives.
+ */
+bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
+                           uint8_t *cart, size_t cart_len);
+
+/*
+ * Convenience wrapper for the Phase 1 call sites: sized with MB_BIOS_SIZE and
+ * MB_CART_SIZE, so the short-fixture window is unchanged.
  */
 bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
+
+/*
+ * Inject the starting RTC seconds. The counter is then advanced from CPU
+ * cycles only; the core never reads a host clock.
+ */
+void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
 
 /*
  * Read the reset vector and load the CPU reset state. If the vector is

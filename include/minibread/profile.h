@@ -47,4 +47,88 @@
 /* Minimum cartridge header length accepted by the loader (Plan 01-03). */
 #define MB_CART_MIN_SIZE 0xD0u
 
+/*
+ * Phase 2 declared profile.
+ *
+ * Every value below is a declared profile value for the authored machine,
+ * not a hardware-verified description of any retail system. The Pokémon-Mini
+ * register map, display layout and timing are community reverse-engineering;
+ * they are recorded here as testable assumptions, not vendor facts.
+ *
+ * The PRC_MODE map-enable bit is a declared choice where community sources
+ * disagree (one source puts map enable on bit 1, another on bit 2). This
+ * profile declares bit 2 and the direct-write path is tested first, so the
+ * disagreement cannot silently change what the authored scene renders.
+ */
+
+/* Cartridge window. The loaded image is mapped from MB_CART_BASE upward. */
+#define MB_CART_MAX_SIZE 65536u
+
+/* Display: one 96x64 1-bit panel and its guest-visible frame buffer. */
+#define MB_DISPLAY_WIDTH 96u
+#define MB_DISPLAY_HEIGHT 64u
+#define MB_FRAMEBUFFER_BASE 0x1000u
+#define MB_FRAMEBUFFER_SIZE 768u
+#define MB_TILEMAP_BASE 0x1360u
+#define MB_TILEMAP_COLS 12u
+#define MB_TILEMAP_ROWS 16u
+#define MB_TILE_BYTES 8u
+
+/* PRC registers in the declared register window. */
+#define MB_PRC_MODE_ADDR 0x2080u
+#define MB_PRC_RATE_ADDR 0x2081u
+#define MB_PRC_MAP_ADDR 0x2082u
+#define MB_PRC_SCROLL_X_ADDR 0x2086u
+#define MB_PRC_SCROLL_Y_ADDR 0x2087u
+#define MB_PRC_CNT_ADDR 0x208Au
+#define MB_PRC_MODE_MAP_ENABLE 0x02u
+#define MB_PRC_MODE_LCD_ENABLE 0x08u
+
+/*
+ * Declared cadence. The CPU is treated as 4 MHz and the panel as 72 frames
+ * per second; 55556 cycles per frame is a declared profile value (the
+ * community figure is about 55,634), so no hardware timing accuracy is
+ * claimed.
+ */
+#define MB_FPS 72u
+#define MB_CYCLES_PER_FRAME 55556u
+#define MB_CYCLES_PER_SECOND (MB_CYCLES_PER_FRAME * MB_FPS)
+
+/* Declared audio output: signed 16-bit mono with headroom below full scale. */
+#define MB_AUDIO_RATE 22050u
+#define MB_AUDIO_AMP 16384
+#define MB_AUDIO_MAX_FRAMES 3600u
+
+/* Declared input register. */
+#define MB_KEYPAD_ADDR 0x2052u
+
+/* Declared serial EEPROM: 8 KiB, 32-byte page, 13-bit address. */
+#define MB_EEPROM_SIZE 8192u
+#define MB_EEPROM_PAGE 32u
+#define MB_EEPROM_ADDR_MASK 0x1FFFu
+#define MB_IO_DIR_ADDR 0x2060u
+#define MB_IO_DATA_ADDR 0x2061u
+#define MB_EEPROM_SDA_BIT 0x04u
+#define MB_EEPROM_SCL_BIT 0x08u
+
+/* Declared audio control registers. */
+#define MB_AUD_VOL_ADDR 0x2071u
+#define MB_AUD_CTRL_ADDR 0x2070u
+
+/* Declared Timer 3 preset/pivot registers and clock. */
+#define MB_TMR3_PRESET_LO_ADDR 0x204Au
+#define MB_TMR3_PRESET_HI_ADDR 0x204Bu
+#define MB_TMR3_PIVOT_LO_ADDR 0x204Cu
+#define MB_TMR3_PIVOT_HI_ADDR 0x204Du
+#define MB_TIMER3_CLOCK_HZ 2000000u
+
+/* Declared RTC: control byte then a 24-bit little-endian seconds counter. */
+#define MB_RTC_CTRL_ADDR 0x2008u
+#define MB_RTC_SECONDS_ADDR 0x2009u
+
+/* Declared project save-container format (not a hardware format). */
+#define MB_SAVE_MAGIC "MBSV"
+#define MB_SAVE_VERSION 1u
+#define MB_SAVE_HEADER_SIZE 14u
+
 #endif /* MB_PROFILE_H */

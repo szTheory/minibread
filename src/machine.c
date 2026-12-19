@@ -25,34 +25,101 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
     fault->regs.yp = cpu->yp;
 }
 
-bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
+/*
+ * RTC register device. The control byte at MB_RTC_CTRL_ADDR falls through to
+ * plain register storage; the three counter bytes at MB_RTC_SECONDS_ADDR
+ * read and write the injected 24-bit seconds value. The counter is advanced
+ * from CPU cycles in the frame tick, never from a host clock.
+ */
+static mb_dev_result rtc_read(void *ctx, uint32_t addr, uint8_t *out)
 {
-    bool ok = true;
+    const mb_machine *m = ctx;
+    uint32_t offset;
+
+    if (addr >= MB_RTC_SECONDS_ADDR &&
+        (addr - MB_RTC_SECONDS_ADDR) < 3u) {
+        offset = (addr - MB_RTC_SECONDS_ADDR) * 8u;
+        *out = (uint8_t)((m->rtc_seconds >> offset) & 0xFFu);
+        return MB_DEV_HANDLED;
+    }
+    return MB_DEV_PASS;
+}
+
+static mb_dev_result rtc_write(void *ctx, uint32_t addr, uint8_t value)
+{
+    mb_machine *m = ctx;
+    uint32_t offset;
+    uint32_t mask;
+
+    if (addr >= MB_RTC_SECONDS_ADDR &&
+        (addr - MB_RTC_SECONDS_ADDR) < 3u) {
+        offset = (addr - MB_RTC_SECONDS_ADDR) * 8u;
+        mask = 0xFFu << offset;
+        m->rtc_seconds = (m->rtc_seconds & ~mask) |
+                         ((uint32_t)value << offset);
+        return MB_DEV_HANDLED;
+    }
+    return MB_DEV_PASS;
+}
+
+bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
+                           uint8_t *cart, size_t cart_len)
+{
+    mb_device rtc;
+    size_t cart_region;
 
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
 
+    if (bios == NULL || bios_len < MB_BIOS_SIZE || cart == NULL ||
+        cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
+        return false;
+    }
+
+    /* Map the loaded cartridge length, never below the Phase 1 window. */
+    cart_region = cart_len < MB_CART_SIZE ? (size_t)MB_CART_SIZE : cart_len;
+
     if (mb_bus_map(&m->bus, MB_BIOS_BASE, MB_BIOS_SIZE, bios, false) !=
-        MB_BUS_OK) {
-        ok = false;
+            MB_BUS_OK ||
+        mb_bus_map(&m->bus, MB_RAM_BASE, MB_RAM_SIZE, m->ram, true) !=
+            MB_BUS_OK ||
+        mb_bus_map(&m->bus, MB_REG_BASE, MB_REG_SIZE, m->regs, true) !=
+            MB_BUS_OK ||
+        mb_bus_map(&m->bus, MB_CART_BASE, (uint32_t)cart_region, cart,
+                   false) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
     }
-    if (mb_bus_map(&m->bus, MB_RAM_BASE, MB_RAM_SIZE, m->ram, true) !=
-        MB_BUS_OK) {
-        ok = false;
-    }
-    if (mb_bus_map(&m->bus, MB_REG_BASE, MB_REG_SIZE, m->regs, true) !=
-        MB_BUS_OK) {
-        ok = false;
-    }
-    if (mb_bus_map(&m->bus, MB_CART_BASE, MB_CART_SIZE, cart, false) !=
-        MB_BUS_OK) {
-        ok = false;
+
+    /*
+     * Register the RTC device once per machine instance, after the region
+     * mappings and never in mb_machine_reset: reset runs repeatedly and a
+     * second registration would append a duplicate device.
+     */
+    rtc.base = MB_RTC_CTRL_ADDR;
+    rtc.size = 4u;
+    rtc.read = rtc_read;
+    rtc.write = rtc_write;
+    rtc.ctx = m;
+    if (mb_bus_add_device(&m->bus, &rtc) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
     }
 
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->marker_written = false;
-    return ok;
+    return true;
+}
+
+bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
+{
+    return mb_machine_init_sized(m, bios, MB_BIOS_SIZE, cart, MB_CART_SIZE);
+}
+
+void mb_machine_set_rtc(mb_machine *m, uint32_t seconds)
+{
+    m->rtc_seconds = seconds & 0xFFFFFFu;
 }
 
 void mb_machine_reset(mb_machine *m)
@@ -70,11 +137,24 @@ void mb_machine_reset(mb_machine *m)
     }
 
     mb_cpu_reset(&m->cpu, entry);
+    mb_display_init(&m->display);
     memset(&m->fault, 0, sizeof(m->fault));
     m->instr_pc = entry;
     m->marker_written = false;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;
+
+    /*
+     * Reset clears the run-boundary fields; callers arm them after reset.
+     * The injected RTC start survives reset, and the cycle-driven counter
+     * re-arms to one declared second from the fresh CPU cycle count.
+     */
+    m->frame_index = 0u;
+    m->next_frame_cycle = 0u;
+    m->frame_limit = 0u;
+    m->frames_limited = false;
+    m->next_rtc_cycle = (uint64_t)MB_CYCLES_PER_SECOND;
+    m->rtc_enabled = true;
 
     if (!vector_ok) {
         /*
@@ -88,6 +168,19 @@ void mb_machine_reset(mb_machine *m)
     }
 }
 
+/*
+ * Advance the declared 4-bit frame counter in PRC_RATE bits 7-4 so a guest
+ * poll of 0x2081 observes a frame change. This is a declared profile
+ * behavior, not a hardware-verified divider.
+ */
+static void advance_frame_counter(uint8_t *regs)
+{
+    size_t index = (size_t)(MB_PRC_RATE_ADDR - MB_REG_BASE);
+    uint8_t count = (uint8_t)((regs[index] >> 4) + 1u);
+
+    regs[index] = (uint8_t)((regs[index] & 0x0Fu) | ((count & 0x0Fu) << 4));
+}
+
 mb_stop_reason mb_machine_run(mb_machine *m)
 {
     /* A fault recorded during reset (unreadable vector) stops the run first. */
@@ -99,6 +192,13 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         mb_fault fault;
         uint32_t cost = 0u;
         mb_stop_reason reason;
+
+        if (m->frames_limited && m->frame_index >= m->frame_limit) {
+            memset(&m->fault, 0, sizeof(m->fault));
+            m->fault.reason = MB_STOP_FRAMES_ELAPSED;
+            fill_context(&m->fault, &m->cpu, m->cpu.pc);
+            return MB_STOP_FRAMES_ELAPSED;
+        }
 
         if (m->cpu.cycles >= m->budget) {
             memset(&m->fault, 0, sizeof(m->fault));
@@ -132,6 +232,31 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             m->fault.reason = MB_STOP_MARKER_REACHED;
             fill_context(&m->fault, &m->cpu, m->instr_pc);
             return MB_STOP_MARKER_REACHED;
+        }
+
+        /*
+         * Declared frame tick order: the guest has just run for a frame of
+         * cycles, so the render sees the frame it produced. The frame
+         * counter, the RTC second and later input/audio all advance on this
+         * same boundary. The cycle budget above wins when it expires first.
+         */
+        if (m->frames_limited && m->cpu.cycles >= m->next_frame_cycle) {
+            mb_display_render(&m->display, &m->bus, m->regs, false);
+            m->frame_index++;
+            m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
+            advance_frame_counter(m->regs);
+
+            if (m->rtc_enabled && m->cpu.cycles >= m->next_rtc_cycle) {
+                m->rtc_seconds = (m->rtc_seconds + 1u) & 0xFFFFFFu;
+                m->next_rtc_cycle += (uint64_t)MB_CYCLES_PER_SECOND;
+            }
+
+            if (m->frame_index >= m->frame_limit) {
+                memset(&m->fault, 0, sizeof(m->fault));
+                m->fault.reason = MB_STOP_FRAMES_ELAPSED;
+                fill_context(&m->fault, &m->cpu, m->cpu.pc);
+                return MB_STOP_FRAMES_ELAPSED;
+            }
         }
     }
 }
