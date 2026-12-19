@@ -513,6 +513,17 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         } else if (!fetch8(&ctx, &operand)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
+#ifdef MB_TEST_MUTATE_ADD
+        /*
+         * Test-only mutation (T-01-13): deliberately corrupt ADD A,#imm so
+         * the planted-fault suite can prove the witness check is not vacuous.
+         * The default build never defines MB_TEST_MUTATE_ADD; the mutant is
+         * built only by the planted-fault-check target.
+         */
+        if (family == 0x00u && sel == 2u) {
+            operand = (uint8_t)(operand + 1u);
+        }
+#endif
         exec_alu(cpu, family, operand);
         *cost_out = 2u;
         return MB_STOP_NONE;

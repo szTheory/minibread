@@ -4,6 +4,10 @@ CPPFLAGS = -Iinclude
 
 BUILD = build
 
+# Sources linked into the shipped runner. The mutant target recompiles these
+# with the test-only MB_TEST_MUTATE_ADD hook.
+CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/report.c src/main.c
+
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
      $(BUILD)/test_faults $(BUILD)/test_runner
@@ -54,6 +58,11 @@ $(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                     $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+# Test-only mutant: same sources as the clean runner plus the deliberate
+# ADD A,#imm defect. Never part of `all` and never the gated artifact.
+$(BUILD)/minibread-mutant: $(BUILD)/minibread $(CORE_SOURCES)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DMB_TEST_MUTATE_ADD $(CORE_SOURCES) -o $@
+
 $(BUILD)/test_tracer: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                       $(BUILD)/reset_witness_bytes.o $(BUILD)/test_tracer.o
 	$(CC) $(CFLAGS) $^ -o $@
@@ -96,9 +105,14 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh
 
+# Build the clean and mutant runners, then prove every injected defect,
+# including the deliberate CPU mutation, turns the expected check red.
+planted-fault-check: test-unit $(BUILD)/minibread $(BUILD)/minibread-mutant
+	./tests/planted_fault.sh
+
 check: test-unit test-integration
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test-tracer test-unit test-integration check clean
+.PHONY: all test-tracer test-unit test-integration planted-fault-check check clean
