@@ -1,0 +1,25 @@
+# Vendored libretro ABI header - provenance
+
+File: `vendor/libretro/libretro.h`
+
+Source URL:
+https://raw.githubusercontent.com/libretro/libretro-common/0dba3604873f41c37cd166dfb700a335743cc343/include/libretro.h
+
+Upstream repository: https://github.com/libretro/libretro-common
+
+Commit: 0dba3604873f41c37cd166dfb700a335743cc343
+Date: 2026-12-16
+Lines: 11477
+SHA-256: c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9
+
+License: MIT-style. The copyright and permission notice at the top of
+`libretro.h` is retained unmodified. Copyright (C) 2010-2024 The RetroArch
+team.
+
+The header is vendored byte-for-byte unmodified. No other file from
+`libretro-common` is vendored: the adapter needs no host file, VFS or
+threading helpers, so `libretro-common` is deliberately absent.
+
+No implementation was copied from libretro or RetroArch. MiniBread links the
+vendored declarations to its own `src/libretro.c` adapter; the guest core,
+the adapter and the dlopen harness are original code.

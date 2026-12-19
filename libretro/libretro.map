@@ -1,0 +1,7 @@
+/* GNU ld version script: export the libretro ABI surface and nothing else. */
+{
+  global:
+    retro_*;
+  local:
+    *;
+};

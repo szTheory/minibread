@@ -4,6 +4,12 @@ CPPFLAGS = -Iinclude
 
 BUILD = build
 
+# Version single source: the CLI, the core and the generated .info all read it.
+VERSION := $(shell cat VERSION)
+
+# Platform selectors for the shared libretro artifact and its export control.
+UNAME_S := $(shell uname -s)
+
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
 CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/input.c \
@@ -15,6 +21,27 @@ CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/input.c \
 CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
             $(BUILD)/display.o $(BUILD)/input.o $(BUILD)/audio.o \
             $(BUILD)/eeprom.o
+
+# PIC objects for the shared libretro core: the same CORE_OBJS plus the adapter
+# and the embedded synthetic BIOS. Never main.o, report.o or save.o.
+PIC_BUILD = $(BUILD)/pic
+PIC_OBJS = $(CORE_OBJS:$(BUILD)/%.o=$(PIC_BUILD)/%.o) \
+           $(PIC_BUILD)/libretro.o $(PIC_BUILD)/reset_witness_bytes.o
+
+ifeq ($(UNAME_S),Darwin)
+LIBRETRO_ARTIFACT = $(BUILD)/minibread_libretro.dylib
+LIBRETRO_LINK = $(CC) -dynamiclib \
+                -Wl,-exported_symbols_list,libretro/libretro.exp
+DLLIB =
+else
+LIBRETRO_ARTIFACT = $(BUILD)/minibread_libretro.so
+LIBRETRO_LINK = $(CC) -shared \
+                -Wl,--version-script=libretro/libretro.map \
+                -Wl,--no-undefined
+DLLIB = -ldl
+endif
+
+LIBRETRO_INFO = $(BUILD)/minibread_libretro.info
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
@@ -59,6 +86,44 @@ $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/input.
 
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
+
+# --- Shared libretro core -------------------------------------------------
+# The adapter links CORE_OBJS + libretro.o + reset_witness_bytes.o only; the
+# runner's main.o, report.o and save.o are deliberately absent.
+
+$(PIC_BUILD):
+	mkdir -p $(PIC_BUILD)
+
+$(PIC_BUILD)/%.o: src/%.c | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c $< -o $@
+
+$(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
+                         include/minibread/machine.h include/minibread/audio.h \
+                         include/minibread/input.h include/minibread/profile.h \
+                         | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) -Ivendor/libretro -DMB_VERSION=\"$(VERSION)\" \
+	    $(CFLAGS) -fPIC -c src/libretro.c -o $@
+
+$(PIC_BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -c fixtures/reset_witness_bytes.c -o $@
+
+$(LIBRETRO_ARTIFACT): $(PIC_OBJS) libretro/libretro.map libretro/libretro.exp \
+                      | $(BUILD)
+	$(LIBRETRO_LINK) $(PIC_OBJS) -o $@
+
+# Generated from the tracked template; never hand-edit the output.
+$(LIBRETRO_INFO): libretro/minibread_libretro.info.in VERSION | $(BUILD)
+	sed 's|@VERSION@|$(VERSION)|g' libretro/minibread_libretro.info.in > $@
+
+libretro: $(LIBRETRO_ARTIFACT) $(LIBRETRO_INFO)
+
+$(BUILD)/test_libretro_host: tests/test_libretro_host.c vendor/libretro/libretro.h \
+                             include/minibread/input.h include/minibread/profile.h \
+                             | $(BUILD)
+	$(CC) $(CPPFLAGS) -Ivendor/libretro $(CFLAGS) tests/test_libretro_host.c \
+	    $(DLLIB) -o $@
+
+test-libretro: $(BUILD)/test_libretro_host
 
 $(BUILD)/play_scene_bytes.o: fixtures/play_scene_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/play_scene_bytes.c -o $@
@@ -196,4 +261,4 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
-        play-scenario check clean
+        play-scenario check libretro test-libretro clean

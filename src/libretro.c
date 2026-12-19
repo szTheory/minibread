@@ -1,0 +1,289 @@
+/*
+ * libretro adapter over the pure MiniBread core.
+ *
+ * This translation unit owns the libretro ABI surface and the frontend
+ * callbacks. It links the shared core objects (bus, cpu, machine, display,
+ * input, audio, eeprom) plus the embedded synthetic BIOS fixture, and never
+ * the runner's main.o, report.o or save.o. The guest clock, bus and devices
+ * stay independent of host files, UI, audio devices and wall time; this file
+ * is the only place that touches the frontend.
+ *
+ * The per-frame path uses the three shared core verbs from Phase 3 plan 01:
+ * mb_machine_set_buttons, mb_audio_frame_begin and mb_machine_step_frame. It
+ * never calls mb_machine_run per frame and never memsets the fault: the
+ * one-frame verb already treats only guest faults as sticky.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "libretro.h"
+#include "minibread/audio.h"
+#include "minibread/input.h"
+#include "minibread/machine.h"
+#include "minibread/profile.h"
+
+#ifndef MB_VERSION
+#error "MB_VERSION must be defined by the build from the VERSION file"
+#endif
+
+/* The embedded synthetic BIOS: original bytes, no retail firmware. */
+extern uint8_t mb_fixture_bios_reset_witness[4096];
+
+/* One declared frame emits 306 or 307 mono samples, never more. */
+#define MB_LIBRETRO_MAX_SAMPLES 307u
+
+/* A generous per-session cycle bound; a real fault still stops the run. */
+#define MB_LIBRETRO_FRAME_BUDGET 3600u
+
+/*
+ * One core instance. Static storage keeps the adapter allocation-free; the
+ * purity gate allows memset/memcpy but not host file I/O or printing.
+ */
+static struct {
+    mb_machine m;
+    uint8_t cart[MB_CART_MAX_SIZE];
+    int16_t mono[MB_LIBRETRO_MAX_SAMPLES];
+    int16_t stereo[2u * MB_LIBRETRO_MAX_SAMPLES];
+    uint16_t video[MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT];
+    retro_environment_t env;
+    retro_video_refresh_t video_refresh;
+    retro_audio_sample_t audio_sample;
+    retro_audio_sample_batch_t audio_batch;
+    retro_input_poll_t input_poll;
+    retro_input_state_t input_state;
+    enum retro_pixel_format format;
+    mb_stop_reason fault;
+    bool loaded;
+} g;
+
+/* The RetroPad id for each MiniBread button, in the profile's bit order. */
+static const struct {
+    unsigned id;
+    unsigned bit;
+} g_button_map[] = {
+    { RETRO_DEVICE_ID_JOYPAD_A, (unsigned)MB_BTN_A },
+    { RETRO_DEVICE_ID_JOYPAD_B, (unsigned)MB_BTN_B },
+    { RETRO_DEVICE_ID_JOYPAD_X, (unsigned)MB_BTN_C },
+    { RETRO_DEVICE_ID_JOYPAD_UP, (unsigned)MB_BTN_UP },
+    { RETRO_DEVICE_ID_JOYPAD_DOWN, (unsigned)MB_BTN_DOWN },
+    { RETRO_DEVICE_ID_JOYPAD_LEFT, (unsigned)MB_BTN_LEFT },
+    { RETRO_DEVICE_ID_JOYPAD_RIGHT, (unsigned)MB_BTN_RIGHT },
+    { RETRO_DEVICE_ID_JOYPAD_START, (unsigned)MB_BTN_POWER }
+};
+
+/* Clear the per-session machine state but keep the frontend callbacks. */
+static void reset_session(void)
+{
+    memset(&g.m, 0, sizeof(g.m));
+    g.fault = MB_STOP_NONE;
+    g.format = RETRO_PIXEL_FORMAT_0RGB1555;
+    g.loaded = false;
+}
+
+static void request_pixel_format(void)
+{
+    enum retro_pixel_format requested = RETRO_PIXEL_FORMAT_RGB565;
+    bool accepted = false;
+
+    if (g.env != NULL) {
+        accepted = g.env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &requested);
+    }
+    g.format = accepted ? RETRO_PIXEL_FORMAT_RGB565
+                        : RETRO_PIXEL_FORMAT_0RGB1555;
+}
+
+static void set_input_descriptors(void)
+{
+    static const struct retro_input_descriptor descriptors[] = {
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "A" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "B" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X, "C" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Up" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Down" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" },
+        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Power" },
+        { 0, 0, 0, 0, NULL }
+    };
+
+    if (g.env != NULL) {
+        (void)g.env(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,
+                    (void *)descriptors);
+    }
+}
+
+/* Read port 0's joypad once and fold it into the MiniBread button mask. */
+static uint8_t read_buttons(void)
+{
+    uint8_t mask = 0u;
+    size_t i;
+
+    if (g.input_state == NULL) {
+        return 0u;
+    }
+    for (i = 0u; i < sizeof(g_button_map) / sizeof(g_button_map[0]); i++) {
+        if (g.input_state(0u, RETRO_DEVICE_JOYPAD, 0u,
+                          g_button_map[i].id) != 0) {
+            mask |= (uint8_t)(1u << g_button_map[i].bit);
+        }
+    }
+    return mask;
+}
+
+/* Convert the logical 1-bit frame to the frontend's pixel format. */
+static void render_video(void)
+{
+    uint16_t lit = (g.format == RETRO_PIXEL_FORMAT_RGB565) ? 0xFFFFu : 0x7FFFu;
+    uint32_t x;
+    uint32_t y;
+
+    for (y = 0u; y < MB_DISPLAY_HEIGHT; y++) {
+        for (x = 0u; x < MB_DISPLAY_WIDTH; x++) {
+            g.video[y * MB_DISPLAY_WIDTH + x] =
+                mb_display_pixel(&g.m.display, x, y) != 0u ? lit : 0u;
+        }
+    }
+    if (g.video_refresh != NULL) {
+        g.video_refresh(g.video, MB_DISPLAY_WIDTH, MB_DISPLAY_HEIGHT,
+                        MB_DISPLAY_WIDTH * sizeof(uint16_t));
+    }
+}
+
+/* Duplicate the mono frame to interleaved stereo and pass frames, not samples. */
+static void emit_audio(void)
+{
+    size_t count = g.m.audio.count;
+    size_t i;
+
+    if (count > MB_LIBRETRO_MAX_SAMPLES) {
+        count = MB_LIBRETRO_MAX_SAMPLES;
+    }
+    for (i = 0u; i < count; i++) {
+        g.stereo[i * 2u] = g.mono[i];
+        g.stereo[i * 2u + 1u] = g.mono[i];
+    }
+    if (g.audio_batch != NULL) {
+        (void)g.audio_batch(g.stereo, count);
+    }
+}
+
+RETRO_API void retro_set_environment(retro_environment_t cb)
+{
+    g.env = cb;
+}
+
+RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb)
+{
+    g.video_refresh = cb;
+}
+
+RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
+{
+    g.audio_batch = cb;
+}
+
+RETRO_API void retro_set_input_poll(retro_input_poll_t cb)
+{
+    g.input_poll = cb;
+}
+
+RETRO_API void retro_set_input_state(retro_input_state_t cb)
+{
+    g.input_state = cb;
+}
+
+RETRO_API void retro_init(void)
+{
+    reset_session();
+}
+
+RETRO_API void retro_deinit(void)
+{
+    reset_session();
+}
+
+RETRO_API unsigned retro_api_version(void)
+{
+    return RETRO_API_VERSION;
+}
+
+RETRO_API bool retro_load_game(const struct retro_game_info *game)
+{
+    if (game == NULL || game->data == NULL ||
+        game->size < (size_t)MB_CART_MIN_SIZE ||
+        game->size > (size_t)MB_CART_MAX_SIZE) {
+        return false;
+    }
+
+    /*
+     * retro_game_info::data is borrowed for the duration of this call. Copy
+     * it into adapter-owned storage and zero the tail; the bus must never
+     * point at frontend memory.
+     */
+    memset(g.cart, 0, sizeof(g.cart));
+    memcpy(g.cart, game->data, game->size);
+
+    if (!mb_machine_init_sized(&g.m, mb_fixture_bios_reset_witness,
+                               (size_t)MB_BIOS_SIZE, g.cart, game->size)) {
+        return false;
+    }
+
+    /*
+     * Bind the per-frame mono buffer before reset. Reset clears the run
+     * counters but keeps the caller-owned pointer and capacity.
+     */
+    mb_audio_init(&g.m.audio, g.mono, MB_LIBRETRO_MAX_SAMPLES);
+    mb_machine_reset(&g.m);
+
+    /* Reset clears the run-boundary fields; arm them for the first frame. */
+    g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    g.m.budget = (uint64_t)MB_CYCLES_PER_FRAME * MB_LIBRETRO_FRAME_BUDGET;
+
+    g.fault = MB_STOP_NONE;
+    g.loaded = true;
+
+    request_pixel_format();
+    set_input_descriptors();
+    return true;
+}
+
+RETRO_API void retro_run(void)
+{
+    mb_stop_reason reason;
+
+    if (!g.loaded) {
+        return;
+    }
+
+    /* Poll once per frame, before the step, so input never lags a frame. */
+    if (g.input_poll != NULL) {
+        g.input_poll();
+    }
+
+    if (g.fault == MB_STOP_NONE) {
+        mb_machine_set_buttons(&g.m, read_buttons());
+        mb_audio_frame_begin(&g.m.audio);
+        reason = mb_machine_step_frame(&g.m);
+
+        /*
+         * frames_elapsed is a normal per-frame return. Only a guest fault or
+         * an exhausted bound latches, and a latched fault stops advancing.
+         */
+        if (reason == MB_STOP_UNSUPPORTED_OPCODE ||
+            reason == MB_STOP_ILLEGAL_ACCESS ||
+            reason == MB_STOP_CYCLE_BUDGET_EXHAUSTED) {
+            g.fault = reason;
+        }
+    }
+
+    render_video();
+    emit_audio();
+}
+
+RETRO_API void retro_unload_game(void)
+{
+    /* Never zero the EEPROM: the frontend owns the .srm lifecycle. */
+    g.loaded = false;
+}
