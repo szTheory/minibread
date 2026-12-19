@@ -1,0 +1,244 @@
+/*
+ * Integration test: fixture binaries, C mirrors and per-instance machine state.
+ *
+ * This is the only test allowed to read the tracked fixture files. It proves
+ * three contracts that the in-memory tests cannot:
+ *
+ *   1. fixtures/bios_reset_witness.bin and fixtures/reset_witness.min match
+ *      the byte-for-byte C mirror in fixtures/reset_witness_bytes.c. Drift
+ *      fails at the first differing offset with expected and actual bytes.
+ *   2. The loaded witness reaches the marker at 0x21FF with 0xA5 in exactly
+ *      44 declared bus cycles.
+ *   3. Two machine instances own independent RAM and register-window storage:
+ *      mutating one instance leaves the other unchanged, and both produce the
+ *      same witness result. Comparing results alone would not prove this.
+ *
+ * Paths are relative to the repository root; tests/run_tests.sh changes to
+ * the root before running.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "minibread/bus.h"
+#include "minibread/machine.h"
+#include "minibread/profile.h"
+#include "test.h"
+
+#define MB_BIOS_FIXTURE "fixtures/bios_reset_witness.bin"
+#define MB_WITNESS_FIXTURE "fixtures/reset_witness.min"
+
+/* The byte-for-byte C mirror of both fixture images. */
+extern const size_t mb_fixture_bios_reset_witness_size;
+extern const size_t mb_fixture_reset_witness_size;
+extern uint8_t mb_fixture_bios_reset_witness[];
+extern uint8_t mb_fixture_reset_witness[];
+
+/*
+ * Read a file into a fixed buffer and return its exact length. A file longer
+ * than capacity is rejected instead of silently truncated.
+ */
+static int load_file(const char *path, uint8_t *buffer, size_t capacity,
+                     size_t *out_len)
+{
+    FILE *file = fopen(path, "rb");
+    size_t count;
+    int extra;
+
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    count = fread(buffer, 1u, capacity, file);
+    if (ferror(file) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read %s\n", path);
+        return 1;
+    }
+    extra = fgetc(file);
+    fclose(file);
+    if (extra != EOF) {
+        fprintf(stderr, "FAIL: %s is longer than %lu bytes\n", path,
+                (unsigned long)capacity);
+        return 1;
+    }
+    *out_len = count;
+    return 0;
+}
+
+/* Compare two byte images and report the first differing offset. */
+static int compare_bytes(const char *label, const uint8_t *expected,
+                         size_t expected_len, const uint8_t *actual,
+                         size_t actual_len)
+{
+    size_t i;
+
+    if (expected_len != actual_len) {
+        fprintf(stderr, "FAIL: %s length is %lu bytes; expected %lu\n", label,
+                (unsigned long)actual_len, (unsigned long)expected_len);
+        return 1;
+    }
+    for (i = 0u; i < expected_len; i++) {
+        if (expected[i] != actual[i]) {
+            fprintf(stderr,
+                    "FAIL: %s differs at offset 0x%04lX: expected 0x%02X, "
+                    "got 0x%02X\n",
+                    label, (unsigned long)i, (unsigned)expected[i],
+                    (unsigned)actual[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The tracked binaries and the C mirror must not drift. */
+static int test_fixture_mirrors(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    uint8_t cart[MB_CART_SIZE];
+    size_t bios_len = 0u;
+    size_t cart_len = 0u;
+
+    if (load_file(MB_BIOS_FIXTURE, bios, sizeof(bios), &bios_len) != 0) {
+        return 1;
+    }
+    if (compare_bytes("BIOS binary vs C mirror",
+                      mb_fixture_bios_reset_witness,
+                      mb_fixture_bios_reset_witness_size, bios, bios_len) !=
+        0) {
+        return 1;
+    }
+
+    if (load_file(MB_WITNESS_FIXTURE, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (compare_bytes("cartridge binary vs C mirror",
+                      mb_fixture_reset_witness,
+                      mb_fixture_reset_witness_size, cart, cart_len) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Load both fixture files and run one witness machine to completion. */
+static int run_witness(mb_machine *m, uint8_t *bios, uint8_t *cart)
+{
+    size_t bios_len = 0u;
+    size_t cart_len = 0u;
+
+    if (load_file(MB_BIOS_FIXTURE, bios, MB_BIOS_SIZE, &bios_len) != 0) {
+        return 1;
+    }
+    if (bios_len != MB_BIOS_SIZE) {
+        fprintf(stderr, "FAIL: BIOS is %lu bytes; expected %lu\n",
+                (unsigned long)bios_len, (unsigned long)MB_BIOS_SIZE);
+        return 1;
+    }
+    if (load_file(MB_WITNESS_FIXTURE, cart, MB_CART_SIZE, &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len != MB_CART_SIZE) {
+        fprintf(stderr, "FAIL: cartridge is %lu bytes; expected %lu\n",
+                (unsigned long)cart_len, (unsigned long)MB_CART_SIZE);
+        return 1;
+    }
+
+    mb_machine_init(m, bios, cart);
+    mb_machine_reset(m);
+    (void)mb_machine_run(m);
+    return 0;
+}
+
+/* The loaded witness must report 0xA5 at 0x21FF in exactly 44 cycles. */
+static int test_witness_outcome(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+
+    if (run_witness(&m, bios, cart) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, m.fault.reason);
+    TEST_ASSERT_TRUE(m.marker_written);
+    TEST_ASSERT_TRUE(m.bus.marker_written);
+    TEST_ASSERT_EQ(MB_CART_MARKER_ADDR, m.bus.marker_addr);
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
+    TEST_ASSERT_EQ(44, m.fault.cycles);
+    TEST_ASSERT_EQ(44, m.cpu.cycles);
+    return 0;
+}
+
+/*
+ * Each machine owns its RAM and register-window arrays. Mutating one
+ * instance must leave the other untouched, and both must still produce the
+ * same witness result. If the arrays were shared globals, the mutation would
+ * leak across instances even though the final marker outcome is equal.
+ */
+static int test_independent_instances(void)
+{
+    uint8_t bios_a[MB_BIOS_SIZE];
+    uint8_t cart_a[MB_CART_SIZE];
+    uint8_t bios_b[MB_BIOS_SIZE];
+    uint8_t cart_b[MB_CART_SIZE];
+    mb_machine a;
+    mb_machine b;
+    uint8_t value = 0u;
+
+    if (run_witness(&a, bios_a, cart_a) != 0) {
+        return 1;
+    }
+    if (run_witness(&b, bios_b, cart_b) != 0) {
+        return 1;
+    }
+
+    /* Both instances produce the same witness result before the mutation. */
+    TEST_ASSERT_EQ(a.fault.reason, b.fault.reason);
+    TEST_ASSERT_EQ(a.bus.marker_addr, b.bus.marker_addr);
+    TEST_ASSERT_EQ(a.bus.marker_value, b.bus.marker_value);
+    TEST_ASSERT_EQ(a.fault.cycles, b.fault.cycles);
+
+    /* Mutate instance A's RAM byte at 0x1000 and register byte at 0x2000. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&a.bus, MB_RAM_BASE, 0x5Au));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&a.bus, MB_REG_BASE, 0x3Cu));
+    TEST_ASSERT_EQ(0x5A, a.ram[0]);
+    TEST_ASSERT_EQ(0x3C, a.regs[0]);
+
+    /* Instance B's corresponding storage must be unchanged. */
+    TEST_ASSERT_EQ(0x00, b.ram[0]);
+    TEST_ASSERT_EQ(0x00, b.regs[0]);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&b.bus, MB_RAM_BASE, &value));
+    TEST_ASSERT_EQ(0x00, value);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&b.bus, MB_REG_BASE, &value));
+    TEST_ASSERT_EQ(0x00, value);
+
+    /* And instance B's result is still identical to A's. */
+    TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, b.fault.reason);
+    TEST_ASSERT_EQ(MB_CART_MARKER_ADDR, b.bus.marker_addr);
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, b.bus.marker_value);
+    TEST_ASSERT_EQ(44, b.fault.cycles);
+    return 0;
+}
+
+static int run_tests(void)
+{
+    int failures = 0;
+
+    failures += test_fixture_mirrors();
+    failures += test_witness_outcome();
+    failures += test_independent_instances();
+
+    if (failures != 0) {
+        fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",
+                failures);
+        return 1;
+    }
+
+    printf("PASS: fixture mirrors, 44-cycle witness and independent "
+           "machine instances\n");
+    return 0;
+}
+
+TEST_MAIN(run_tests)

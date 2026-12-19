@@ -6,7 +6,7 @@ BUILD = build
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
-     $(BUILD)/test_faults
+     $(BUILD)/test_faults $(BUILD)/test_runner
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -47,6 +47,9 @@ $(BUILD)/test_bus.o: tests/test_bus.c tests/test.h include/minibread/bus.h inclu
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_faults.c -o $@
 
+$(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_runner.c -o $@
+
 $(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                     $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
@@ -75,6 +78,10 @@ $(BUILD)/test_faults: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                       $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_runner: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
+                      $(BUILD)/reset_witness_bytes.o $(BUILD)/test_runner.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
@@ -86,7 +93,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_report
 
-test-integration: test-unit $(BUILD)/test_faults
+test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh
 
 check: test-unit test-integration
