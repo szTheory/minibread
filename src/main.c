@@ -133,6 +133,7 @@ int main(int argc, char **argv)
             }
             cart_path = argv[++i];
         } else if (strcmp(arg, "--cycles") == 0) {
+            const char *text;
             char *end = NULL;
             unsigned long long value;
 
@@ -140,9 +141,20 @@ int main(int argc, char **argv)
                 fprintf(stderr, "error: --cycles requires a number\n");
                 return MB_EXIT_USAGE;
             }
+            text = argv[++i];
+            /*
+             * strtoull accepts a leading sign, so "--cycles -1" would wrap to
+             * ULLONG_MAX and remove the hard run bound. Require a digit first
+             * so a negative, empty or otherwise non-numeric value is a usage
+             * error before conversion.
+             */
+            if (text[0] < '0' || text[0] > '9') {
+                fprintf(stderr, "error: invalid --cycles value\n");
+                return MB_EXIT_USAGE;
+            }
             errno = 0;
-            value = strtoull(argv[++i], &end, 0);
-            if (end == argv[i] || *end != '\0' || errno == ERANGE) {
+            value = strtoull(text, &end, 0);
+            if (end == text || *end != '\0' || errno == ERANGE) {
                 fprintf(stderr, "error: invalid --cycles value\n");
                 return MB_EXIT_USAGE;
             }
