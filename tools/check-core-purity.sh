@@ -26,7 +26,7 @@ done
 
 # A non-word character (or line start) before the name and an optional
 # whitespace run before "(" keep names such as mb_bus_write8 from matching.
-pattern='(^|[^[:alnum:]_])(printf|fprintf|sprintf|snprintf|puts|putchar|fopen|fread|fwrite|fclose|time|clock|clock_gettime|gettimeofday|rand|srand)[[:space:]]*\('
+pattern='(^|[^[:alnum:]_])(printf|fprintf|vfprintf|sprintf|snprintf|vprintf|puts|fputs|putchar|fputc|perror|fopen|fread|fwrite|fclose|time|clock|clock_gettime|gettimeofday|rand|srand|getenv|system|popen|exit|abort)[[:space:]]*\('
 
 for path in "$@"; do
     if matches=$(grep -nE "$pattern" "$path"); then
