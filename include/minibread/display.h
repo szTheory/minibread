@@ -26,11 +26,20 @@ void mb_display_init(mb_display *d);
 /*
  * Produce one logical frame from the guest-visible hardware frame buffer.
  * With render_tiles false the documented direct-write frame copy runs: byte
- * (y/8)*96 + x at MB_FRAMEBUFFER_BASE holds bit (y%8) for pixel (x, y). With
- * render_tiles true the tile renderer is responsible for filling the buffer;
- * this plan leaves the logical frame zeroed for that mode.
+ * (y/8)*96 + x at MB_FRAMEBUFFER_BASE holds bit (y%8) for pixel (x, y).
+ *
+ * With render_tiles true and the PRC_MODE map-enable bit set, the mode-0 tile
+ * renderer first builds the hardware frame buffer from the tile map at
+ * MB_TILEMAP_BASE and the tile graphics at PRC_MAP, writes it back, then runs
+ * the same frame copy. With render_tiles true and the map-enable bit clear,
+ * the direct-write copy runs unchanged. A faulting map or tile read leaves
+ * the affected pixels clear; the renderer never aborts the machine.
+ *
+ * The bus is mutable because the tile path writes the rendered hardware
+ * frame buffer back through the same bounds-checked bus writes the guest
+ * uses; a fault on a write is ignored.
  */
-void mb_display_render(mb_display *d, const mb_bus *bus, const uint8_t *regs,
+void mb_display_render(mb_display *d, mb_bus *bus, const uint8_t *regs,
                        bool render_tiles);
 
 /* 1 when pixel (x, y) is lit, 0 when clear or out of bounds. */

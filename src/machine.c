@@ -241,7 +241,17 @@ mb_stop_reason mb_machine_run(mb_machine *m)
          * same boundary. The cycle budget above wins when it expires first.
          */
         if (m->frames_limited && m->cpu.cycles >= m->next_frame_cycle) {
-            mb_display_render(&m->display, &m->bus, m->regs, false);
+            /*
+             * The tile path is selected from the guest-written PRC_MODE
+             * map-enable bit, not a hardcoded flag: a scene that sets the
+             * bit renders through the tile map, and a scene that clears it
+             * keeps the direct frame-buffer copy.
+             */
+            bool render_tiles =
+                (m->regs[MB_PRC_MODE_ADDR - MB_REG_BASE] &
+                 MB_PRC_MODE_MAP_ENABLE) != 0u;
+
+            mb_display_render(&m->display, &m->bus, m->regs, render_tiles);
             m->frame_index++;
             m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
             advance_frame_counter(m->regs);

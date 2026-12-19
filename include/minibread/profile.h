@@ -72,7 +72,18 @@
 #define MB_TILEMAP_BASE 0x1360u
 #define MB_TILEMAP_COLS 12u
 #define MB_TILEMAP_ROWS 16u
+#define MB_TILEMAP_SIZE 192u
 #define MB_TILE_BYTES 8u
+
+/*
+ * The only map mode Phase 2 renders is mode 0: a 12x16 tile map with the
+ * visible 12x8 window, no scroll, no sprites and no inversion. A tile is
+ * 8x8 1 bpp: eight bytes, one per column, LSB = the top pixel. The map entry
+ * at MB_TILEMAP_BASE + row*12 + column selects a tile at PRC_MAP + index*8.
+ * Both the tile format and the map layout are cited community facts; the
+ * hardware frame-buffer formula remains a declared profile value.
+ */
+#define MB_PRC_MAP_MASK 0xFFFFFFu
 
 /* PRC registers in the declared register window. */
 #define MB_PRC_MODE_ADDR 0x2080u

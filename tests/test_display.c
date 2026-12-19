@@ -209,6 +209,161 @@ static int test_rtc_injection(void)
     return 0;
 }
 
+/*
+ * Tile-path fixtures: 4096 bytes of RAM, a 256-byte register window and a
+ * 512-byte read-only cartridge image mapped at 0x2100. The tile graphics at
+ * PRC_MAP = 0x2200 live in the cartridge image, which is how the authored
+ * play_scene carries them.
+ */
+static uint8_t tile_ram[MB_RAM_SIZE];
+static uint8_t tile_regs[MB_REG_SIZE];
+static uint8_t tile_rom[512];
+
+static int setup_tile_bus(mb_bus *bus)
+{
+    memset(tile_ram, 0, sizeof(tile_ram));
+    memset(tile_regs, 0, sizeof(tile_regs));
+    memset(tile_rom, 0, sizeof(tile_rom));
+    mb_bus_init(bus);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(bus, MB_RAM_BASE, MB_RAM_SIZE, tile_ram, true));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(bus, MB_REG_BASE, MB_REG_SIZE, tile_regs, true));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(bus, MB_CART_BASE, (uint32_t)sizeof(tile_rom),
+                              tile_rom, false));
+    return 0;
+}
+
+/* Program PRC_MODE = 0x0A (LCD | map enable) and PRC_MAP = 0x2200. */
+static void program_tile_mode(uint32_t prc_map)
+{
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x0Au;
+    tile_regs[MB_PRC_MAP_ADDR - MB_REG_BASE] = (uint8_t)(prc_map & 0xFFu);
+    tile_regs[MB_PRC_MAP_ADDR - MB_REG_BASE + 1u] =
+        (uint8_t)((prc_map >> 8) & 0xFFu);
+    tile_regs[MB_PRC_MAP_ADDR - MB_REG_BASE + 2u] =
+        (uint8_t)((prc_map >> 16) & 0xFFu);
+}
+
+/*
+ * A map entry selecting tile 1 and tile 1 carrying 01 01 .. must light exactly
+ * (0,0) and (1,0): byte x holds column x, LSB is the top pixel. Every other
+ * map entry stays zero and selects the blank tile 0 at 0x2200.
+ */
+static int test_tile_render(void)
+{
+    mb_bus bus;
+    mb_display display;
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    program_tile_mode(0x2200u);
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x01u));
+    tile_rom[0x2208 - MB_CART_BASE + 0u] = 0x01u;
+    tile_rom[0x2208 - MB_CART_BASE + 1u] = 0x01u;
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, tile_regs, true);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1u, display.frames_rendered);
+    return 0;
+}
+
+/*
+ * Changing the map entry to tile 2, whose two column bytes are 0x03, must
+ * light the 2x2 block at (0,0)..(1,1): bits 0 and 1 of each column byte.
+ */
+static int test_tile_map_entry(void)
+{
+    mb_bus bus;
+    mb_display display;
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    program_tile_mode(0x2200u);
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x02u));
+    tile_rom[0x2210 - MB_CART_BASE + 0u] = 0x03u;
+    tile_rom[0x2210 - MB_CART_BASE + 1u] = 0x03u;
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, tile_regs, true);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 1u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 1u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * With the map-enable bit clear the tile path must not run even when
+ * render_tiles is true: the direct frame-buffer copy at 0x1002 must show.
+ */
+static int test_mode_off_direct_copy(void)
+{
+    mb_bus bus;
+    mb_display display;
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x00u;
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 2u, 0x01u));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, tile_regs, true);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * A PRC_MAP pointing outside mapped memory must leave the logical buffer
+ * clear and must not write outside the declared frame buffer. The map and the
+ * general-purpose RAM above 0x12FF, and the whole register window, must be
+ * untouched.
+ */
+static int test_out_of_range_tile_address(void)
+{
+    mb_bus bus;
+    mb_display display;
+    uint8_t ram_before[MB_RAM_SIZE];
+    uint8_t regs_before[MB_REG_SIZE];
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    program_tile_mode(0x5000u);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x02u));
+
+    memcpy(ram_before, tile_ram, sizeof(ram_before));
+    memcpy(regs_before, tile_regs, sizeof(regs_before));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, tile_regs, true);
+
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_MEM_EQ(ram_before + 0x300u, tile_ram + 0x300u,
+                       sizeof(tile_ram) - 0x300u);
+    TEST_ASSERT_MEM_EQ(regs_before, tile_regs, sizeof(regs_before));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -218,6 +373,10 @@ static int run_tests(void)
     failures += test_two_frames();
     failures += test_budget_precedence();
     failures += test_rtc_injection();
+    failures += test_tile_render();
+    failures += test_tile_map_entry();
+    failures += test_mode_off_direct_copy();
+    failures += test_out_of_range_tile_address();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: display suite had %d failing case(s)\n",
@@ -225,7 +384,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: direct frame copy, frame limit, budget precedence and RTC\n");
+    printf("PASS: direct frame copy, tile map, mode-off fallback, frame "
+           "limit, budget precedence and RTC\n");
     return 0;
 }
 
