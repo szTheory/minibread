@@ -10,6 +10,7 @@
 #include "display.h"
 #include "input.h"
 #include "audio.h"
+#include "eeprom.h"
 
 typedef struct {
     mb_cpu cpu;
@@ -19,6 +20,7 @@ typedef struct {
     mb_display display;
     mb_input input;
     mb_audio audio;
+    mb_eeprom eeprom;
     uint32_t frame_index;
     uint64_t next_frame_cycle;
     uint32_t frame_limit;

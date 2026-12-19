@@ -7,18 +7,19 @@ BUILD = build
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
 CORE_SOURCES = src/bus.c src/cpu.c src/machine.c src/display.c src/input.c \
-               src/audio.c src/report.c src/main.c
+               src/audio.c src/eeprom.c src/report.c src/main.c
 
-# Every target that links machine.o also links display.o, input.o and audio.o.
-# Keeping one shared list means a new machine-linking target cannot silently
-# omit a device the machine references.
+# Every target that links machine.o also links display.o, input.o, audio.o and
+# eeprom.o. Keeping one shared list means a new machine-linking target cannot
+# silently omit a device the machine references.
 CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-            $(BUILD)/display.o $(BUILD)/input.o $(BUILD)/audio.o
+            $(BUILD)/display.o $(BUILD)/input.o $(BUILD)/audio.o \
+            $(BUILD)/eeprom.o
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
-     $(BUILD)/test_faults $(BUILD)/test_runner
+     $(BUILD)/test_eeprom $(BUILD)/test_faults $(BUILD)/test_runner
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -29,7 +30,7 @@ $(BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | 
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/cpu.c -o $@
 
-$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/machine.c -o $@
 
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -40,6 +41,9 @@ $(BUILD)/input.o: src/input.c include/minibread/input.h | $(BUILD)
 
 $(BUILD)/audio.o: src/audio.c include/minibread/audio.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/audio.c -o $@
+
+$(BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/eeprom.c -o $@
 
 $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/report.c -o $@
@@ -83,6 +87,9 @@ $(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h
 $(BUILD)/test_audio.o: tests/test_audio.c tests/test.h include/minibread/audio.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_audio.c -o $@
 
+$(BUILD)/test_eeprom.o: tests/test_eeprom.c tests/test.h include/minibread/eeprom.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_eeprom.c -o $@
+
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -118,6 +125,9 @@ $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
 $(BUILD)/test_audio: $(CORE_OBJS) $(BUILD)/test_audio.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_eeprom: $(CORE_OBJS) $(BUILD)/test_eeprom.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -130,7 +140,7 @@ test-tracer: $(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_bus $(BUILD)/test_report $(BUILD)/test_display \
-           $(BUILD)/test_input $(BUILD)/test_audio
+           $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -139,6 +149,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_display
 	./$(BUILD)/test_input
 	./$(BUILD)/test_audio
+	./$(BUILD)/test_eeprom
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 	./tests/run_tests.sh

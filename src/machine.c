@@ -84,17 +84,75 @@ static mb_dev_result keypad_write(void *ctx, uint32_t addr, uint8_t value)
     return MB_DEV_FAULT;
 }
 
+/*
+ * IO-pin device for the serial EEPROM. The guest bit-bangs SDA (bit 2) and
+ * SCL (bit 3) by writing IO_DIR (0x2060) and IO_DATA (0x2061). A write to
+ * either register forwards the new pair to the target and returns PASS so the
+ * plain register array still stores the guest-written value.
+ *
+ * The read composes the mapped byte from the register array and the target's
+ * line state: when the guest has released SDA (the direction bit is clear),
+ * the SDA bit reflects mb_eeprom_sda so the guest can sample ACK and read
+ * data through the mapped register without any host-only call. A released SCL
+ * reads high. Every other bit is the guest-written register value.
+ */
+static mb_dev_result io_read(void *ctx, uint32_t addr, uint8_t *out)
+{
+    mb_machine *m = ctx;
+    uint8_t value;
+
+    if (addr != MB_IO_DATA_ADDR) {
+        return MB_DEV_PASS;
+    }
+
+    value = m->regs[addr - MB_REG_BASE];
+
+    if ((m->eeprom.io_dir & MB_EEPROM_SDA_BIT) == 0u) {
+        value = (uint8_t)((value & (uint8_t)~MB_EEPROM_SDA_BIT) |
+                          (mb_eeprom_sda(&m->eeprom) ? MB_EEPROM_SDA_BIT
+                                                     : 0u));
+    } else {
+        value = (uint8_t)((value & (uint8_t)~MB_EEPROM_SDA_BIT) |
+                          (m->eeprom.io_data & MB_EEPROM_SDA_BIT));
+    }
+
+    if ((m->eeprom.io_dir & MB_EEPROM_SCL_BIT) == 0u) {
+        value = (uint8_t)(value | MB_EEPROM_SCL_BIT);
+    } else {
+        value = (uint8_t)((value & (uint8_t)~MB_EEPROM_SCL_BIT) |
+                          (m->eeprom.io_data & MB_EEPROM_SCL_BIT));
+    }
+
+    *out = value;
+    return MB_DEV_HANDLED;
+}
+
+static mb_dev_result io_write(void *ctx, uint32_t addr, uint8_t value)
+{
+    mb_machine *m = ctx;
+
+    if (addr == MB_IO_DIR_ADDR) {
+        mb_eeprom_io_write(&m->eeprom, value, m->eeprom.io_data);
+    } else if (addr == MB_IO_DATA_ADDR) {
+        mb_eeprom_io_write(&m->eeprom, m->eeprom.io_dir, value);
+    }
+    /* PASS: the register array stores the guest-written value as usual. */
+    return MB_DEV_PASS;
+}
+
 bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
                            uint8_t *cart, size_t cart_len)
 {
     mb_device rtc;
     mb_device keypad;
+    mb_device io;
     size_t cart_region;
 
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
     mb_input_init(&m->input);
     mb_audio_init(&m->audio, NULL, 0u);
+    mb_eeprom_init(&m->eeprom);
 
     if (bios == NULL || bios_len < MB_BIOS_SIZE || cart == NULL ||
         cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
@@ -146,6 +204,21 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
         return false;
     }
 
+    /*
+     * Register the IO-pin device once per instance. It spans both the IO_DIR
+     * and IO_DATA bytes (0x2060/0x2061); the read override makes the target's
+     * SDA line visible through the mapped register.
+     */
+    io.base = MB_IO_DIR_ADDR;
+    io.size = 2u;
+    io.read = io_read;
+    io.write = io_write;
+    io.ctx = m;
+    if (mb_bus_add_device(&m->bus, &io) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->marker_written = false;
@@ -179,6 +252,11 @@ void mb_machine_reset(mb_machine *m)
     mb_cpu_reset(&m->cpu, entry);
     mb_display_init(&m->display);
     mb_audio_reset(&m->audio);
+    /*
+     * Reset clears the EEPROM runtime state but preserves its 8 KiB array, so
+     * a payload loaded before reset (from --save) survives into the run.
+     */
+    mb_eeprom_reset(&m->eeprom);
 
     /*
      * Reset the latch and rewind the script cursor. Frame 0's events are
@@ -310,6 +388,12 @@ mb_stop_reason mb_machine_run(mb_machine *m)
              * machine (no bound buffer) still advances the generated count.
              */
             mb_audio_generate(&m->audio, m->regs);
+
+            /*
+             * Advance the EEPROM's self-timed write window by the same frame
+             * of cycles, so a busy device becomes ready for the next poll.
+             */
+            mb_eeprom_tick(&m->eeprom, MB_CYCLES_PER_FRAME);
 
             m->frame_index++;
             m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
