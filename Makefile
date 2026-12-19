@@ -5,7 +5,7 @@ CPPFLAGS = -Iinclude
 BUILD = build
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
-     $(BUILD)/test_cpu $(BUILD)/test_report
+     $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_report
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -40,6 +40,9 @@ $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h inclu
 $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_report.c -o $@
 
+$(BUILD)/test_bus.o: tests/test_bus.c tests/test.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_bus.c -o $@
+
 $(BUILD)/minibread: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                     $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(CFLAGS) $^ -o $@
@@ -60,14 +63,19 @@ $(BUILD)/test_report: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
                       $(BUILD)/report.o $(BUILD)/test_report.o
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/test_bus: $(BUILD)/bus.o $(BUILD)/cpu.o $(BUILD)/machine.o \
+                   $(BUILD)/test_bus.o
+	$(CC) $(CFLAGS) $^ -o $@
+
 test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_report
+           $(BUILD)/test_bus $(BUILD)/test_report
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
+	./$(BUILD)/test_bus
 	./$(BUILD)/test_report
 
 check: test-unit

@@ -21,32 +21,62 @@ static void usage(FILE *out, const char *program)
 }
 
 /*
- * Load a file into a fixed, zero-filled buffer. A file larger than the buffer
- * is rejected rather than truncated, so no load can run past the buffer.
+ * Load an image into a fixed, zero-filled buffer with an explicit size
+ * window. The size is checked before any bytes are read, mapped or executed:
+ * a file shorter than min_size or longer than capacity is rejected. Only the
+ * loaded bytes are written, so a shorter accepted cartridge keeps the zeros
+ * that already fill the rest of its declared window. The path is always
+ * passed as a %s argument, never as a format string.
  */
-static int load_file(const char *path, uint8_t *buffer, size_t capacity,
-                     size_t *out_len)
+static int load_image(const char *label, const char *path, uint8_t *buffer,
+                      size_t capacity, size_t min_size, size_t *out_len)
 {
     FILE *file;
+    long end;
+    size_t length;
     size_t count;
-    int extra;
 
     file = fopen(path, "rb");
     if (file == NULL) {
-        fprintf(stderr, "error: cannot open %s\n", path);
+        fprintf(stderr, "error: cannot open %s %s\n", label, path);
         return -1;
     }
-
-    count = fread(buffer, 1u, capacity, file);
-    if (ferror(file) != 0) {
-        fprintf(stderr, "error: cannot read %s\n", path);
+    if (fseek(file, 0L, SEEK_END) != 0) {
+        fprintf(stderr, "error: cannot size %s %s\n", label, path);
         fclose(file);
         return -1;
     }
-
-    extra = fgetc(file);
-    if (extra != EOF) {
-        fprintf(stderr, "error: %s exceeds %zu bytes\n", path, capacity);
+    end = ftell(file);
+    if (end < 0) {
+        fprintf(stderr, "error: cannot size %s %s\n", label, path);
+        fclose(file);
+        return -1;
+    }
+    length = (size_t)end;
+    if (length < min_size) {
+        fprintf(stderr,
+                "error: %s %s is %lu bytes; minimum is %lu bytes\n",
+                label, path, (unsigned long)length,
+                (unsigned long)min_size);
+        fclose(file);
+        return -1;
+    }
+    if (length > capacity) {
+        fprintf(stderr,
+                "error: %s %s is %lu bytes; maximum is %lu bytes\n",
+                label, path, (unsigned long)length,
+                (unsigned long)capacity);
+        fclose(file);
+        return -1;
+    }
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        fprintf(stderr, "error: cannot read %s %s\n", label, path);
+        fclose(file);
+        return -1;
+    }
+    count = fread(buffer, 1u, length, file);
+    if (count != length || ferror(file) != 0) {
+        fprintf(stderr, "error: cannot read %s %s\n", label, path);
         fclose(file);
         return -1;
     }
@@ -127,14 +157,12 @@ int main(int argc, char **argv)
     memset(bios, 0, sizeof(bios));
     memset(cart, 0, sizeof(cart));
 
-    if (load_file(bios_path, bios, sizeof(bios), &bios_len) != 0) {
+    if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
+                   &bios_len) != 0) {
         return MB_EXIT_USAGE;
     }
-    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
-        return MB_EXIT_USAGE;
-    }
-    if (bios_len == 0u || cart_len == 0u) {
-        fprintf(stderr, "error: empty fixture image\n");
+    if (load_image("cartridge", cart_path, cart, MB_CART_SIZE,
+                   MB_CART_MIN_SIZE, &cart_len) != 0) {
         return MB_EXIT_USAGE;
     }
 

@@ -1,0 +1,185 @@
+/*
+ * Bus boundary, permission and marker-latch assertions.
+ *
+ * The declared map is contiguous: BIOS 0x0000-0x0FFF (read-only), RAM
+ * 0x1000-0x1FFF (read-write), registers 0x2000-0x20FF (read-write) and
+ * cartridge 0x2100-0x21FF (read-only, with the declared marker exception at
+ * 0x21FF). Every address above the cartridge window is unmapped.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "minibread/bus.h"
+#include "minibread/machine.h"
+#include "minibread/profile.h"
+#include "test.h"
+
+static uint8_t bios[MB_BIOS_SIZE];
+static uint8_t cart[MB_CART_SIZE];
+static mb_machine machine;
+
+static void setup(void)
+{
+    memset(bios, 0, sizeof(bios));
+    memset(cart, 0, sizeof(cart));
+    mb_machine_init(&machine, bios, cart);
+}
+
+static int read8(uint32_t addr, uint8_t *out)
+{
+    if (mb_bus_read8(&machine.bus, addr, out) != MB_BUS_OK) {
+        return -1;
+    }
+    return 0;
+}
+
+static int test_region_ends(void)
+{
+    uint8_t value = 0u;
+
+    setup();
+    bios[0] = 0x11u;
+    bios[MB_BIOS_SIZE - 1u] = 0x22u;
+    cart[0] = 0x33u;
+    cart[MB_CART_SIZE - 1u] = 0x44u;
+
+    /* First and last BIOS byte read back. */
+    TEST_ASSERT_EQ(0, read8(0x0000u, &value));
+    TEST_ASSERT_EQ(0x11u, value);
+    TEST_ASSERT_EQ(0, read8(0x0FFFu, &value));
+    TEST_ASSERT_EQ(0x22u, value);
+
+    /* RAM accepts writes at both ends. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x1000u, 0x55u));
+    TEST_ASSERT_EQ(0, read8(0x1000u, &value));
+    TEST_ASSERT_EQ(0x55u, value);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x1FFFu, 0x66u));
+    TEST_ASSERT_EQ(0, read8(0x1FFFu, &value));
+    TEST_ASSERT_EQ(0x66u, value);
+
+    /* Registers accept writes at both ends. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x2000u, 0x77u));
+    TEST_ASSERT_EQ(0, read8(0x2000u, &value));
+    TEST_ASSERT_EQ(0x77u, value);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x20FFu, 0x88u));
+    TEST_ASSERT_EQ(0, read8(0x20FFu, &value));
+    TEST_ASSERT_EQ(0x88u, value);
+
+    /* Cartridge reads at both ends, including the marker cell. */
+    TEST_ASSERT_EQ(0, read8(0x2100u, &value));
+    TEST_ASSERT_EQ(0x33u, value);
+    TEST_ASSERT_EQ(0, read8(0x21FFu, &value));
+    TEST_ASSERT_EQ(0x44u, value);
+    return 0;
+}
+
+static int test_region_boundaries(void)
+{
+    uint8_t value = 0u;
+
+    setup();
+
+    /* Each inter-region boundary resolves to the correct region. */
+    TEST_ASSERT_EQ(0, read8(0x0FFFu, &value)); /* last BIOS byte */
+    TEST_ASSERT_EQ(0, read8(0x1000u, &value)); /* first RAM byte */
+    TEST_ASSERT_EQ(0, read8(0x1FFFu, &value)); /* last RAM byte */
+    TEST_ASSERT_EQ(0, read8(0x2000u, &value)); /* first register byte */
+    TEST_ASSERT_EQ(0, read8(0x20FFu, &value)); /* last register byte */
+    TEST_ASSERT_EQ(0, read8(0x2100u, &value)); /* first cartridge byte */
+    return 0;
+}
+
+static int test_unmapped_access(void)
+{
+    uint8_t value = 0xABu;
+
+    setup();
+
+    /* No region covers 0x2200 or 0xFFFF. */
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_read8(&machine.bus, 0x2200u, &value));
+    TEST_ASSERT_EQ(0xABu, value); /* no synthetic value was written */
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0x2200u, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_read8(&machine.bus, 0xFFFFu, &value));
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0xFFFFu, 0x01u));
+    return 0;
+}
+
+static int test_read_only_writes(void)
+{
+    setup();
+
+    /* BIOS and cartridge are read-only; writes fault and change nothing. */
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0x0000u, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0x0FFFu, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0x2100u, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_FAULT, mb_bus_write8(&machine.bus, 0x21FEu, 0x01u));
+    TEST_ASSERT_EQ(0u, bios[0]);
+    TEST_ASSERT_EQ(0u, bios[MB_BIOS_SIZE - 1u]);
+    TEST_ASSERT_EQ(0u, cart[0]);
+    TEST_ASSERT_EQ(0u, cart[MB_CART_SIZE - 2u]);
+    return 0;
+}
+
+static int test_marker_latch(void)
+{
+    setup();
+    cart[MB_CART_SIZE - 1u] = 0x44u;
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&machine.bus, MB_CART_MARKER_ADDR, 0xA5u));
+    TEST_ASSERT_TRUE(machine.bus.marker_written);
+    TEST_ASSERT_EQ(MB_CART_MARKER_ADDR, machine.bus.marker_addr);
+    TEST_ASSERT_EQ(0xA5u, machine.bus.marker_value);
+    /* The latch does not modify the read-only cartridge backing array. */
+    TEST_ASSERT_EQ(0x44u, cart[MB_CART_SIZE - 1u]);
+    return 0;
+}
+
+static int test_short_cartridge_zero_fill(void)
+{
+    uint32_t addr;
+    uint8_t value = 0xFFu;
+
+    setup();
+
+    /*
+     * A 208-byte cartridge loaded into the zero-filled 256-byte backing
+     * buffer keeps the bus region at its full declared size: bytes past the
+     * loaded length read 0x00.
+     */
+    memset(cart, 0xAAu, MB_CART_MIN_SIZE);
+    memset(cart + MB_CART_MIN_SIZE, 0, MB_CART_SIZE - MB_CART_MIN_SIZE);
+
+    TEST_ASSERT_EQ(0, read8(MB_CART_BASE + MB_CART_MIN_SIZE - 1u, &value));
+    TEST_ASSERT_EQ(0xAAu, value);
+    for (addr = MB_CART_BASE + MB_CART_MIN_SIZE;
+         addr < MB_CART_BASE + MB_CART_SIZE; addr++) {
+        TEST_ASSERT_EQ(0, read8(addr, &value));
+        TEST_ASSERT_EQ(0u, value);
+    }
+    return 0;
+}
+
+static int run_tests(void)
+{
+    int failures = 0;
+
+    failures += test_region_ends();
+    failures += test_region_boundaries();
+    failures += test_unmapped_access();
+    failures += test_read_only_writes();
+    failures += test_marker_latch();
+    failures += test_short_cartridge_zero_fill();
+
+    if (failures != 0) {
+        fprintf(stderr, "FAIL: bus suite had %d failing case(s)\n", failures);
+        return 1;
+    }
+
+    printf("PASS: bus regions, boundaries, unmapped access and marker latch\n");
+    return 0;
+}
+
+TEST_MAIN(run_tests)
