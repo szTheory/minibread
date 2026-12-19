@@ -1,8 +1,12 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "minibread/save.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "minibread/profile.h"
 
@@ -15,6 +19,10 @@
 
 #define MB_SAVE_FILE_SIZE ((size_t)MB_SAVE_HEADER_SIZE + MB_EEPROM_SIZE)
 #define MB_SAVE_TEMP_SIZE 1024u
+
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
 
 static void put_le16(uint8_t *out, uint16_t value)
 {
@@ -187,6 +195,7 @@ mb_save_result mb_save_store(const char *path, const uint8_t *payload,
     uint8_t header[MB_SAVE_HEADER_SIZE];
     uint32_t crc;
     int written;
+    int fd;
 
     if (path == NULL || payload == NULL || len != MB_EEPROM_SIZE) {
         return MB_SAVE_ERR_WRITE;
@@ -203,8 +212,21 @@ mb_save_result mb_save_store(const char *path, const uint8_t *payload,
     put_le32(header + 6, (uint32_t)len);
     put_le32(header + 10, crc);
 
-    file = fopen(temp, "wb");
+    /*
+     * Do not follow a pre-existing symlink at the temp path. Unlink any stale
+     * temp (which removes the link itself, not its target), then create a new
+     * file exclusively with O_NOFOLLOW so a link planted in the race window
+     * cannot redirect the write to another file.
+     */
+    (void)remove(temp);
+    fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return MB_SAVE_ERR_WRITE;
+    }
+    file = fdopen(fd, "wb");
     if (file == NULL) {
+        (void)close(fd);
+        (void)remove(temp);
         return MB_SAVE_ERR_WRITE;
     }
     if (fwrite(header, 1u, sizeof(header), file) != sizeof(header) ||

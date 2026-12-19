@@ -6,9 +6,12 @@
  * refusal check in the planted-fault script, not here.
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "minibread/profile.h"
 #include "minibread/save.h"
@@ -264,6 +267,51 @@ static int test_no_temp_left(void)
     return 0;
 }
 
+/*
+ * A pre-existing symlink at the temp path must not be followed. The store
+ * unlinks the stale temp and creates its own file, so the symlink target is
+ * left byte-identical and the save still round-trips.
+ */
+static int test_symlink_temp_not_followed(void)
+{
+    static uint8_t payload[MB_EEPROM_SIZE];
+    static uint8_t after[MB_EEPROM_SIZE];
+    const char *victim = "build/test_save_symlink_victim.txt";
+    const char *path = "build/test_save_symlink.bin";
+    const char *temp = "build/test_save_symlink.bin.tmp";
+    const char *victim_text = "victim-unchanged";
+    uint8_t victim_after[64];
+    size_t len = 0u;
+
+    remove(temp);
+    remove(path);
+    remove(victim);
+
+    TEST_ASSERT_EQ(0, write_file(victim, (const uint8_t *)victim_text,
+                                 strlen(victim_text)));
+    TEST_ASSERT_EQ(0, symlink(victim, temp));
+
+    memset(payload, 0x44, sizeof(payload));
+    TEST_ASSERT_EQ(MB_SAVE_OK, mb_save_store(path, payload, sizeof(payload)));
+
+    /* The symlink target is untouched. */
+    TEST_ASSERT_EQ(strlen(victim_text),
+                   read_file(victim, victim_after, sizeof(victim_after)));
+    TEST_ASSERT_MEM_EQ((const uint8_t *)victim_text, victim_after,
+                       strlen(victim_text));
+
+    /* And the save itself round-trips through the new regular temp. */
+    TEST_ASSERT_EQ(MB_SAVE_OK,
+                   mb_save_load(path, after, sizeof(after), &len));
+    TEST_ASSERT_EQ(MB_EEPROM_SIZE, len);
+    TEST_ASSERT_MEM_EQ(payload, after, sizeof(payload));
+
+    remove(temp);
+    remove(path);
+    remove(victim);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -280,6 +328,7 @@ static int run_tests(void)
     failures += test_oversized();
     failures += test_store_rejects_bad_length();
     failures += test_no_temp_left();
+    failures += test_symlink_temp_not_followed();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: save suite had %d failing case(s)\n", failures);
