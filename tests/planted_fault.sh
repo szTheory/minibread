@@ -44,6 +44,15 @@ run_expect() {
     return 0
 }
 
+# Run build/test_report; return 0 only when the validator rejects the
+# document. The caller decides whether a rejection is the expected outcome.
+report_expect_fail() {
+    if build/test_report "$@" >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+
 # --- Clean witness: exit 0, pass, marker 0xA5 in 44 cycles. ---
 if run_expect "clean witness" 0 build/planted_clean.json \
         build/minibread --json; then
@@ -132,6 +141,74 @@ if run_expect "mutant ADD defect" 1 build/planted_mutant.json \
         fi
     else
         fail "mutant ADD defect: report validation failed"
+    fi
+fi
+
+# --- Phase 2: the four independent planted subsystem faults. ---
+# Each planted image changes one subsystem. The planted expectation must
+# pass, and the clean expectation (lit 4, audio peak 16384, readback 165)
+# must be rejected, so the changed field check has teeth; the unchanged
+# fields in the planted expectation prove the subsystems are independent.
+planted_case() {
+    case_label=$1
+    fixture=$2
+    lit=$3
+    peak=$4
+    readback=$5
+    doc="build/planted_phase2_$case_label.json"
+    if run_expect "$case_label" 0 "$doc" \
+            build/minibread --cart "$fixture" \
+            --input fixtures/play_input.txt --frames 6 --json; then
+        if build/test_report "$doc" frames --frames 6 --lit-pixels "$lit" \
+                --audio-samples 1837 --audio-peak "$peak" \
+                --eeprom-readback "$readback"; then
+            if report_expect_fail "$doc" frames --frames 6 --lit-pixels 4 \
+                    --audio-samples 1837 --audio-peak 16384 \
+                    --eeprom-readback 165; then
+                pass "$case_label (exit 0, lit $lit, audio $peak, eeprom $readback; clean expectation rejected)"
+            else
+                fail "$case_label: clean expectation was accepted"
+            fi
+        else
+            fail "$case_label: planted expectation rejected"
+        fi
+    fi
+}
+
+planted_case planted_display fixtures/planted_display.min 0 16384 165
+planted_case planted_input fixtures/planted_input.min 2 16384 165
+planted_case planted_audio fixtures/planted_audio.min 4 0 165
+planted_case planted_eeprom fixtures/planted_eeprom.min 4 16384 90
+
+# --- Phase 2: malformed input scripts each exit 2 at the runner boundary. ---
+printf 'not a frame\n' > build/planted_bad_line.txt
+printf '0 Z down\n' > build/planted_bad_button.txt
+printf '0 A press\n' > build/planted_bad_state.txt
+printf '5 A down\n4 A up\n' > build/planted_bad_order.txt
+: > build/planted_bad_count.txt
+count=0
+while [ "$count" -lt 65 ]; do
+    printf '0 A down\n' >> build/planted_bad_count.txt
+    count=$((count + 1))
+done
+
+for bad in line button state order count; do
+    if run_expect "malformed input: $bad" 2 "build/planted_bad_$bad.json" \
+            build/minibread --cart fixtures/play_scene.min \
+            --input "build/planted_bad_$bad.txt" --frames 6 --json; then
+        pass "malformed input rejected: $bad (exit 2)"
+    fi
+done
+
+# --- Phase 2: a malformed save is refused and left byte-identical. ---
+before=$(cksum fixtures/malformed_save.bin)
+if run_expect "malformed save" 2 build/planted_malformed_save.json \
+        build/minibread --save fixtures/malformed_save.bin --json; then
+    after=$(cksum fixtures/malformed_save.bin)
+    if [ "$before" = "$after" ]; then
+        pass "malformed save refused (exit 2, file unchanged)"
+    else
+        fail "malformed save: file changed after refusal"
     fi
 fi
 

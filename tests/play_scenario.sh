@@ -1,0 +1,196 @@
+#!/bin/sh
+# Runner-level play-scenario checks.
+#
+# Proves the Phase 2 authored scenario at the runner boundary: the clean
+# pressed and released frames, determinism of the JSON/WAV/PPM artifacts, the
+# fresh-process EEPROM readback, bounded refusal of a malformed save and of
+# malformed input scripts, and the four independent planted faults. Every
+# positive check runs through build/test_report; every planted case is also
+# checked against the clean expectation so the field check has teeth.
+#
+# POSIX sh with set -eu. Expected failures use the guarded `if` form so set -e
+# does not abort on a nonzero runner exit. Prints one PASS or FAIL line per
+# case and exits 1 if any case fails.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+failures=0
+
+pass() {
+    printf '%s\n' "PASS: $1"
+}
+
+fail() {
+    printf '%s\n' "FAIL: $1" >&2
+    failures=$((failures + 1))
+}
+
+# Run a command expected to exit with a specific code, capturing its JSON.
+# The guarded form keeps set -e from aborting on the expected nonzero exit.
+run_expect() {
+    label=$1
+    expected=$2
+    json=$3
+    shift 3
+    if "$@" > "$json"; then
+        actual=0
+    else
+        actual=$?
+    fi
+    if [ "$actual" -ne "$expected" ]; then
+        fail "$label: runner exited $actual; expected $expected"
+        return 1
+    fi
+    return 0
+}
+
+# Run build/test_report; return 0 only when the validator rejects the
+# document. The caller decides whether a rejection is the expected outcome.
+report_expect_fail() {
+    if build/test_report "$@" >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+
+mkdir -p build
+
+# --- Clean pressed frame: frame 6, 2x2 block, tone, EEPROM readback. ---
+if run_expect "clean frame 6" 0 build/play_clean6.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 6 --json; then
+    if build/test_report build/play_clean6.json frames --frames 6 \
+            --lit-pixels 4 --audio-samples 1837 --audio-peak 16384 \
+            --eeprom-readback 165; then
+        pass "clean frame 6 (lit 4, audio 1837/16384, eeprom readback 165)"
+    else
+        fail "clean frame 6: report validation failed"
+    fi
+fi
+
+# --- Clean released frame: frame 12, 2 lit pixels, doubled audio. ---
+if run_expect "clean frame 12" 0 build/play_clean12.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 12 --json; then
+    if build/test_report build/play_clean12.json frames --frames 12 \
+            --lit-pixels 2 --audio-samples 3675 --audio-peak 16384 \
+            --eeprom-readback 165; then
+        pass "clean frame 12 (lit 2, audio 3675/16384, eeprom readback 165)"
+    else
+        fail "clean frame 12: report validation failed"
+    fi
+fi
+
+# --- Determinism: two runs with separate artifacts are byte-identical. ---
+rm -f build/play_det_a.save build/play_det_b.save
+if run_expect "determinism run A" 0 build/play_det_a.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 6 \
+        --save build/play_det_a.save --audio-out build/play_det_a.wav \
+        --frame-out build/play_det_a.ppm --json; then
+    if run_expect "determinism run B" 0 build/play_det_b.json \
+            build/minibread --cart fixtures/play_scene.min \
+            --input fixtures/play_input.txt --frames 6 \
+            --save build/play_det_b.save --audio-out build/play_det_b.wav \
+            --frame-out build/play_det_b.ppm --json; then
+        if cmp -s build/play_det_a.json build/play_det_b.json \
+                && cmp -s build/play_det_a.wav build/play_det_b.wav \
+                && cmp -s build/play_det_a.ppm build/play_det_b.ppm; then
+            pass "determinism (JSON, WAV and PPM byte-identical across two runs)"
+        else
+            fail "determinism: artifacts differ between two runs"
+        fi
+    fi
+fi
+
+# --- Fresh process: a second process loads the save and reads it back. ---
+rm -f build/play_fresh.save
+if run_expect "fresh process run 1" 0 build/play_fresh_1.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 12 \
+        --save build/play_fresh.save --json; then
+    if run_expect "fresh process run 2" 0 build/play_fresh_2.json \
+            build/minibread --cart fixtures/play_scene.min \
+            --input fixtures/play_input.txt --frames 12 \
+            --save build/play_fresh.save --json; then
+        size=$(wc -c < build/play_fresh.save | tr -d ' ')
+        if [ "$size" -eq 8206 ] \
+                && build/test_report build/play_fresh_2.json frames \
+                    --frames 12 --lit-pixels 2 --eeprom-readback 165; then
+            pass "fresh process (8206-byte container, second process reads back 165)"
+        else
+            fail "fresh process: container size or second readback wrong"
+        fi
+    fi
+fi
+
+# --- Malformed save: exit 2 and the file is byte-identical afterwards. ---
+before=$(cksum fixtures/malformed_save.bin)
+if run_expect "malformed save" 2 build/play_malformed_save.json \
+        build/minibread --save fixtures/malformed_save.bin --json; then
+    after=$(cksum fixtures/malformed_save.bin)
+    if [ "$before" = "$after" ]; then
+        pass "malformed save refused (exit 2, file unchanged)"
+    else
+        fail "malformed save: file changed after refusal"
+    fi
+fi
+
+# --- Malformed input scripts: each class exits 2 at the runner boundary. ---
+printf 'not a frame\n' > build/play_bad_line.txt
+printf '0 Z down\n' > build/play_bad_button.txt
+printf '0 A press\n' > build/play_bad_state.txt
+printf '5 A down\n4 A up\n' > build/play_bad_order.txt
+: > build/play_bad_count.txt
+count=0
+while [ "$count" -lt 65 ]; do
+    printf '0 A down\n' >> build/play_bad_count.txt
+    count=$((count + 1))
+done
+
+for bad in line button state order count; do
+    if run_expect "malformed input: $bad" 2 "build/play_bad_$bad.json" \
+            build/minibread --cart fixtures/play_scene.min \
+            --input "build/play_bad_$bad.txt" --frames 6 --json; then
+        pass "malformed input rejected: $bad (exit 2)"
+    fi
+done
+
+# --- Independence: one planted subsystem fault per case, other fields fixed. ---
+independence_case() {
+    case_label=$1
+    fixture=$2
+    lit=$3
+    peak=$4
+    readback=$5
+    doc="build/play_indep_$case_label.json"
+    if run_expect "independence $case_label" 0 "$doc" \
+            build/minibread --cart "$fixture" \
+            --input fixtures/play_input.txt --frames 6 --json; then
+        if build/test_report "$doc" frames --frames 6 --lit-pixels "$lit" \
+                --audio-samples 1837 --audio-peak "$peak" \
+                --eeprom-readback "$readback"; then
+            if report_expect_fail "$doc" frames --frames 6 --lit-pixels 4 \
+                    --audio-samples 1837 --audio-peak 16384 \
+                    --eeprom-readback 165; then
+                pass "independence $case_label (lit $lit, audio $peak, eeprom $readback; clean expectation rejected)"
+            else
+                fail "independence $case_label: clean expectation was accepted"
+            fi
+        else
+            fail "independence $case_label: planted expectation rejected"
+        fi
+    fi
+}
+
+independence_case display fixtures/planted_display.min 0 16384 165
+independence_case input fixtures/planted_input.min 2 16384 165
+independence_case audio fixtures/planted_audio.min 4 0 165
+independence_case eeprom fixtures/planted_eeprom.min 4 16384 90
+
+if [ "$failures" -ne 0 ]; then
+    printf '%s\n' "FAIL: play-scenario suite had $failures failing case(s)" >&2
+    exit 1
+fi
+
+printf '%s\n' "PASS: play-scenario suite"

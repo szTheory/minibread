@@ -285,9 +285,39 @@
 2410: 03 03 00 00 00 00 00 00 ; tile 2: 4 lit pixels at (0,0)..(1,1)
 2418: 00 ; zero fill to 0x24FF (232 bytes)
 
-; --- Planted-variant byte offsets (documented for Plan 02-08) ---
+; --- Planted variants (planted-variants) for the Phase 2 fault checks ---
+;
+; Each planted image is fixtures/play_scene.min with exactly the bytes below
+; changed and every other byte identical; each image is exactly 1024 bytes.
+; They are original, synthetic and redistributable and contain no firmware,
+; retail cartridge data or owner save. The clean scene is the expectation;
+; each variant changes one subsystem so that subsystem's field check fails
+; while the other subsystems' reported values stay the same.
+;
+; planted_display.min: zero the eight tile-2 bytes at 0x2410 (cartridge
+;   offset 0x310). The pressed frame renders tile 2 blank, so frame 6 reports
+;   0 lit pixels instead of 4; audio and EEPROM are unchanged.
+; planted_input.min: set the keypad CP immediate at 0x2251 (cartridge offset
+;   0x151) from 0x00 to 0x02. The masked A bit (0 or 1) never equals 2, so Z
+;   is never set, the pressed branch is never taken and the scene stays on
+;   tile 1; frame 6 reports 2 lit pixels instead of 4; audio and EEPROM are
+;   unchanged. Plans 02-04 and 02-07 pin that CP instruction, so the
+;   controlling byte is a compare immediate and not an AND result.
+; planted_audio.min: set the AUD_VOL immediate at 0x2211 (cartridge offset
+;   0x111) from 0x03 to 0x00. The tone is silent, so frame 6 reports audio
+;   peak 0 instead of 16384 (the sample count stays 1837); display and EEPROM
+;   are unchanged.
+; planted_eeprom.min: set the EEPROM data immediate at 0x228E (cartridge
+;   offset 0x18E) from 0xA5 to 0x5A. The write/read readback is 0x5A (90)
+;   instead of 0xA5 (165); display and audio are unchanged.
+;
+; The read-only fresh-instance variant used by tests/test_scenario.c sets the
+; state-init immediate at 0x2203 (cartridge offset 0x103) from 0x00 to 0x03 so
+; the scene starts in the read state and performs zero writes.
+;
+; Recorded byte offsets:
 ; state-init immediate    0x2203  cartridge offset 0x103  (0x00 -> 0x03 read-only)
 ; EEPROM data immediate   0x228E  cartridge offset 0x18E  (0xA5 -> 0x5A)
 ; AUD_VOL immediate       0x2211  cartridge offset 0x111  (0x03 -> 0x00)
 ; keypad CP immediate     0x2251  cartridge offset 0x151  (0x00 -> 0x02)
-; tile 2 base             0x2410  cartridge offset 0x310    (zero the 8 bytes)
+; tile 2 base             0x2410  cartridge offset 0x310  (zero the 8 bytes)
