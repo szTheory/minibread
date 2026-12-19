@@ -110,7 +110,9 @@ test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner
 planted-fault-check: test-unit $(BUILD)/minibread $(BUILD)/minibread-mutant
 	./tests/planted_fault.sh
 
-check: test-unit test-integration
+# Also compile and link the shipped runner so the host boundary (file-size and
+# CLI validation in src/main.c) is covered by the advertised check target.
+check: test-unit test-integration $(BUILD)/minibread
 
 clean:
 	rm -rf $(BUILD)
