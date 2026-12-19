@@ -179,6 +179,11 @@ RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb)
     g.video_refresh = cb;
 }
 
+RETRO_API void retro_set_audio_sample(retro_audio_sample_t cb)
+{
+    g.audio_sample = cb;
+}
+
 RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
 {
     g.audio_batch = cb;
@@ -194,6 +199,13 @@ RETRO_API void retro_set_input_state(retro_input_state_t cb)
     g.input_state = cb;
 }
 
+RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+    /* One joypad on port 0; the frontend hint changes nothing here. */
+    (void)port;
+    (void)device;
+}
+
 RETRO_API void retro_init(void)
 {
     reset_session();
@@ -207,6 +219,33 @@ RETRO_API void retro_deinit(void)
 RETRO_API unsigned retro_api_version(void)
 {
     return RETRO_API_VERSION;
+}
+
+RETRO_API void retro_get_system_info(struct retro_system_info *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    info->library_name = "MiniBread";
+    info->library_version = MB_VERSION;
+    info->valid_extensions = "min";
+    info->need_fullpath = false;
+    info->block_extract = false;
+}
+
+RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    info->geometry.base_width = MB_DISPLAY_WIDTH;
+    info->geometry.base_height = MB_DISPLAY_HEIGHT;
+    info->geometry.max_width = MB_DISPLAY_WIDTH;
+    info->geometry.max_height = MB_DISPLAY_HEIGHT;
+    info->geometry.aspect_ratio =
+        (float)MB_DISPLAY_WIDTH / (float)MB_DISPLAY_HEIGHT;
+    info->timing.fps = (double)MB_FPS;
+    info->timing.sample_rate = (double)MB_AUDIO_RATE;
 }
 
 RETRO_API bool retro_load_game(const struct retro_game_info *game)
@@ -249,6 +288,30 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     return true;
 }
 
+RETRO_API bool retro_load_game_special(unsigned game_type,
+                                       const struct retro_game_info *info,
+                                       size_t num_info)
+{
+    /* No subsystems: the single-file loader is the only path. */
+    (void)game_type;
+    (void)info;
+    (void)num_info;
+    return false;
+}
+
+RETRO_API void retro_reset(void)
+{
+    if (!g.loaded) {
+        return;
+    }
+
+    /* mb_machine_reset preserves the 8 KiB EEPROM array by contract. */
+    mb_machine_reset(&g.m);
+    g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    g.m.budget = (uint64_t)MB_CYCLES_PER_FRAME * MB_LIBRETRO_FRAME_BUDGET;
+    g.fault = MB_STOP_NONE;
+}
+
 RETRO_API void retro_run(void)
 {
     mb_stop_reason reason;
@@ -286,4 +349,54 @@ RETRO_API void retro_unload_game(void)
 {
     /* Never zero the EEPROM: the frontend owns the .srm lifecycle. */
     g.loaded = false;
+}
+
+RETRO_API unsigned retro_get_region(void)
+{
+    return RETRO_REGION_NTSC;
+}
+
+RETRO_API void *retro_get_memory_data(unsigned id)
+{
+    /* The raw 8 KiB EEPROM is exposed only for a loaded session. */
+    if (id == RETRO_MEMORY_SAVE_RAM && g.loaded) {
+        return g.m.eeprom.data;
+    }
+    return NULL;
+}
+
+RETRO_API size_t retro_get_memory_size(unsigned id)
+{
+    return id == RETRO_MEMORY_SAVE_RAM ? (size_t)MB_EEPROM_SIZE : 0u;
+}
+
+RETRO_API size_t retro_serialize_size(void)
+{
+    /* mb_machine is non-copyable; savestates are unsupported. */
+    return 0u;
+}
+
+RETRO_API bool retro_serialize(void *data, size_t len)
+{
+    (void)data;
+    (void)len;
+    return false;
+}
+
+RETRO_API bool retro_unserialize(const void *data, size_t len)
+{
+    (void)data;
+    (void)len;
+    return false;
+}
+
+RETRO_API void retro_cheat_reset(void)
+{
+}
+
+RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code)
+{
+    (void)index;
+    (void)enabled;
+    (void)code;
 }

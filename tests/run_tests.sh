@@ -11,6 +11,12 @@ ran=0
 
 for bin in build/test_*; do
     [ -x "$bin" ] || continue
+    # The dlopen harness is argument-driven: it needs the packaged artifact
+    # and content paths. The libretro target's smoke, metadata, lifecycle and
+    # scenario runs cover it, so the generic zero-argument sweep skips it.
+    case "$bin" in
+    build/test_libretro_host) continue ;;
+    esac
     ran=$((ran + 1))
     if "$bin"; then
         printf '%s\n' "PASS: $bin"

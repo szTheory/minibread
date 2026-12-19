@@ -34,14 +34,29 @@ typedef struct {
     unsigned (*api_version)(void);
     void (*set_environment)(retro_environment_t);
     void (*set_video_refresh)(retro_video_refresh_t);
+    void (*set_audio_sample)(retro_audio_sample_t);
     void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
     void (*set_input_poll)(retro_input_poll_t);
     void (*set_input_state)(retro_input_state_t);
     void (*init)(void);
     void (*deinit)(void);
-    bool (*load_game)(const struct retro_game_info *);
+    void (*get_system_info)(struct retro_system_info *);
+    void (*get_system_av_info)(struct retro_system_av_info *);
+    void (*set_controller_port_device)(unsigned, unsigned);
+    void (*reset)(void);
     void (*run)(void);
+    bool (*load_game)(const struct retro_game_info *);
+    bool (*load_game_special)(unsigned, const struct retro_game_info *,
+                              size_t);
     void (*unload_game)(void);
+    unsigned (*get_region)(void);
+    void *(*get_memory_data)(unsigned);
+    size_t (*get_memory_size)(unsigned);
+    size_t (*serialize_size)(void);
+    bool (*serialize)(void *, size_t);
+    bool (*unserialize)(const void *, size_t);
+    void (*cheat_reset)(void);
+    void (*cheat_set)(unsigned, bool, const char *);
 } mb_core;
 
 static void *g_lib;
@@ -49,6 +64,7 @@ static mb_core g_core;
 
 static int video_calls;
 static int audio_batch_calls;
+static int audio_sample_calls;
 static int poll_calls;
 static size_t audio_frames_total;
 static int env_pixel_format_requests;
@@ -71,6 +87,7 @@ static void reset_recording(void)
 {
     video_calls = 0;
     audio_batch_calls = 0;
+    audio_sample_calls = 0;
     poll_calls = 0;
     audio_frames_total = 0u;
     env_pixel_format_requests = 0;
@@ -105,14 +122,28 @@ static int load_core(const char *path)
     LOAD(api_version, "retro_api_version");
     LOAD(set_environment, "retro_set_environment");
     LOAD(set_video_refresh, "retro_set_video_refresh");
+    LOAD(set_audio_sample, "retro_set_audio_sample");
     LOAD(set_audio_sample_batch, "retro_set_audio_sample_batch");
     LOAD(set_input_poll, "retro_set_input_poll");
     LOAD(set_input_state, "retro_set_input_state");
     LOAD(init, "retro_init");
     LOAD(deinit, "retro_deinit");
-    LOAD(load_game, "retro_load_game");
+    LOAD(get_system_info, "retro_get_system_info");
+    LOAD(get_system_av_info, "retro_get_system_av_info");
+    LOAD(set_controller_port_device, "retro_set_controller_port_device");
+    LOAD(reset, "retro_reset");
     LOAD(run, "retro_run");
+    LOAD(load_game, "retro_load_game");
+    LOAD(load_game_special, "retro_load_game_special");
     LOAD(unload_game, "retro_unload_game");
+    LOAD(get_region, "retro_get_region");
+    LOAD(get_memory_data, "retro_get_memory_data");
+    LOAD(get_memory_size, "retro_get_memory_size");
+    LOAD(serialize_size, "retro_serialize_size");
+    LOAD(serialize, "retro_serialize");
+    LOAD(unserialize, "retro_unserialize");
+    LOAD(cheat_reset, "retro_cheat_reset");
+    LOAD(cheat_set, "retro_cheat_set");
     return 0;
 }
 
@@ -149,6 +180,16 @@ static void video_cb(const void *data, unsigned width, unsigned height,
         memcpy(&last_frame[y * MB_DISPLAY_WIDTH],
                (const uint8_t *)data + (size_t)y * pitch,
                (size_t)width * sizeof(uint16_t));
+    }
+}
+
+static void audio_sample_cb(int16_t left, int16_t right)
+{
+    (void)right;
+    audio_sample_calls++;
+    audio_frames_total++;
+    if (mono_accum_count < sizeof(mono_accum) / sizeof(mono_accum[0])) {
+        mono_accum[mono_accum_count++] = left;
     }
 }
 
@@ -221,6 +262,7 @@ static void install_callbacks(void)
 {
     g_core.set_environment(env_cb);
     g_core.set_video_refresh(video_cb);
+    g_core.set_audio_sample(audio_sample_cb);
     g_core.set_audio_sample_batch(audio_batch_cb);
     g_core.set_input_poll(poll_cb);
     g_core.set_input_state(state_cb);
@@ -272,6 +314,48 @@ static int load_file(const char *path, uint8_t *buffer, size_t capacity,
     fclose(file);
     *out_len = count;
     return 0;
+}
+
+/* Read the single-line VERSION file; the core must report the same string. */
+static int read_version(char *out, size_t capacity)
+{
+    FILE *file;
+    size_t length;
+
+    file = fopen("VERSION", "rb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open VERSION\n");
+        return 1;
+    }
+    if (fgets(out, (int)capacity, file) == NULL) {
+        fprintf(stderr, "FAIL: cannot read VERSION\n");
+        fclose(file);
+        return 1;
+    }
+    fclose(file);
+    length = strlen(out);
+    while (length > 0u && (out[length - 1u] == '\n' || out[length - 1u] == '\r')) {
+        out[--length] = '\0';
+    }
+    return 0;
+}
+
+static int same_string(const char *a, const char *b)
+{
+    return a != NULL && b != NULL && strcmp(a, b) == 0;
+}
+
+static uint16_t max_pixel(void)
+{
+    uint16_t maximum = 0u;
+    size_t i;
+
+    for (i = 0u; i < sizeof(last_frame) / sizeof(last_frame[0]); i++) {
+        if (last_frame[i] > maximum) {
+            maximum = last_frame[i];
+        }
+    }
+    return maximum;
 }
 
 static int run_smoke(const char *core_path, const char *cart_path)
@@ -327,16 +411,331 @@ static int run_smoke(const char *core_path, const char *cart_path)
     return 0;
 }
 
+static int run_metadata(const char *core_path)
+{
+    struct retro_system_info info;
+    struct retro_system_av_info av;
+    char version[64];
+    double delta;
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (read_version(version, sizeof(version)) != 0) {
+        return 1;
+    }
+
+    if (g_core.api_version() != RETRO_API_VERSION) {
+        fprintf(stderr, "FAIL: retro_api_version is not %d\n",
+                RETRO_API_VERSION);
+        return 1;
+    }
+
+    memset(&info, 0, sizeof(info));
+    g_core.get_system_info(&info);
+    if (!same_string(info.library_name, "MiniBread")) {
+        fprintf(stderr, "FAIL: library_name is not MiniBread\n");
+        return 1;
+    }
+    if (!same_string(info.library_version, version)) {
+        fprintf(stderr, "FAIL: library_version %s is not VERSION %s\n",
+                info.library_version != NULL ? info.library_version : "(null)",
+                version);
+        return 1;
+    }
+    if (!same_string(info.valid_extensions, "min")) {
+        fprintf(stderr, "FAIL: valid_extensions is not min\n");
+        return 1;
+    }
+    if (info.need_fullpath) {
+        fprintf(stderr, "FAIL: need_fullpath is true\n");
+        return 1;
+    }
+    if (info.block_extract) {
+        fprintf(stderr, "FAIL: block_extract is true\n");
+        return 1;
+    }
+
+    memset(&av, 0, sizeof(av));
+    g_core.get_system_av_info(&av);
+    if (av.geometry.base_width != MB_DISPLAY_WIDTH ||
+        av.geometry.base_height != MB_DISPLAY_HEIGHT ||
+        av.geometry.max_width != MB_DISPLAY_WIDTH ||
+        av.geometry.max_height != MB_DISPLAY_HEIGHT) {
+        fprintf(stderr, "FAIL: geometry is not %ux%u\n", MB_DISPLAY_WIDTH,
+                MB_DISPLAY_HEIGHT);
+        return 1;
+    }
+    delta = av.timing.fps - (double)MB_FPS;
+    if (delta < 0.0) {
+        delta = -delta;
+    }
+    if (delta > 0.000001) {
+        fprintf(stderr, "FAIL: fps is not %u\n", (unsigned)MB_FPS);
+        return 1;
+    }
+    delta = av.timing.sample_rate - (double)MB_AUDIO_RATE;
+    if (delta < 0.0) {
+        delta = -delta;
+    }
+    if (delta > 0.000001) {
+        fprintf(stderr, "FAIL: sample_rate is not %u\n",
+                (unsigned)MB_AUDIO_RATE);
+        return 1;
+    }
+    delta = (double)av.geometry.aspect_ratio -
+            ((double)MB_DISPLAY_WIDTH / (double)MB_DISPLAY_HEIGHT);
+    if (delta < 0.0) {
+        delta = -delta;
+    }
+    if (delta > 0.0001) {
+        fprintf(stderr, "FAIL: aspect ratio is not %u/%u\n", MB_DISPLAY_WIDTH,
+                MB_DISPLAY_HEIGHT);
+        return 1;
+    }
+
+    if (g_core.get_region() != RETRO_REGION_NTSC) {
+        fprintf(stderr, "FAIL: retro_get_region is not NTSC\n");
+        return 1;
+    }
+    if (g_core.serialize_size() != 0u) {
+        fprintf(stderr, "FAIL: retro_serialize_size is not 0\n");
+        return 1;
+    }
+    g_core.cheat_reset();
+    g_core.cheat_set(0u, true, "00");
+    if (env_cb(0x7FFFFFFFu, NULL)) {
+        fprintf(stderr, "FAIL: unknown environment command returned true\n");
+        return 1;
+    }
+
+    dlclose(g_lib);
+    g_lib = NULL;
+    printf("PASS: metadata (api 1, version %s, 96x64, 72.0 fps, 22050 Hz, "
+           "min)\n", version);
+    return 0;
+}
+
+static int run_lifecycle(const char *core_path, const char *cart_path)
+{
+    uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t short_cart[16];
+    uint8_t *oversized;
+    size_t cart_len = 0u;
+    struct retro_game_info game;
+    void *sram_loaded;
+    void *sram_after_run;
+    void *sram_after_unload;
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr, "FAIL: %s is too short for a cartridge\n", cart_path);
+        return 1;
+    }
+    oversized = (uint8_t *)malloc((size_t)MB_CART_MAX_SIZE + 1u);
+    if (oversized == NULL) {
+        fprintf(stderr, "FAIL: cannot allocate the oversized content\n");
+        return 1;
+    }
+    memset(short_cart, 0, sizeof(short_cart));
+    memset(oversized, 0, (size_t)MB_CART_MAX_SIZE + 1u);
+
+    install_callbacks();
+    g_core.init();
+
+    /* SRAM is unavailable before a game is loaded. */
+    if (g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM) != NULL) {
+        fprintf(stderr, "FAIL: SRAM is non-NULL before load\n");
+        free(oversized);
+        return 1;
+    }
+
+    if (g_core.load_game(NULL)) {
+        fprintf(stderr, "FAIL: retro_load_game(NULL) returned true\n");
+        free(oversized);
+        return 1;
+    }
+    game.path = NULL;
+    game.data = short_cart;
+    game.size = sizeof(short_cart);
+    game.meta = NULL;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: short content was accepted\n");
+        free(oversized);
+        return 1;
+    }
+    game.data = oversized;
+    game.size = (size_t)MB_CART_MAX_SIZE + 1u;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: oversized content was accepted\n");
+        free(oversized);
+        return 1;
+    }
+    if (g_core.load_game_special(0u, &game, 1u)) {
+        fprintf(stderr, "FAIL: retro_load_game_special returned true\n");
+        free(oversized);
+        return 1;
+    }
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: retro_load_game rejected %s\n", cart_path);
+        free(oversized);
+        return 1;
+    }
+
+    sram_loaded = g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    if (sram_loaded == NULL) {
+        fprintf(stderr, "FAIL: SRAM is NULL after load\n");
+        free(oversized);
+        return 1;
+    }
+    if (g_core.get_memory_size(RETRO_MEMORY_SAVE_RAM) !=
+        (size_t)MB_EEPROM_SIZE) {
+        fprintf(stderr, "FAIL: SRAM size is not %u\n", (unsigned)MB_EEPROM_SIZE);
+        free(oversized);
+        return 1;
+    }
+    if (g_core.get_memory_size(RETRO_MEMORY_SYSTEM_RAM) != 0u) {
+        fprintf(stderr, "FAIL: non-SRAM memory size is not 0\n");
+        free(oversized);
+        return 1;
+    }
+    if (g_core.serialize_size() != 0u) {
+        fprintf(stderr, "FAIL: retro_serialize_size is not 0\n");
+        free(oversized);
+        return 1;
+    }
+    if (g_core.serialize(NULL, 0u) || g_core.unserialize(NULL, 0u)) {
+        fprintf(stderr, "FAIL: serialize/unserialize returned true\n");
+        free(oversized);
+        return 1;
+    }
+
+    g_core.run();
+    if (video_calls != 1) {
+        fprintf(stderr, "FAIL: expected 1 video callback, got %d\n",
+                video_calls);
+        free(oversized);
+        return 1;
+    }
+    if (audio_frames_total == 0u) {
+        fprintf(stderr, "FAIL: expected a nonzero audio frame total\n");
+        free(oversized);
+        return 1;
+    }
+    if (poll_calls < 1) {
+        fprintf(stderr, "FAIL: retro_run did not poll input\n");
+        free(oversized);
+        return 1;
+    }
+    if (env_pixel_format_requests != 1) {
+        fprintf(stderr, "FAIL: expected one SET_PIXEL_FORMAT request, got %d\n",
+                env_pixel_format_requests);
+        free(oversized);
+        return 1;
+    }
+    if (env_requested_format != RETRO_PIXEL_FORMAT_RGB565) {
+        fprintf(stderr, "FAIL: core did not request RGB565\n");
+        free(oversized);
+        return 1;
+    }
+    if (env_input_descriptor_calls != 1) {
+        fprintf(stderr, "FAIL: expected one SET_INPUT_DESCRIPTORS call, got "
+                        "%d\n", env_input_descriptor_calls);
+        free(oversized);
+        return 1;
+    }
+    if (max_pixel() != 0xFFFFu) {
+        fprintf(stderr, "FAIL: RGB565 lit pixels are not 0xFFFF\n");
+        free(oversized);
+        return 1;
+    }
+
+    sram_after_run = g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    if (sram_after_run != sram_loaded) {
+        fprintf(stderr, "FAIL: SRAM pointer changed across a run\n");
+        free(oversized);
+        return 1;
+    }
+
+    g_core.unload_game();
+    sram_after_unload = g_core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    if (sram_after_unload != NULL) {
+        fprintf(stderr, "FAIL: SRAM is non-NULL after unload\n");
+        free(oversized);
+        return 1;
+    }
+    g_core.deinit();
+
+    /* Fallback: a frontend that refuses RGB565 still gets a frame. */
+    reset_recording();
+    env_allow_pixel_format = false;
+    install_callbacks();
+    g_core.init();
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: load failed in the pixel-format fallback\n");
+        free(oversized);
+        return 1;
+    }
+    if (env_requested_format != RETRO_PIXEL_FORMAT_RGB565) {
+        fprintf(stderr, "FAIL: fallback run did not request RGB565 first\n");
+        free(oversized);
+        return 1;
+    }
+    g_core.run();
+    if (video_calls != 1) {
+        fprintf(stderr, "FAIL: fallback run delivered no frame\n");
+        free(oversized);
+        return 1;
+    }
+    if (max_pixel() != 0x7FFFu) {
+        fprintf(stderr, "FAIL: fallback lit pixels are not 0x7FFF\n");
+        free(oversized);
+        return 1;
+    }
+    g_core.unload_game();
+    g_core.deinit();
+    env_allow_pixel_format = true;
+
+    free(oversized);
+    dlclose(g_lib);
+    g_lib = NULL;
+    printf("PASS: lifecycle (negatives, SRAM lifetime, pixel-format "
+           "fallback)\n");
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
-            "Usage: %s --smoke ART CART\n", program);
+            "Usage: %s --smoke ART CART\n"
+            "       %s --metadata ART\n"
+            "       %s --lifecycle ART CART\n"
+            "       %s --scenario ART CART INPUT OUTDIR\n",
+            program, program, program, program);
 }
 
 int main(int argc, char **argv)
 {
     if (argc >= 4 && strcmp(argv[1], "--smoke") == 0) {
         return run_smoke(argv[2], argv[3]);
+    }
+    if (argc >= 3 && strcmp(argv[1], "--metadata") == 0) {
+        return run_metadata(argv[2]);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--lifecycle") == 0) {
+        return run_lifecycle(argv[2], argv[3]);
     }
     usage(argv[0]);
     return 2;
