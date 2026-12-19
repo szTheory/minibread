@@ -21,12 +21,18 @@ typedef struct {
 
 /*
  * Bind caller-owned BIOS and cartridge buffers and map the per-instance RAM
- * and register arrays. The cartridge region is always mapped at its full
- * declared size; callers zero-fill the backing buffer.
+ * and register arrays. bios must point to at least MB_BIOS_SIZE bytes and
+ * cart to at least MB_CART_SIZE bytes; callers zero-fill the backing buffer.
+ * Returns false if any region cannot be mapped (a NULL buffer or a full
+ * region table), so a construction failure is not silently degraded.
  */
-void mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
+bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
 
-/* Read the reset vector and load the CPU reset state. */
+/*
+ * Read the reset vector and load the CPU reset state. If the vector is
+ * unreadable, record an illegal_access fault at MB_RESET_VECTOR_ADDR instead
+ * of silently executing from address 0.
+ */
 void mb_machine_reset(mb_machine *m);
 
 /* Run until the marker latches, the budget is spent, or the first fault. */

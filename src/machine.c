@@ -25,19 +25,34 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
     fault->regs.yp = cpu->yp;
 }
 
-void mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
+bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
 {
+    bool ok = true;
+
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
 
-    (void)mb_bus_map(&m->bus, MB_BIOS_BASE, MB_BIOS_SIZE, bios, false);
-    (void)mb_bus_map(&m->bus, MB_RAM_BASE, MB_RAM_SIZE, m->ram, true);
-    (void)mb_bus_map(&m->bus, MB_REG_BASE, MB_REG_SIZE, m->regs, true);
-    (void)mb_bus_map(&m->bus, MB_CART_BASE, MB_CART_SIZE, cart, false);
+    if (mb_bus_map(&m->bus, MB_BIOS_BASE, MB_BIOS_SIZE, bios, false) !=
+        MB_BUS_OK) {
+        ok = false;
+    }
+    if (mb_bus_map(&m->bus, MB_RAM_BASE, MB_RAM_SIZE, m->ram, true) !=
+        MB_BUS_OK) {
+        ok = false;
+    }
+    if (mb_bus_map(&m->bus, MB_REG_BASE, MB_REG_SIZE, m->regs, true) !=
+        MB_BUS_OK) {
+        ok = false;
+    }
+    if (mb_bus_map(&m->bus, MB_CART_BASE, MB_CART_SIZE, cart, false) !=
+        MB_BUS_OK) {
+        ok = false;
+    }
 
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->marker_written = false;
+    return ok;
 }
 
 void mb_machine_reset(mb_machine *m)
@@ -45,9 +60,12 @@ void mb_machine_reset(mb_machine *m)
     uint8_t lo = 0u;
     uint8_t hi = 0u;
     uint16_t entry = 0u;
+    bool vector_ok;
 
-    if (mb_bus_read8(&m->bus, MB_RESET_VECTOR_ADDR, &lo) == MB_BUS_OK &&
-        mb_bus_read8(&m->bus, MB_RESET_VECTOR_ADDR + 1u, &hi) == MB_BUS_OK) {
+    vector_ok = mb_bus_read8(&m->bus, MB_RESET_VECTOR_ADDR, &lo) == MB_BUS_OK &&
+                mb_bus_read8(&m->bus, MB_RESET_VECTOR_ADDR + 1u, &hi) ==
+                    MB_BUS_OK;
+    if (vector_ok) {
         entry = (uint16_t)((uint16_t)lo | ((uint16_t)hi << 8));
     }
 
@@ -57,10 +75,26 @@ void mb_machine_reset(mb_machine *m)
     m->marker_written = false;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;
+
+    if (!vector_ok) {
+        /*
+         * An unreadable reset vector is a fault, not a reason to execute from
+         * address 0. Record it so the next run stops at the first fault.
+         */
+        m->fault.reason = MB_STOP_ILLEGAL_ACCESS;
+        m->fault.address = MB_RESET_VECTOR_ADDR;
+        m->fault.has_address = true;
+        fill_context(&m->fault, &m->cpu, MB_RESET_VECTOR_ADDR);
+    }
 }
 
 mb_stop_reason mb_machine_run(mb_machine *m)
 {
+    /* A fault recorded during reset (unreadable vector) stops the run first. */
+    if (m->fault.reason != MB_STOP_NONE) {
+        return m->fault.reason;
+    }
+
     for (;;) {
         mb_fault fault;
         uint32_t cost = 0u;

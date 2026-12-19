@@ -98,6 +98,21 @@ static int test_reset_clears_previous_state(void)
     return 0;
 }
 
+/* An unreadable reset vector is a fault, not a silent entry at address 0. */
+static int test_reset_faults_when_vector_unreadable(void)
+{
+    mb_machine m;
+
+    TEST_ASSERT_TRUE(!mb_machine_init(&m, NULL, mb_fixture_reset_witness));
+    mb_machine_reset(&m);
+
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.has_address);
+    TEST_ASSERT_EQ(MB_RESET_VECTOR_ADDR, m.fault.address);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, mb_machine_run(&m));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -106,6 +121,7 @@ static int run_tests(void)
     failures += test_reset_state();
     failures += test_reset_vector_word();
     failures += test_reset_clears_previous_state();
+    failures += test_reset_faults_when_vector_unreadable();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: reset suite had %d failing case(s)\n", failures);

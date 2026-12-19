@@ -178,7 +178,10 @@ int main(int argc, char **argv)
         return MB_EXIT_USAGE;
     }
 
-    mb_machine_init(&machine, bios, cart);
+    if (!mb_machine_init(&machine, bios, cart)) {
+        fprintf(stderr, "error: cannot construct the machine\n");
+        return MB_EXIT_USAGE;
+    }
     mb_machine_reset(&machine);
     machine.budget = budget;
 

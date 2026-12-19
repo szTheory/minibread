@@ -162,6 +162,14 @@ static int test_short_cartridge_zero_fill(void)
     return 0;
 }
 
+/* A NULL backing buffer cannot be mapped; construction reports the failure. */
+static int test_init_rejects_null_buffers(void)
+{
+    TEST_ASSERT_TRUE(!mb_machine_init(&machine, NULL, cart));
+    TEST_ASSERT_TRUE(!mb_machine_init(&machine, bios, NULL));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -172,6 +180,7 @@ static int run_tests(void)
     failures += test_read_only_writes();
     failures += test_marker_latch();
     failures += test_short_cartridge_zero_fill();
+    failures += test_init_rejects_null_buffers();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: bus suite had %d failing case(s)\n", failures);
