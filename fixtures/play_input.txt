@@ -1,0 +1,13 @@
+# MiniBread scripted input for fixtures/play_scene.min
+#
+# Provenance: original synthetic data authored for MiniBread. It contains no
+# firmware, retail cartridge data or owner save.
+#
+# Format: <frame> <BUTTON> <down|up>. Frame numbers are base-10 and must not
+# decrease. Buttons are A, B, C, UP, DOWN, LEFT, RIGHT, POWER.
+#
+# Press A for frame 5 and release it for frame 6, so the rendered scene is the
+# two-pixel base at frame 5, the 2x2 pressed block at frame 6 and the base
+# again at frame 7.
+5 A down
+6 A up
