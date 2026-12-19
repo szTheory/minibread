@@ -28,7 +28,7 @@ static uint16_t page_advance(uint16_t address)
 /* Begin a read transaction: drive the complement of the stored MSB first. */
 static void start_read_byte(mb_eeprom *e)
 {
-    uint8_t value = e->data[e->address];
+    uint8_t value = e->data[e->address & MB_EEPROM_ADDR_MASK];
     uint8_t bit = (uint8_t)((value >> 7) & 1u);
 
     e->state = MB_I2C_READ;
@@ -67,7 +67,8 @@ static void finish_write_byte(mb_eeprom *e)
         }
         break;
     case MB_I2C_ADDR_HI:
-        e->address = (uint16_t)((uint16_t)byte << 8);
+        /* Mask immediately so a partial address can never exceed the array. */
+        e->address = (uint16_t)(((uint16_t)byte << 8) & MB_EEPROM_ADDR_MASK);
         e->pending_ack = true;
         e->ack_value = true;
         e->after_ack = MB_I2C_ADDR_LO;
@@ -80,7 +81,7 @@ static void finish_write_byte(mb_eeprom *e)
         e->after_ack = MB_I2C_DATA;
         break;
     case MB_I2C_DATA:
-        e->data[e->address] = byte;
+        e->data[e->address & MB_EEPROM_ADDR_MASK] = byte;
         e->writes++;
         e->wrote = true;
         e->address = page_advance(e->address);
@@ -183,7 +184,7 @@ static void on_falling(mb_eeprom *e)
     }
     if (e->state == MB_I2C_READ) {
         if (e->bits < 8u) {
-            uint8_t value = e->data[e->address];
+            uint8_t value = e->data[e->address & MB_EEPROM_ADDR_MASK];
             uint8_t bit = (uint8_t)((value >> (7u - e->bits)) & 1u);
 
             e->ack_drive = true;

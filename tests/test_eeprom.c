@@ -214,6 +214,34 @@ static int test_address_mask(void)
     return 0;
 }
 
+/*
+ * A repeated START between the address-high and address-low bytes must not
+ * leave an out-of-range read pointer. The high byte is masked as soon as it
+ * is received, so the following 0xA1 read indexes a defined in-array cell
+ * instead of running past the 8 KiB array.
+ */
+static int test_partial_address_no_overflow(void)
+{
+    mb_eeprom e;
+    uint8_t raw;
+
+    mb_eeprom_init(&e);
+    e.data[0x1F00u] = 0x5Au;   /* where a masked 0xFF high byte points */
+
+    drv_start(&e);
+    (void)drv_write_byte(&e, 0xA0u);
+    (void)drv_write_byte(&e, 0xFFu);   /* address high only */
+    drv_start(&e);                     /* repeated START, no address low */
+    (void)drv_write_byte(&e, 0xA1u);
+    raw = drv_read_byte(&e, false);
+    drv_stop(&e);
+
+    TEST_ASSERT_TRUE(e.address <= MB_EEPROM_ADDR_MASK);
+    TEST_ASSERT_EQ(0x5Au, e.last_read);
+    TEST_ASSERT_EQ(0x5Au, (uint8_t)(~raw));
+    return 0;
+}
+
 static int test_no_overflow(void)
 {
     mb_eeprom e;
@@ -378,6 +406,7 @@ static int run_tests(void)
     failures += test_page_wrap();
     failures += test_busy_nack();
     failures += test_address_mask();
+    failures += test_partial_address_no_overflow();
     failures += test_no_overflow();
     failures += test_mapped_register();
 
