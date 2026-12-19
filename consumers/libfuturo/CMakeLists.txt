@@ -8,3 +8,8 @@ find_package(libfuturo 0.4.0 EXACT CONFIG REQUIRED)
 
 add_executable(mb_libfuturo_consumer main.c)
 target_link_libraries(mb_libfuturo_consumer PRIVATE libfuturo::libfuturo)
+
+# Smallest reproducer for the MiniBread-profile gap. It links the same exported
+# target and records the exact refusal; it is not an upstream fix.
+add_executable(mb_libfuturo_gap gap.c)
+target_link_libraries(mb_libfuturo_gap PRIVATE libfuturo::libfuturo)

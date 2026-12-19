@@ -113,4 +113,11 @@ if ! build/consumer/mb_libfuturo_consumer; then
 fi
 pass "installed synthetic-v1 consumer"
 
+if ! build/consumer/mb_libfuturo_gap; then
+    fail "MiniBread-profile gap reproducer failed"
+    exit 1
+fi
+pass "MiniBread-profile gap reproducer (LF_INVALID_ARGUMENT for minibread-preview-v1)"
+record "MiniBread is not a libfuturo profile; the gap is recorded, not fixed upstream"
+
 pass "libfuturo consumer gate"
