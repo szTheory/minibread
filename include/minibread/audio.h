@@ -30,7 +30,7 @@ typedef struct {
     size_t count;        /* samples actually stored */
     uint32_t frac_acc;   /* fractional sample accumulator, 0..MB_FPS-1 */
     uint32_t phase;      /* Q32 phase accumulator, 0..UINT32_MAX */
-    uint32_t generated;  /* samples generated, stored or not */
+    uint64_t generated;  /* samples generated, stored or not; never wraps */
     int16_t peak;        /* maximum absolute sample emitted */
     bool clipped;        /* a sample reached INT16_MIN or INT16_MAX */
 } mb_audio;

@@ -382,6 +382,49 @@ static int constructed_frames(void)
                          1, 1, 1, 1, 1, 0xA5);
 }
 
+/*
+ * A widened audio counter must survive a value above 2^32 in both the JSON
+ * document and the human report. The value goes through a variable so the
+ * pre-widening build compiles and fails on the assertion, not on a constant
+ * conversion warning.
+ */
+static int constructed_wide_audio(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    long long samples = -1;
+    uint64_t wide = (uint64_t)4294967297ULL; /* 2^32 + 1 */
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.audio.generated = wide;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed wide-audio document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_int(json, "samples", &samples));
+    TEST_ASSERT_EQ(4294967297LL, samples);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_human(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed wide-audio text\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "samples=4294967297") != NULL);
+    return 0;
+}
+
 static int constructed_unsupported(void)
 {
     mb_machine m;
@@ -485,6 +528,7 @@ int main(int argc, char **argv)
 
         failures += constructed_pass();
         failures += constructed_frames();
+        failures += constructed_wide_audio();
         failures += constructed_unsupported();
         failures += constructed_illegal();
         if (failures != 0) {

@@ -195,7 +195,7 @@ static int test_frame_begin_continuity(void)
     size_t first_count;
     uint32_t frac_acc;
     uint32_t phase;
-    uint32_t generated;
+    uint64_t generated;
 
     set_440hz(regs);
     mb_audio_init(&audio, buffer, MB_TEST_AUDIO_BUFFER);
