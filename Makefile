@@ -42,6 +42,9 @@ $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/report
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
+$(BUILD)/play_scene_bytes.o: fixtures/play_scene_bytes.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c fixtures/play_scene_bytes.c -o $@
+
 $(BUILD)/test_tracer.o: tests/test_tracer.c include/minibread/machine.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/test_tracer.c -o $@
 
@@ -99,7 +102,7 @@ $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
-                      $(BUILD)/test_runner.o
+                      $(BUILD)/play_scene_bytes.o $(BUILD)/test_runner.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 test-tracer: $(BUILD)/test_tracer

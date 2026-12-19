@@ -29,12 +29,18 @@
 
 #define MB_BIOS_FIXTURE "fixtures/bios_reset_witness.bin"
 #define MB_WITNESS_FIXTURE "fixtures/reset_witness.min"
+#define MB_PLAY_SCENE_FIXTURE "fixtures/play_scene.min"
+
+/* The authored tile scene is 512 bytes, twice the Phase 1 witness window. */
+#define MB_PLAY_SCENE_SIZE 512u
 
 /* The byte-for-byte C mirror of both fixture images. */
 extern const size_t mb_fixture_bios_reset_witness_size;
 extern const size_t mb_fixture_reset_witness_size;
+extern const size_t mb_fixture_play_scene_size;
 extern uint8_t mb_fixture_bios_reset_witness[];
 extern uint8_t mb_fixture_reset_witness[];
+extern uint8_t mb_fixture_play_scene[];
 
 /*
  * Read a file into a fixed buffer and return its exact length. A file longer
@@ -94,8 +100,7 @@ static int compare_bytes(const char *label, const uint8_t *expected,
 }
 
 /* The tracked binaries and the C mirror must not drift. */
-static int test_fixture_mirrors(void)
-{
+static int test_fixture_mirrors(void){
     uint8_t bios[MB_BIOS_SIZE];
     uint8_t cart[MB_CART_SIZE];
     size_t bios_len = 0u;
@@ -119,6 +124,31 @@ static int test_fixture_mirrors(void)
                       mb_fixture_reset_witness_size, cart, cart_len) != 0) {
         return 1;
     }
+    return 0;
+}
+
+/*
+ * The authored 512-byte tile scene and its C mirror must not drift. The scene
+ * is larger than the Phase 1 cartridge window, so it is loaded into a local
+ * 512-byte buffer rather than the MB_CART_SIZE buffer. The marker cell at
+ * cartridge offset 0xFF must stay clear: this scene is not the marker witness.
+ */
+static int test_play_scene_mirror(void)
+{
+    uint8_t scene[MB_PLAY_SCENE_SIZE];
+    size_t scene_len = 0u;
+
+    if (load_file(MB_PLAY_SCENE_FIXTURE, scene, sizeof(scene), &scene_len) !=
+        0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_PLAY_SCENE_SIZE, scene_len);
+    TEST_ASSERT_EQ(MB_PLAY_SCENE_SIZE, mb_fixture_play_scene_size);
+    if (compare_bytes("play_scene binary vs C mirror", mb_fixture_play_scene,
+                      mb_fixture_play_scene_size, scene, scene_len) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0x00, scene[0xFF]);
     return 0;
 }
 
@@ -227,6 +257,7 @@ static int run_tests(void)
     int failures = 0;
 
     failures += test_fixture_mirrors();
+    failures += test_play_scene_mirror();
     failures += test_witness_outcome();
     failures += test_independent_instances();
 
@@ -236,8 +267,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: fixture mirrors, 44-cycle witness and independent "
-           "machine instances\n");
+    printf("PASS: fixture mirrors, play_scene mirror, 44-cycle witness and "
+           "independent machine instances\n");
     return 0;
 }
 
