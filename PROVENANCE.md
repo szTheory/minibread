@@ -48,6 +48,22 @@ declared cycle value. The `MBSV` save container is a project file format, not
 a hardware format; its layout and validation order are documented in
 `include/minibread/save.h`.
 
+## Vendored headers
+
+`vendor/libretro/libretro.h` is the libretro ABI header, vendored unmodified:
+
+- **URL:** https://raw.githubusercontent.com/libretro/libretro-common/0dba3604873f41c37cd166dfb700a335743cc343/include/libretro.h
+- **Upstream repository:** https://github.com/libretro/libretro-common
+- **Commit:** 0dba3604873f41c37cd166dfb700a335743cc343
+- **Date:** 2026-12-16
+- **SHA-256:** c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9
+- **License:** MIT-style; the upstream copyright and permission notice is
+  retained unmodified.
+
+The header is vendored byte-for-byte unmodified. No other file from
+`libretro-common` is vendored. No implementation was copied: `src/libretro.c`
+is an original adapter over the original MiniBread core.
+
 ## Behavior and structure review
 
 PokeMini and SameBoy were read for behavior and structure only. No code was

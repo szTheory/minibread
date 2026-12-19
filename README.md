@@ -80,3 +80,50 @@ Phase 3 release artifacts.
 No firmware, commercial cartridge images, or personal saves are included.
 See `PROVENANCE.md` for the source of documented facts and the fixture
 provenance statement.
+
+## License
+
+MiniBread's original code is released under the MIT license; see `LICENSE`.
+The vendored `vendor/libretro/libretro.h` is MIT-style and keeps its upstream
+copyright and permission notice unmodified; its origin is recorded in
+`PROVENANCE.md`.
+
+## Trademark
+
+MiniBread is an independent emulator project. It is not affiliated with Nintendo, Creatures, GAME FREAK or The Pokémon Company, and is not endorsed or sponsored by them. No BIOS, ROMs, commercial cartridge images or proprietary assets are included.
+
+## Save story
+
+Two save contracts exist and they are not interchangeable.
+
+- The libretro core exposes the raw 8 KiB EEPROM through
+  `RETRO_MEMORY_SAVE_RAM`. The frontend owns the `.srm` path and its lifecycle;
+  MiniBread returns the live array and never parses or zeroes it after load.
+- The headless runner keeps the versioned `MBSV` container described above,
+  with an explicit `--save` path.
+
+Converting between a raw `.srm` and an `MBSV` container is deferred; neither
+consumer reads the other's format.
+
+## Unsupported
+
+The following are unsupported and are not claimed: savestates, cheats,
+runahead/rewind, multiplayer, a host-wall-clock RTC, retail BIOS, and general
+cartridge support beyond the authored preview scene. Windows, macOS and Steam
+Deck support are not claimed for v0.1; those claims stay gated on exact release
+artifacts.
+
+## Evidence
+
+Published results use the closed evidence classes `SYN`, `REF`, `HW` and
+`FRONTEND`. A harness pass is `SYN`; a skipped or unrun check is recorded as
+`NOT RUN`, never as `PASS`. Every published sentence is tied to an artifact
+hash, host, command, observed result and limit in `CLAIMS.md`.
+
+## Determinism
+
+The determinism claim is narrow: for a fixed frame count and input script,
+guest state, delivered frames and sample counts are identical across runs.
+Frontend pacing, resampling, presentation and input latency are frontend-owned
+and unclaimed. The audio `clipped` flag cannot trip at the declared 16384
+amplitude, so it is not used as a claim.
