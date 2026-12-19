@@ -1,6 +1,6 @@
-# BabyBread
+# MiniBread
 
-BabyBread is an original portable C emulator project for the Nintendo
+MiniBread is an original portable C emulator project for the Nintendo
 Pokémon Mini. The first milestone will run an original diagnostic on a
 named machine profile and verify its visible behavior. This repository
 currently contains the project bootstrap.

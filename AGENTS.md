@@ -1,4 +1,4 @@
-# BabyBread contributor instructions
+# MiniBread contributor instructions
 
 Build one deterministic portable C machine behind headless, libretro and
 libfuturo consumers. Keep guest clocks, bus, CPU and devices independent
