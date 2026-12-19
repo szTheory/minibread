@@ -12,7 +12,10 @@
 # does not abort on a nonzero runner exit. Prints one PASS or FAIL line per
 # case and exits 1 if any case fails.
 set -eu
-cd "$(git rev-parse --show-toplevel)"
+# Resolve the repository root without git so the suite runs from an unpacked
+# release tarball.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
 
 failures=0
 

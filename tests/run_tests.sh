@@ -4,7 +4,10 @@
 # The guarded form keeps `set -e` from aborting on the first nonzero binary,
 # so one failure cannot hide the rest. Exit 1 if any binary failed.
 set -eu
-cd "$(git rev-parse --show-toplevel)"
+# Resolve the repository root without git so the suite runs from an unpacked
+# release tarball.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
 
 failed=0
 ran=0

@@ -6,7 +6,10 @@
 # the fixtures or the tests. Use it to compare CI queue and step time before
 # optimizing recurring checks (AGENTS.md).
 set -eu
-cd "$(git rev-parse --show-toplevel)"
+# Resolve the repository root without git so the timing aid also runs from a
+# release tarball.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
 
 time_stage() {
     label=$1

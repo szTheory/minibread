@@ -1,10 +1,81 @@
 #!/bin/sh
+# Full local gate: the same checks run from a Git checkout and from an
+# unpacked release tarball.
 set -eu
-cd "$(git rev-parse --show-toplevel)"
-tools/check-public-tree.sh --index
-tools/check-public-tree.sh --history HEAD
-tools/check-core-purity.sh src/bus.c src/cpu.c src/machine.c src/display.c src/input.c src/audio.c src/eeprom.c
+# Resolve the repository root without git so the gate runs from a tarball.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+# Public-tree checks only make sense in a Git checkout. A release tarball has
+# no .git, so record the skip explicitly instead of failing the build.
+if git rev-parse --git-dir >/dev/null 2>&1; then
+    tools/check-public-tree.sh --index
+    tools/check-public-tree.sh --history HEAD
+else
+    printf '%s\n' "SKIP: public-tree checks need a Git checkout (NOT RUN)"
+fi
+
+# License and vendored-header provenance: a missing item fails, never skips.
+if [ ! -f LICENSE ]; then
+    printf '%s\n' "FAIL: LICENSE is missing" >&2
+    exit 1
+fi
+if ! grep -q 'Permission is hereby granted' LICENSE; then
+    printf '%s\n' "FAIL: LICENSE lacks the MIT permission grant" >&2
+    exit 1
+fi
+if ! grep -q 'MIT' README.md; then
+    printf '%s\n' "FAIL: README.md does not name the MIT license" >&2
+    exit 1
+fi
+if ! grep -q '0dba3604873f41c37cd166dfb700a335743cc343' PROVENANCE.md; then
+    printf '%s\n' "FAIL: PROVENANCE.md lacks the vendored libretro.h commit" >&2
+    exit 1
+fi
+if ! grep -q 'c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9' PROVENANCE.md; then
+    printf '%s\n' "FAIL: PROVENANCE.md lacks the vendored libretro.h SHA-256" >&2
+    exit 1
+fi
+
+tools/check-core-purity.sh src/bus.c src/cpu.c src/machine.c src/display.c \
+    src/input.c src/audio.c src/eeprom.c src/libretro.c
 sh tests/test_core_purity.sh
 make check
 make planted-fault-check
 sh tests/play_scenario.sh
+
+# --- R0-R3 on the packaged artifact and the claims gate --------------------
+make libretro test-libretro
+if [ -f build/minibread_libretro.so ]; then
+    ART=build/minibread_libretro.so
+elif [ -f build/minibread_libretro.dylib ]; then
+    ART=build/minibread_libretro.dylib
+else
+    printf '%s\n' "FAIL: no libretro artifact was built" >&2
+    exit 1
+fi
+
+# R0/R1: exact export surface, host architecture, metadata and .info.
+sh tests/libretro_artifact.sh "$ART"
+
+# R2: init/load/run/unload/deinit and the lifecycle negatives.
+build/test_libretro_host --lifecycle "$ART" fixtures/play_scene.min
+
+# R3: the artifact's 12-frame PPM, WAV and raw EEPROM payload must match the
+# headless runner byte for byte. The runner writes an MBSV container; its
+# 14-byte header is stripped to compare the raw 8 KiB EEPROM payload.
+rm -f build/ref.save build/ref.srm
+build/minibread --cart fixtures/play_scene.min --input fixtures/play_input.txt \
+    --frames 12 --save build/ref.save --audio-out build/ref.wav \
+    --frame-out build/ref.ppm --json > build/ref.json
+mkdir -p build/libretro
+build/test_libretro_host --scenario "$ART" fixtures/play_scene.min \
+    fixtures/play_input.txt build/libretro
+dd if=build/ref.save of=build/ref.srm bs=1 skip=14 2>/dev/null
+cmp build/ref.ppm build/libretro/frame.ppm
+cmp build/ref.wav build/libretro/audio.wav
+cmp build/ref.srm build/libretro/save.srm
+printf '%s\n' "PASS: R3 scenario (PPM, WAV and EEPROM match the runner)"
+
+# The published claims matrix must stay machine-checkable.
+sh tools/check-claims.sh
