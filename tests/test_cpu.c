@@ -256,6 +256,687 @@ static int test_illegal_data_access(void)
     return 0;
 }
 
+/*
+ * Documented broad-subset opcode/cycle cases. Each entry is the machine
+ * code, its length and its Epson-manual bus-cycle cost; the same entries
+ * appear in the table at the top of src/cpu.c.
+ */
+typedef struct {
+    const char *name;
+    uint8_t bytes[4];
+    uint8_t len;
+    uint32_t cost;
+} opcode_case;
+
+static const opcode_case opcode_cases[] = {
+    /* 8-bit register-direct transfers (section 4.3.3, p.42). */
+    { "LD A,A", { 0x40u }, 1u, 1u },
+    { "LD A,B", { 0x41u }, 1u, 1u },
+    { "LD A,L", { 0x42u }, 1u, 1u },
+    { "LD A,H", { 0x43u }, 1u, 1u },
+    { "LD B,A", { 0x48u }, 1u, 1u },
+    { "LD B,B", { 0x49u }, 1u, 1u },
+    { "LD B,L", { 0x4Au }, 1u, 1u },
+    { "LD B,H", { 0x4Bu }, 1u, 1u },
+    { "LD L,A", { 0x50u }, 1u, 1u },
+    { "LD L,B", { 0x51u }, 1u, 1u },
+    { "LD L,L", { 0x52u }, 1u, 1u },
+    { "LD L,H", { 0x53u }, 1u, 1u },
+    { "LD H,A", { 0x58u }, 1u, 1u },
+    { "LD H,B", { 0x59u }, 1u, 1u },
+    { "LD H,L", { 0x5Au }, 1u, 1u },
+    { "LD H,H", { 0x5Bu }, 1u, 1u },
+    /* 8-bit immediate loads (section 4.3.3, pp.42-43). */
+    { "LD A,#nn", { 0xB0u, 0x11u }, 2u, 2u },
+    { "LD B,#nn", { 0xB1u, 0x22u }, 2u, 2u },
+    { "LD L,#nn", { 0xB2u, 0x33u }, 2u, 2u },
+    { "LD H,#nn", { 0xB3u, 0x44u }, 2u, 2u },
+    /* 8-bit absolute addressing (section 4.1.6, p.37). */
+    { "LD A,[BR:ll]", { 0x44u, 0x00u }, 2u, 3u },
+    { "LD [BR:ll],A", { 0x78u, 0x00u }, 2u, 3u },
+    /* Register indirect addressing (section 4.1.3, p.36). */
+    { "LD A,[HL]", { 0x45u }, 1u, 2u },
+    { "LD [HL],A", { 0x68u }, 1u, 2u },
+    { "LD A,[IX]", { 0x46u }, 1u, 2u },
+    { "LD [IX],A", { 0x60u }, 1u, 2u },
+    { "LD A,[IY]", { 0x47u }, 1u, 2u },
+    { "LD [IY],A", { 0x70u }, 1u, 2u },
+    /* Register indirect with displacement (section 4.1.4, p.36). */
+    { "LD A,[IX+dd]", { 0xCEu, 0x40u, 0x00u }, 3u, 4u },
+    { "LD A,[IY+dd]", { 0xCEu, 0x41u, 0x00u }, 3u, 4u },
+    { "LD [IX+dd],A", { 0xCEu, 0x44u, 0x00u }, 3u, 4u },
+    { "LD [IY+dd],A", { 0xCEu, 0x45u, 0x00u }, 3u, 4u },
+    /* 16-bit immediate loads (section 4.3.3, pp.45-46). */
+    { "LD BA,#mmnn", { 0xC4u, 0x34u, 0x12u }, 3u, 3u },
+    { "LD HL,#mmnn", { 0xC5u, 0x78u, 0x56u }, 3u, 3u },
+    { "LD IX,#mmnn", { 0xC6u, 0x00u, 0x30u }, 3u, 3u },
+    { "LD IY,#mmnn", { 0xC7u, 0xFFu, 0x3Fu }, 3u, 3u },
+    /* Page and bank loads (section 4.3.3, pp.43-44). */
+    { "LD BR,#nn", { 0xB4u, 0x21u }, 2u, 2u },
+    { "LD NB,#nn", { 0xCEu, 0xC4u, 0x03u }, 3u, 4u },
+    { "LD EP,#nn", { 0xCEu, 0xC5u, 0x01u }, 3u, 3u },
+    { "LD XP,#nn", { 0xCEu, 0xC6u, 0x02u }, 3u, 3u },
+    { "LD YP,#nn", { 0xCEu, 0xC7u, 0x03u }, 3u, 3u },
+    /* Stack control (section 4.3.3, p.54). */
+    { "PUSH BA", { 0xA0u }, 1u, 4u },
+    { "PUSH HL", { 0xA1u }, 1u, 4u },
+    { "PUSH IX", { 0xA2u }, 1u, 4u },
+    { "PUSH IY", { 0xA3u }, 1u, 4u },
+    { "POP BA", { 0xA8u }, 1u, 3u },
+    { "POP HL", { 0xA9u }, 1u, 3u },
+    { "POP IX", { 0xAAu }, 1u, 3u },
+    { "POP IY", { 0xABu }, 1u, 3u },
+    { "CARS rr", { 0xF0u, 0x00u }, 2u, 5u },
+    { "RET", { 0xF8u }, 1u, 4u },
+    /* 8-bit arithmetic and logic (section 4.3.3, pp.47-50). */
+    { "ADD A,A", { 0x00u }, 1u, 2u },
+    { "ADD A,B", { 0x01u }, 1u, 2u },
+    { "ADD A,#nn", { 0x02u, 0x00u }, 2u, 2u },
+    { "ADC A,A", { 0x08u }, 1u, 2u },
+    { "ADC A,B", { 0x09u }, 1u, 2u },
+    { "ADC A,#nn", { 0x0Au, 0x00u }, 2u, 2u },
+    { "SUB A,A", { 0x10u }, 1u, 2u },
+    { "SUB A,B", { 0x11u }, 1u, 2u },
+    { "SUB A,#nn", { 0x12u, 0x00u }, 2u, 2u },
+    { "SBC A,A", { 0x18u }, 1u, 2u },
+    { "SBC A,B", { 0x19u }, 1u, 2u },
+    { "SBC A,#nn", { 0x1Au, 0x00u }, 2u, 2u },
+    { "AND A,A", { 0x20u }, 1u, 2u },
+    { "AND A,B", { 0x21u }, 1u, 2u },
+    { "AND A,#nn", { 0x22u, 0x00u }, 2u, 2u },
+    { "OR A,A", { 0x28u }, 1u, 2u },
+    { "OR A,B", { 0x29u }, 1u, 2u },
+    { "OR A,#nn", { 0x2Au, 0x00u }, 2u, 2u },
+    { "CP A,A", { 0x30u }, 1u, 2u },
+    { "CP A,B", { 0x31u }, 1u, 2u },
+    { "CP A,#nn", { 0x32u, 0x00u }, 2u, 2u },
+    { "XOR A,A", { 0x38u }, 1u, 2u },
+    { "XOR A,B", { 0x39u }, 1u, 2u },
+    { "XOR A,#nn", { 0x3Au, 0x00u }, 2u, 2u },
+    /* Increment and decrement (section 4.3.3, p.50). */
+    { "INC A", { 0x80u }, 1u, 2u },
+    { "INC B", { 0x81u }, 1u, 2u },
+    { "INC L", { 0x82u }, 1u, 2u },
+    { "INC H", { 0x83u }, 1u, 2u },
+    { "DEC A", { 0x88u }, 1u, 2u },
+    { "DEC B", { 0x89u }, 1u, 2u },
+    { "DEC L", { 0x8Au }, 1u, 2u },
+    { "DEC H", { 0x8Bu }, 1u, 2u },
+    /* Branch instructions and NOP (section 4.3.3, pp.55-57, 159). */
+    { "NOP", { 0xFFu }, 1u, 2u },
+    { "JRS rr", { 0xF1u, 0x00u }, 2u, 2u },
+    { "JRS C,rr", { 0xE4u, 0x00u }, 2u, 2u },
+    { "JRS NC,rr", { 0xE5u, 0x00u }, 2u, 2u },
+    { "JRS Z,rr", { 0xE6u, 0x00u }, 2u, 2u },
+    { "JRS NZ,rr", { 0xE7u, 0x00u }, 2u, 2u },
+    { "JRL qqrr", { 0xF3u, 0x00u, 0x00u }, 3u, 3u },
+    { "JRL C,qqrr", { 0xECu, 0x00u, 0x00u }, 3u, 3u },
+    { "JRL NC,qqrr", { 0xEDu, 0x00u, 0x00u }, 3u, 3u },
+    { "JRL Z,qqrr", { 0xEEu, 0x00u, 0x00u }, 3u, 3u },
+    { "JRL NZ,qqrr", { 0xEFu, 0x00u, 0x00u }, 3u, 3u }
+};
+
+static int check_opcode_case(const opcode_case *c)
+{
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x11u;
+    m.cpu.b = 0x22u;
+    m.cpu.l = 0x00u;
+    m.cpu.h = 0x10u;
+    m.cpu.ix = 0x1000u;
+    m.cpu.iy = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.br = 0x10u;
+    m.cpu.ep = 0x00u;
+    m.cpu.xp = 0x00u;
+    m.cpu.yp = 0x00u;
+    m.cpu.sc = 0x00u;
+    poke(&m, 0x1000u, c->bytes, (size_t)c->len);
+
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(c->cost, cost);
+    return 0;
+}
+
+static int test_opcode_table(void)
+{
+    size_t i;
+
+    for (i = 0u; i < sizeof(opcode_cases) / sizeof(opcode_cases[0]); i++) {
+        const opcode_case *c = &opcode_cases[i];
+        if (check_opcode_case(c) != 0) {
+            fprintf(stderr, "FAIL: opcode case %s\n", c->name);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int test_ld_r_r(void)
+{
+    static const uint8_t code_a[] = { 0x41u }; /* LD A,B */
+    static const uint8_t code_b[] = { 0x4Bu }; /* LD B,H */
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_a, sizeof(code_a));
+    m.cpu.pc = 0x1000u;
+    m.cpu.b = 0x7Eu;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(1u, cost);
+    TEST_ASSERT_EQ(0x7Eu, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_b, sizeof(code_b));
+    m.cpu.pc = 0x1000u;
+    m.cpu.h = 0x9Au;
+    m.cpu.b = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x9Au, m.cpu.b);
+    return 0;
+}
+
+static int test_ld_16bit_immediates(void)
+{
+    static const uint8_t code_ba[] = { 0xC4u, 0x34u, 0x12u };
+    static const uint8_t code_hl[] = { 0xC5u, 0x78u, 0x56u };
+    static const uint8_t code_ix[] = { 0xC6u, 0x00u, 0x30u };
+    static const uint8_t code_iy[] = { 0xC7u, 0xFFu, 0x3Fu };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ba, sizeof(code_ba));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x34u, m.cpu.a);
+    TEST_ASSERT_EQ(0x12u, m.cpu.b);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_hl, sizeof(code_hl));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x78u, m.cpu.l);
+    TEST_ASSERT_EQ(0x56u, m.cpu.h);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ix, sizeof(code_ix));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x3000u, m.cpu.ix);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_iy, sizeof(code_iy));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x3FFFu, m.cpu.iy);
+    return 0;
+}
+
+static int test_page_bank_loads(void)
+{
+    static const uint8_t code_br[] = { 0xB4u, 0x21u };
+    static const uint8_t code_nb[] = { 0xCEu, 0xC4u, 0x03u };
+    static const uint8_t code_ep[] = { 0xCEu, 0xC5u, 0x01u };
+    static const uint8_t code_xp[] = { 0xCEu, 0xC6u, 0x02u };
+    static const uint8_t code_yp[] = { 0xCEu, 0xC7u, 0x03u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_br, sizeof(code_br));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x21u, m.cpu.br);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_nb, sizeof(code_nb));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x03u, m.cpu.nb);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ep, sizeof(code_ep));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x01u, m.cpu.ep);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_xp, sizeof(code_xp));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x02u, m.cpu.xp);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_yp, sizeof(code_yp));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x03u, m.cpu.yp);
+    return 0;
+}
+
+static int test_register_indirect_memory(void)
+{
+    static const uint8_t code_ld_hl[] = { 0x45u };
+    static const uint8_t code_st_hl[] = { 0x68u };
+    static const uint8_t code_ld_ix[] = { 0x46u };
+    static const uint8_t code_st_ix[] = { 0x60u };
+    static const uint8_t code_ld_iy[] = { 0x47u };
+    static const uint8_t code_st_iy[] = { 0x70u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    m.ram[0x0000u] = 0x5Au; /* 0x1000 */
+    poke(&m, 0x1010u, code_ld_hl, sizeof(code_ld_hl));
+    m.cpu.pc = 0x1010u;
+    m.cpu.h = 0x10u;
+    m.cpu.l = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x5Au, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1010u, code_st_hl, sizeof(code_st_hl));
+    m.cpu.pc = 0x1010u;
+    m.cpu.h = 0x10u;
+    m.cpu.l = 0x00u;
+    m.cpu.a = 0x3Cu;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x3Cu, peek(&m, 0x1000u));
+
+    prepare(&m);
+    m.ram[0x0000u] = 0x5Au;
+    poke(&m, 0x1010u, code_ld_ix, sizeof(code_ld_ix));
+    m.cpu.pc = 0x1010u;
+    m.cpu.ix = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x5Au, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1010u, code_st_ix, sizeof(code_st_ix));
+    m.cpu.pc = 0x1010u;
+    m.cpu.ix = 0x1000u;
+    m.cpu.a = 0x3Cu;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x3Cu, peek(&m, 0x1000u));
+
+    prepare(&m);
+    m.ram[0x0000u] = 0x5Au;
+    poke(&m, 0x1010u, code_ld_iy, sizeof(code_ld_iy));
+    m.cpu.pc = 0x1010u;
+    m.cpu.iy = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x5Au, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1010u, code_st_iy, sizeof(code_st_iy));
+    m.cpu.pc = 0x1010u;
+    m.cpu.iy = 0x1000u;
+    m.cpu.a = 0x3Cu;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x3Cu, peek(&m, 0x1000u));
+    return 0;
+}
+
+static int test_indexed_displacement(void)
+{
+    static const uint8_t code_ld_ix[] = { 0xCEu, 0x40u, 0xFEu }; /* -2 */
+    static const uint8_t code_st_ix[] = { 0xCEu, 0x44u, 0x02u };
+    static const uint8_t code_ld_iy[] = { 0xCEu, 0x41u, 0x01u };
+    static const uint8_t code_st_iy[] = { 0xCEu, 0x45u, 0x03u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    m.ram[0x0000u] = 0x77u; /* 0x1000 */
+    poke(&m, 0x1010u, code_ld_ix, sizeof(code_ld_ix));
+    m.cpu.pc = 0x1010u;
+    m.cpu.ix = 0x1002u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x77u, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1010u, code_st_ix, sizeof(code_st_ix));
+    m.cpu.pc = 0x1010u;
+    m.cpu.ix = 0x1000u;
+    m.cpu.a = 0x66u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x66u, peek(&m, 0x1002u));
+
+    prepare(&m);
+    m.ram[0x0001u] = 0x88u; /* 0x1001 */
+    poke(&m, 0x1010u, code_ld_iy, sizeof(code_ld_iy));
+    m.cpu.pc = 0x1010u;
+    m.cpu.iy = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x88u, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1010u, code_st_iy, sizeof(code_st_iy));
+    m.cpu.pc = 0x1010u;
+    m.cpu.iy = 0x1000u;
+    m.cpu.a = 0x99u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x99u, peek(&m, 0x1003u));
+    return 0;
+}
+
+static int test_push_pop_order(void)
+{
+    static const uint8_t code_ba[] = { 0xA0u, 0xA8u };
+    static const uint8_t code_hl[] = { 0xA1u, 0xA9u };
+    static const uint8_t code_ix[] = { 0xA2u, 0xAAu };
+    static const uint8_t code_iy[] = { 0xA3u, 0xABu };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ba, sizeof(code_ba));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.a = 0x12u;
+    m.cpu.b = 0x34u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x1FEEu, m.cpu.sp);
+    TEST_ASSERT_EQ(0x34u, peek(&m, 0x1FEFu));
+    TEST_ASSERT_EQ(0x12u, peek(&m, 0x1FEEu));
+    m.cpu.a = 0x00u;
+    m.cpu.b = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x12u, m.cpu.a);
+    TEST_ASSERT_EQ(0x34u, m.cpu.b);
+    TEST_ASSERT_EQ(0x1FF0u, m.cpu.sp);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_hl, sizeof(code_hl));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.l = 0x56u;
+    m.cpu.h = 0x78u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x78u, peek(&m, 0x1FEFu));
+    TEST_ASSERT_EQ(0x56u, peek(&m, 0x1FEEu));
+    m.cpu.l = 0x00u;
+    m.cpu.h = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x56u, m.cpu.l);
+    TEST_ASSERT_EQ(0x78u, m.cpu.h);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ix, sizeof(code_ix));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.ix = 0x1234u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x12u, peek(&m, 0x1FEFu));
+    TEST_ASSERT_EQ(0x34u, peek(&m, 0x1FEEu));
+    m.cpu.ix = 0x0000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1234u, m.cpu.ix);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_iy, sizeof(code_iy));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.iy = 0x5678u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x56u, peek(&m, 0x1FEFu));
+    TEST_ASSERT_EQ(0x78u, peek(&m, 0x1FEEu));
+    m.cpu.iy = 0x0000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x5678u, m.cpu.iy);
+    return 0;
+}
+
+static int test_branch_bank_updates(void)
+{
+    static const uint8_t code_jrs[] = { 0xF1u, 0x00u };
+    static const uint8_t code_jnz[] = { 0xE7u, 0x00u };
+    static const uint8_t code_jrl_nz[] = { 0xEFu, 0x00u, 0x00u };
+    static const uint8_t code_jrl_c[] = { 0xECu, 0x00u, 0x00u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* A taken unconditional branch copies NB into CB. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_jrs, sizeof(code_jrs));
+    m.cpu.pc = 0x1000u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x02u, m.cpu.cb);
+
+    /* A not-taken conditional branch copies CB into NB. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_jnz, sizeof(code_jnz));
+    m.cpu.pc = 0x1000u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    m.cpu.sc = MB_SC_FLAG_Z;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, m.cpu.nb);
+    TEST_ASSERT_EQ(0x01u, m.cpu.cb);
+
+    /* A taken conditional branch copies NB into CB. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_jnz, sizeof(code_jnz));
+    m.cpu.pc = 0x1000u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x02u, m.cpu.cb);
+
+    /* A not-taken long conditional branch also copies CB into NB. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_jrl_nz, sizeof(code_jrl_nz));
+    m.cpu.pc = 0x1000u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    m.cpu.sc = MB_SC_FLAG_Z;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, m.cpu.nb);
+
+    /* A taken long conditional branch uses instruction + qqrr + 2. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_jrl_c, sizeof(code_jrl_c));
+    m.cpu.pc = 0x1000u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    m.cpu.sc = MB_SC_FLAG_C;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x02u, m.cpu.cb);
+    return 0;
+}
+
+static int check_alu(const uint8_t *code, size_t len, uint8_t a0, uint8_t b0,
+                     uint8_t sc0, uint8_t expect_a, uint8_t expect_flags)
+{
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code, len);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = a0;
+    m.cpu.b = b0;
+    m.cpu.sc = sc0;
+
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(expect_a, m.cpu.a);
+    TEST_ASSERT_EQ(expect_flags,
+                   (uint8_t)(m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                         MB_SC_FLAG_V | MB_SC_FLAG_N)));
+    return 0;
+}
+
+static int test_alu_flags(void)
+{
+    static const uint8_t add_b[] = { 0x01u };
+    static const uint8_t add_imm[] = { 0x02u, 0x01u };
+    static const uint8_t adc_imm[] = { 0x0Au, 0x00u };
+    static const uint8_t sub_b[] = { 0x11u };
+    static const uint8_t sbc_imm[] = { 0x1Au, 0x00u };
+    static const uint8_t and_imm[] = { 0x22u, 0x0Fu };
+    static const uint8_t or_imm[] = { 0x2Au, 0x80u };
+    static const uint8_t xor_a[] = { 0x38u };
+    static const uint8_t cp_imm[] = { 0x32u, 0x10u };
+    static const uint8_t inc_a[] = { 0x80u };
+    static const uint8_t dec_a[] = { 0x88u };
+
+    /* ADD A,B: 0x50 + 0x30 = 0x80, N and V set, Z and C clear. */
+    if (check_alu(add_b, sizeof(add_b), 0x50u, 0x30u, 0x00u, 0x80u,
+                  MB_SC_FLAG_N | MB_SC_FLAG_V) != 0) {
+        fprintf(stderr, "FAIL: ALU case ADD A,B\n");
+        return 1;
+    }
+    /* ADD A,#1: 0xFF + 1 wraps to 0 with Z and C set. */
+    if (check_alu(add_imm, sizeof(add_imm), 0xFFu, 0x00u, 0x00u, 0x00u,
+                  MB_SC_FLAG_Z | MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: ALU case ADD A,#nn\n");
+        return 1;
+    }
+    /* ADC A,#0 with carry in: 0xFF + 0 + 1 wraps with Z and C set. */
+    if (check_alu(adc_imm, sizeof(adc_imm), 0xFFu, 0x00u, MB_SC_FLAG_C, 0x00u,
+                  MB_SC_FLAG_Z | MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: ALU case ADC A,#nn\n");
+        return 1;
+    }
+    /* SUB A,B: 0x10 - 0x20 borrows; C and N set, Z and V clear. */
+    if (check_alu(sub_b, sizeof(sub_b), 0x10u, 0x20u, 0x00u, 0xF0u,
+                  MB_SC_FLAG_C | MB_SC_FLAG_N) != 0) {
+        fprintf(stderr, "FAIL: ALU case SUB A,B\n");
+        return 1;
+    }
+    /* SBC A,#0 with borrow: 0x00 - 0 - 1 = 0xFF; C and N set. */
+    if (check_alu(sbc_imm, sizeof(sbc_imm), 0x00u, 0x00u, MB_SC_FLAG_C, 0xFFu,
+                  MB_SC_FLAG_C | MB_SC_FLAG_N) != 0) {
+        fprintf(stderr, "FAIL: ALU case SBC A,#nn\n");
+        return 1;
+    }
+    /* AND affects only Z and N; the incoming carry is preserved. */
+    if (check_alu(and_imm, sizeof(and_imm), 0xF3u, 0x00u, MB_SC_FLAG_C, 0x03u,
+                  MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: ALU case AND A,#nn\n");
+        return 1;
+    }
+    /* OR sets N for a negative result. */
+    if (check_alu(or_imm, sizeof(or_imm), 0x01u, 0x00u, 0x00u, 0x81u,
+                  MB_SC_FLAG_N) != 0) {
+        fprintf(stderr, "FAIL: ALU case OR A,#nn\n");
+        return 1;
+    }
+    /* XOR A,A clears A and sets Z. */
+    if (check_alu(xor_a, sizeof(xor_a), 0x55u, 0x00u, 0x00u, 0x00u,
+                  MB_SC_FLAG_Z) != 0) {
+        fprintf(stderr, "FAIL: ALU case XOR A,A\n");
+        return 1;
+    }
+    /* CP leaves A unchanged and sets Z for equal operands. */
+    if (check_alu(cp_imm, sizeof(cp_imm), 0x10u, 0x00u, 0x00u, 0x10u,
+                  MB_SC_FLAG_Z) != 0) {
+        fprintf(stderr, "FAIL: ALU case CP A,#nn\n");
+        return 1;
+    }
+    /* INC affects only Z; the incoming carry is preserved. */
+    if (check_alu(inc_a, sizeof(inc_a), 0xFFu, 0x00u, MB_SC_FLAG_C, 0x00u,
+                  MB_SC_FLAG_Z | MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: ALU case INC A\n");
+        return 1;
+    }
+    /* DEC affects only Z; the incoming carry is preserved. */
+    if (check_alu(dec_a, sizeof(dec_a), 0x01u, 0x00u, MB_SC_FLAG_C, 0x00u,
+                  MB_SC_FLAG_Z | MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: ALU case DEC A\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int test_nop(void)
+{
+    static const uint8_t code[] = { 0xFFu };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code, sizeof(code));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
+    return 0;
+}
+
+static int test_unimplemented_opcodes_fault(void)
+{
+    static const uint8_t code_add_hl[] = { 0x03u };       /* ADD A,[HL] */
+    static const uint8_t code_ld_br_hl[] = { 0x7Du };     /* LD [BR:ll],HL */
+    static const uint8_t code_mul[] = { 0xCEu, 0xD8u };   /* MLT L,A */
+    static const uint8_t code_add_ba[] = { 0xCFu, 0x00u };/* ADD BA,BA */
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_add_hl, sizeof(code_add_hl));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x1000u, fault.instr_pc);
+    TEST_ASSERT_EQ(1u, fault.opcode_len);
+    TEST_ASSERT_EQ(0x03u, fault.opcode[0]);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ld_br_hl, sizeof(code_ld_br_hl));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(1u, fault.opcode_len);
+    TEST_ASSERT_EQ(0x7Du, fault.opcode[0]);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_mul, sizeof(code_mul));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, fault.opcode_len);
+    TEST_ASSERT_EQ(0xCEu, fault.opcode[0]);
+    TEST_ASSERT_EQ(0xD8u, fault.opcode[1]);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_add_ba, sizeof(code_add_ba));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, fault.opcode_len);
+    TEST_ASSERT_EQ(0xCFu, fault.opcode[0]);
+    TEST_ASSERT_EQ(0x00u, fault.opcode[1]);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -270,13 +951,24 @@ static int run_tests(void)
     failures += test_unsupported_opcode();
     failures += test_illegal_fetch();
     failures += test_illegal_data_access();
+    failures += test_opcode_table();
+    failures += test_ld_r_r();
+    failures += test_ld_16bit_immediates();
+    failures += test_page_bank_loads();
+    failures += test_register_indirect_memory();
+    failures += test_indexed_displacement();
+    failures += test_push_pop_order();
+    failures += test_branch_bank_updates();
+    failures += test_alu_flags();
+    failures += test_nop();
+    failures += test_unimplemented_opcodes_fault();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: cpu suite had %d failing case(s)\n", failures);
         return 1;
     }
 
-    printf("PASS: cpu reset witness, branches, stack, banks and faults\n");
+    printf("PASS: cpu reset witness, branches, stack, banks, ALU and faults\n");
     return 0;
 }
 

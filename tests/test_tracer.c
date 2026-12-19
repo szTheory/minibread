@@ -58,13 +58,14 @@ int main(void)
         mb_machine_init(&probe, mb_fixture_bios_reset_witness,
                         mb_fixture_reset_witness);
         mb_machine_reset(&probe);
-        probe.cpu.pc = 0x001Cu; /* 0xFF padding in the authored BIOS */
+        probe.ram[0] = 0xFEu; /* 0xFE is an undefined S1C88 opcode */
+        probe.cpu.pc = 0x1000u;
         memset(&fault, 0, sizeof(fault));
         probe_reason = mb_cpu_step(&probe.cpu, &probe.bus, &fault, &cost);
         CHECK(probe_reason == MB_STOP_UNSUPPORTED_OPCODE);
-        CHECK(fault.instr_pc == 0x001Cu);
+        CHECK(fault.instr_pc == 0x1000u);
         CHECK(fault.opcode_len == 1u);
-        CHECK(fault.opcode[0] == 0xFFu);
+        CHECK(fault.opcode[0] == 0xFEu);
     }
 
     /* An unmapped fetch reports illegal_access with the faulting address. */

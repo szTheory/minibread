@@ -14,6 +14,15 @@ typedef enum {
     MB_STOP_CYCLE_BUDGET_EXHAUSTED
 } mb_stop_reason;
 
+/*
+ * SC (status) flag bits, from Epson S1C88 Core CPU Manual section 2.2.3.
+ * Reset value 0xC0 leaves I0 and I1 set and every arithmetic flag clear.
+ */
+#define MB_SC_FLAG_Z 0x01u
+#define MB_SC_FLAG_C 0x02u
+#define MB_SC_FLAG_V 0x04u
+#define MB_SC_FLAG_N 0x08u
+
 typedef struct {
     uint8_t a;
     uint8_t b;
