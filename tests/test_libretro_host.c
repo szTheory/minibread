@@ -10,6 +10,8 @@
  *   --smoke     ART CART          two retro_run calls, video and audio present
  *   --metadata  ART               static system/AV metadata and version
  *   --lifecycle ART CART          init/load/run/unload/deinit and negatives
+ *   --bios-discovery ART CART     system-directory bios.min accepted, empty
+ *                                 directory refused for a full cartridge
  *   --scenario  ART CART INPUT OUT 12 frames compared against the runner
  *   --long-run  ART CART          run past the retired session bound, then
  *                                 prove a button release still advances
@@ -18,11 +20,15 @@
  * verify command run it from there.
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "libretro.h"
 #include "minibread/input.h"
@@ -32,6 +38,7 @@
 #define MB_SCENARIO_TOTAL_SAMPLES 3675u
 #define MB_SCENARIO_PEAK 16384
 #define MB_SCRIPT_MAX_EVENTS 64u
+#define MB_PATH_SIZE 512u
 /* Past the retired 3600-frame per-session budget, with margin. */
 #define MB_LONG_RUN_FRAMES 3700u
 
@@ -76,6 +83,8 @@ static int env_pixel_format_requests;
 static int env_input_descriptor_calls;
 static enum retro_pixel_format env_requested_format;
 static bool env_allow_pixel_format = true;
+static const char *g_system_dir;
+static const char *g_bios_option;
 
 static uint16_t last_frame[MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT];
 static unsigned last_width;
@@ -98,6 +107,8 @@ static void reset_recording(void)
     env_pixel_format_requests = 0;
     env_input_descriptor_calls = 0;
     env_requested_format = RETRO_PIXEL_FORMAT_0RGB1555;
+    g_system_dir = NULL;
+    g_bios_option = NULL;
     memset(last_frame, 0, sizeof(last_frame));
     last_width = 0u;
     last_height = 0u;
@@ -164,6 +175,25 @@ static bool env_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         env_input_descriptor_calls++;
         return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        struct retro_variable *variable = (struct retro_variable *)data;
+
+        if (variable == NULL || variable->key == NULL) {
+            return false;
+        }
+        if (strcmp(variable->key, "minibread_bios") == 0) {
+            variable->value = g_bios_option;
+            return true;
+        }
+        variable->value = NULL;
+        return false;
+    }
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+        if (data == NULL) {
+            return false;
+        }
+        *(const char **)data = g_system_dir;
+        return g_system_dir != NULL;
     default:
         return false;
     }
@@ -808,9 +838,162 @@ static int run_long_run(const char *core_path, const char *cart_path)
     return 0;
 }
 
+/* Write a fixture image to a host path for the discovery test. */
+static int write_file(const char *path, const uint8_t *data, size_t len)
+{
+    FILE *file;
+
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    if (fwrite(data, 1u, len, file) != len) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Prove the closed BIOS discovery order (D-21): a BIOS-shaped bios.min in the
+ * system directory lets a full-layout cartridge load, and an empty system
+ * directory fails closed. The fixture is synthetic and redistributable; no
+ * real firmware is read.
+ */
+static int run_bios_discovery(const char *core_path, const char *cart_path)
+{
+    static uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t cart_len = 0u;
+    size_t bios_len = 0u;
+    struct retro_game_info game;
+    char bios_dir[MB_PATH_SIZE];
+    char empty_dir[MB_PATH_SIZE];
+    char bios_path[MB_PATH_SIZE];
+    bool bios_dir_created = false;
+    bool empty_dir_created = false;
+    bool initialized = false;
+    int written;
+    int failed = 0;
+
+    bios_dir[0] = '\0';
+    empty_dir[0] = '\0';
+    bios_path[0] = '\0';
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (load_file("fixtures/bios_stock_shaped.bin", bios, sizeof(bios),
+                  &bios_len) != 0) {
+        return 1;
+    }
+    if (bios_len != (size_t)MB_BIOS_SIZE) {
+        fprintf(stderr, "FAIL: the BIOS fixture is %lu bytes, expected %u\n",
+                (unsigned long)bios_len, (unsigned)MB_BIOS_SIZE);
+        return 1;
+    }
+
+    written = snprintf(bios_dir, sizeof(bios_dir), "build/bios-discovery-%ld",
+                       (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(bios_dir)) {
+        fprintf(stderr, "FAIL: cannot build the temporary system path\n");
+        return 1;
+    }
+    written = snprintf(empty_dir, sizeof(empty_dir),
+                       "build/bios-discovery-empty-%ld", (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(empty_dir)) {
+        fprintf(stderr, "FAIL: cannot build the empty system path\n");
+        return 1;
+    }
+
+    if (mkdir(bios_dir, 0700) != 0) {
+        fprintf(stderr, "FAIL: cannot create a temporary system directory\n");
+        return 1;
+    }
+    bios_dir_created = true;
+    if (mkdir(empty_dir, 0700) != 0) {
+        fprintf(stderr, "FAIL: cannot create an empty system directory\n");
+        goto cleanup;
+    }
+    empty_dir_created = true;
+    if (snprintf(bios_path, sizeof(bios_path), "%s/bios.min", bios_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the bios.min path\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (write_file(bios_path, bios, bios_len) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+
+    install_callbacks();
+    g_core.init();
+    initialized = true;
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+
+    g_bios_option = NULL;
+    g_system_dir = bios_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a full cartridge with a discovered bios.min was "
+                "rejected\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    g_system_dir = empty_dir;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: an empty system directory was accepted for a full "
+                "cartridge\n");
+        failed = 1;
+    }
+
+cleanup:
+    g_system_dir = NULL;
+    g_bios_option = NULL;
+    if (initialized) {
+        g_core.deinit();
+    }
+    if (g_lib != NULL) {
+        dlclose(g_lib);
+        g_lib = NULL;
+    }
+    if (bios_path[0] != '\0') {
+        (void)unlink(bios_path);
+    }
+    if (bios_dir_created) {
+        (void)rmdir(bios_dir);
+    }
+    if (empty_dir_created) {
+        (void)rmdir(empty_dir);
+    }
+
+    if (failed != 0) {
+        return 1;
+    }
+    printf("PASS: bios discovery (bios.min accepted, empty directory "
+           "refused)\n");
+    return 0;
+}
+
 #define MB_SCRIPT_MAX_FRAME 1000000u
 #define MB_SCRIPT_LINE_SIZE 256u
-#define MB_PATH_SIZE 512u
 
 typedef struct {
     uint32_t frame;
@@ -1250,9 +1433,10 @@ static void usage(const char *program)
             "Usage: %s --smoke ART CART\n"
             "       %s --metadata ART\n"
             "       %s --lifecycle ART CART\n"
+            "       %s --bios-discovery ART CART\n"
             "       %s --scenario ART CART INPUT OUTDIR\n"
             "       %s --long-run ART CART\n",
-            program, program, program, program, program);
+            program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv)
@@ -1265,6 +1449,9 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && strcmp(argv[1], "--lifecycle") == 0) {
         return run_lifecycle(argv[2], argv[3]);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--bios-discovery") == 0) {
+        return run_bios_discovery(argv[2], argv[3]);
     }
     if (argc >= 6 && strcmp(argv[1], "--scenario") == 0) {
         return run_scenario(argv[2], argv[3], argv[4], argv[5]);

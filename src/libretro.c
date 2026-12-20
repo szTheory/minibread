@@ -20,6 +20,9 @@
 
 #include "libretro.h"
 #include "minibread/audio.h"
+#include "minibread/bios_io.h"
+#include "minibread/boot.h"
+#include "minibread/cart.h"
 #include "minibread/input.h"
 #include "minibread/machine.h"
 #include "minibread/profile.h"
@@ -30,6 +33,11 @@
 
 /* The embedded synthetic BIOS: original bytes, no retail firmware. */
 extern uint8_t mb_fixture_bios_reset_witness[4096];
+
+/* The closed discovery order (D-21): option, then system bios.min. */
+#define MB_BIOS_OPTION_KEY "minibread_bios"
+#define MB_BIOS_FILE_NAME "bios.min"
+#define MB_BIOS_PATH_MAX 1024u
 
 /* One declared frame emits 306 or 307 mono samples, never more. */
 #define MB_LIBRETRO_MAX_SAMPLES 307u
@@ -48,6 +56,7 @@ extern uint8_t mb_fixture_bios_reset_witness[4096];
 static struct {
     mb_machine m;
     uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t bios[MB_BIOS_SIZE];
     int16_t mono[MB_LIBRETRO_MAX_SAMPLES];
     int16_t stereo[2u * MB_LIBRETRO_MAX_SAMPLES];
     uint16_t video[MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT];
@@ -96,6 +105,73 @@ static void request_pixel_format(void)
     }
     g.format = accepted ? RETRO_PIXEL_FORMAT_RGB565
                         : RETRO_PIXEL_FORMAT_0RGB1555;
+}
+
+/* Report a fixed reason through the frontend log, never through printing. */
+static void log_fixed_reason(const char *reason)
+{
+    struct retro_log_callback log;
+
+    if (g.env == NULL) {
+        return;
+    }
+    log.log = NULL;
+    if (g.env(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) && log.log != NULL) {
+        log.log(RETRO_LOG_ERROR, "MiniBread: %s\n", reason);
+    }
+}
+
+/* Join a system directory and a file name without snprintf. */
+static bool join_system_path(char *out, size_t capacity, const char *dir,
+                             const char *name)
+{
+    size_t dir_len = strlen(dir);
+    size_t name_len = strlen(name);
+
+    if (dir_len + 1u + name_len + 1u > capacity) {
+        return false;
+    }
+    memcpy(out, dir, dir_len);
+    out[dir_len] = '/';
+    memcpy(out + dir_len + 1u, name, name_len);
+    out[dir_len + 1u + name_len] = '\0';
+    return true;
+}
+
+/*
+ * Discover the owner-supplied BIOS in the closed order (D-21): the
+ * minibread_bios core option first, then bios.min in the system directory,
+ * then a closed failure. When the option is set it is the only candidate, so
+ * a broken override never silently falls through to another image. There is
+ * no FreeBIOS fallback.
+ */
+static bool discover_bios(uint8_t *buf, size_t *out_len)
+{
+    struct retro_variable variable;
+    const char *system_dir = NULL;
+    char path[MB_BIOS_PATH_MAX];
+
+    *out_len = 0u;
+
+    variable.key = MB_BIOS_OPTION_KEY;
+    variable.value = NULL;
+    if (g.env != NULL &&
+        g.env(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) &&
+        variable.value != NULL && variable.value[0] != '\0') {
+        return mb_bios_io_load(variable.value, buf, MB_BIOS_SIZE, out_len) ==
+               MB_BIOS_IO_OK;
+    }
+
+    if (g.env != NULL &&
+        g.env(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_dir) &&
+        system_dir != NULL && system_dir[0] != '\0' &&
+        join_system_path(path, sizeof(path), system_dir, MB_BIOS_FILE_NAME) &&
+        mb_bios_io_load(path, buf, MB_BIOS_SIZE, out_len) == MB_BIOS_IO_OK) {
+        return true;
+    }
+
+    *out_len = 0u;
+    return false;
 }
 
 static void set_input_descriptors(void)
@@ -254,9 +330,26 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 
 RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
+    mb_cart_layout layout = MB_CART_LAYOUT_UNKNOWN;
+    uint8_t *bios = NULL;
+    size_t bios_len = 0u;
+    mb_bios_identity_detail identity;
+
+    g.loaded = false;
+
     if (game == NULL || game->data == NULL ||
         game->size < (size_t)MB_CART_MIN_SIZE ||
         game->size > (size_t)MB_CART_MAX_SIZE) {
+        return false;
+    }
+
+    /*
+     * Resolve the declared layout from the image itself. A detection failure
+     * is a closed refusal: never guess full or trimmed.
+     */
+    if (mb_cart_detect_layout(game->data, game->size, MB_CART_LAYOUT_AUTO,
+                              &layout) == MB_CART_LAYOUT_UNKNOWN) {
+        log_fixed_reason("cart_layout_unknown");
         return false;
     }
 
@@ -268,9 +361,41 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     memset(g.cart, 0, sizeof(g.cart));
     memcpy(g.cart, game->data, game->size);
 
-    if (!mb_machine_init_sized(&g.m, mb_fixture_bios_reset_witness,
-                               (size_t)MB_BIOS_SIZE, g.cart, game->size)) {
+    if (layout == MB_CART_LAYOUT_FULL) {
+        /*
+         * A full retail image needs an owner-supplied BIOS discovered in the
+         * closed order. The embedded synthetic BIOS is for authored content
+         * only, and there is no FreeBIOS fallback.
+         */
+        memset(g.bios, 0, sizeof(g.bios));
+        if (!discover_bios(g.bios, &bios_len)) {
+            log_fixed_reason("bios_not_found");
+            return false;
+        }
+        if (mb_bios_check_identity(g.bios, bios_len, &identity) !=
+            MB_BIOS_IDENTITY_STOCK) {
+            log_fixed_reason("bios_not_stock");
+            return false;
+        }
+        bios = g.bios;
+    } else {
+        /* Authored/trimmed content keeps the embedded synthetic BIOS. */
+        bios = mb_fixture_bios_reset_witness;
+        bios_len = (size_t)MB_BIOS_SIZE;
+    }
+
+    if (!mb_machine_init_cart(&g.m, bios, bios_len, g.cart, game->size,
+                              layout)) {
+        log_fixed_reason("machine_init_failed");
         return false;
+    }
+
+    if (layout == MB_CART_LAYOUT_FULL) {
+        mb_machine_set_boot_mode(&g.m, MB_BOOT_STOCK);
+        mb_machine_set_bios_identity(&g.m, &identity);
+    } else {
+        mb_machine_set_boot_mode(&g.m, MB_BOOT_AUTHORED);
+        mb_machine_set_bios_identity(&g.m, NULL);
     }
 
     /*

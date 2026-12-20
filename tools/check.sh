@@ -88,6 +88,10 @@ build/test_libretro_host --lifecycle "$ART" fixtures/play_scene.min
 # so a button release still changes the rendered frame (CR-01 regression).
 build/test_libretro_host --long-run "$ART" fixtures/play_scene.min
 
+# R2c: the adapter discovers a BIOS-shaped bios.min from the system directory
+# and fails closed when the directory is empty (D-21, fixture-proven).
+build/test_libretro_host --bios-discovery "$ART" fixtures/cart_layout_full.min
+
 # R3: the artifact's 12-frame PPM, WAV and raw EEPROM payload must match the
 # headless runner byte for byte. The runner writes an MBSV container; its
 # 14-byte header is stripped to compare the raw 8 KiB EEPROM payload.
