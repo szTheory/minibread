@@ -32,9 +32,19 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
      */
     if (fault->has_address) {
         if (fault->is_fetch) {
-            fault->effective_address =
-                ((uint32_t)fault->code_bank << 16) |
-                ((uint32_t)fault->address & 0xFFFFu);
+            uint32_t pc = (uint32_t)fault->address;
+
+            /*
+             * Manual section 2.3.2, Fig. 2.3.2.1: the common area is bank 0
+             * and only PC at or above $8000 composes the code bank.
+             */
+            if (pc < MB_CODE_AREA_BASE) {
+                fault->effective_address = pc;
+            } else {
+                fault->effective_address =
+                    ((uint32_t)fault->code_bank << MB_CODE_BANK_SHIFT) |
+                    (pc & (MB_CODE_AREA_BASE - 1u));
+            }
         } else {
             fault->effective_address = fault->address;
         }

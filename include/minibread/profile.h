@@ -15,6 +15,16 @@
  *   BR = N, EP = I, IX = X, IY = Y, CB = V, NB = U, SC = F, CC = E.
  */
 
+/*
+ * Code-bank composition (D-05). Epson S1C88 Core CPU Manual section 2.3.2
+ * page 13 and Fig. 2.3.2.1: the common area $0000-$7FFF is fixed to bank 0,
+ * while the bank area $8000-$FFFF composes (CB << 15) | PC[14:0]. These are
+ * the declared code-bank composition used by the core, not a
+ * hardware-verified description of any retail system.
+ */
+#define MB_CODE_AREA_BASE 0x8000u
+#define MB_CODE_BANK_SHIFT 15u
+
 /* Address map. */
 #define MB_BIOS_BASE 0x0000u
 #define MB_BIOS_SIZE 4096u

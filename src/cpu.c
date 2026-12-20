@@ -104,6 +104,13 @@
 
 #include <string.h>
 
+/*
+ * The generated fact table. tools/gen-spec.c derives it from the original,
+ * cited tools/isa/s1c88_spec.inc; the Makefile makes this object depend on the
+ * generated file so a stale table cannot be compiled.
+ */
+#include "isa_spec.inc"
+
 #define MB_FLAG_MASK                                                    \
     (MB_SC_FLAG_Z | MB_SC_FLAG_C | MB_SC_FLAG_V | MB_SC_FLAG_N)
 
@@ -198,13 +205,27 @@ static bool write8(mb_exec_ctx *ctx, uint32_t addr, uint8_t value)
 }
 
 /*
+ * Code-bank composition (manual section 2.3.2, Fig. 2.3.2.1). The common area
+ * $0000-$7FFF is fixed to bank 0; only the bank area composes CB with the low
+ * 15 PC bits.
+ */
+static uint32_t mb_cpu_code_addr(const mb_cpu *cpu)
+{
+    if (cpu->pc < MB_CODE_AREA_BASE) {
+        return (uint32_t)cpu->pc;
+    }
+    return ((uint32_t)cpu->cb << MB_CODE_BANK_SHIFT) |
+           ((uint32_t)cpu->pc & (MB_CODE_AREA_BASE - 1u));
+}
+
+/*
  * An instruction fetch is the one access whose address is a 16-bit PC, so it
  * records is_fetch and lets the report compose the code bank. Every data
  * access already passes a 24-bit composed address.
  */
 static bool fetch8(mb_exec_ctx *ctx, uint8_t *out)
 {
-    if (mb_bus_read8(ctx->bus, ctx->cpu->pc, out) != MB_BUS_OK) {
+    if (mb_bus_read8(ctx->bus, mb_cpu_code_addr(ctx->cpu), out) != MB_BUS_OK) {
         (void)record_illegal(ctx, ctx->cpu->pc, true);
         return false;
     }
@@ -872,6 +893,72 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         cpu->cb = cb;
         cpu->nb = cb;
         *cost_out = 4u;
+        return MB_STOP_NONE;
+    }
+    /*
+     * D0-DF memory-immediate group. D8 AND, D9 OR and DA XOR read, modify and
+     * write [BR:ll] with the following immediate byte; DD stores it. The
+     * bus-cycle cost and validity come from the generated fact table (D-02).
+     * Every other cell in the block is undefined in this seed and falls
+     * through to the unsupported-opcode default.
+     */
+    case 0xD8u:
+    case 0xD9u:
+    case 0xDAu: {
+        const mb_isa_row *row = mb_isa_lookup(0u, op);
+        uint8_t ll = 0u;
+        uint8_t nn = 0u;
+        uint8_t value = 0u;
+        uint8_t result = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(&ctx, op, 0u, 1u);
+        }
+        if (!fetch8(&ctx, &ll)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!fetch8(&ctx, &nn)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        ctx.opcode[1] = ll;
+        ctx.opcode_len = 2u;
+        if (!read8(&ctx, addr_br_ll(cpu, ll), &value)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (op == 0xD8u) {
+            result = (uint8_t)(value & nn);
+        } else if (op == 0xD9u) {
+            result = (uint8_t)(value | nn);
+        } else {
+            result = (uint8_t)(value ^ nn);
+        }
+        if (!write8(&ctx, addr_br_ll(cpu, ll), result)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        apply_zn(cpu, result);
+        *cost_out = (uint32_t)row->cycles_max;
+        return MB_STOP_NONE;
+    }
+    case 0xDDu: {
+        const mb_isa_row *row = mb_isa_lookup(0u, op);
+        uint8_t ll = 0u;
+        uint8_t nn = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(&ctx, op, 0u, 1u);
+        }
+        if (!fetch8(&ctx, &ll)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!fetch8(&ctx, &nn)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        ctx.opcode[1] = ll;
+        ctx.opcode_len = 2u;
+        if (!write8(&ctx, addr_br_ll(cpu, ll), nn)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        *cost_out = (uint32_t)row->cycles_max;
         return MB_STOP_NONE;
     }
     /* CE prefix: register-indirect with displacement and page/bank loads. */

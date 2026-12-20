@@ -1,0 +1,551 @@
+/*
+ * SYN conformance vector runner.
+ *
+ * Parses the committed MBV1 file with a bounded C parser and runs every
+ * vector through mb_cpu_step on a dedicated flat 16 MiB bus, so the vectors
+ * are independent of the PM memory map. The expected values were generated
+ * by the independent reference model in src/isa_ref.c, never by this
+ * decoder. A zero-record file is rejected.
+ *
+ * The fixed path matches the tests/test_runner.c fixture-path style. An
+ * optional argv[1] lets tools/check-vectors.sh run the same comparator on a
+ * planted wrong-expected-bit file and a zero-record file.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "minibread/bus.h"
+#include "minibread/cpu.h"
+#include "minibread/profile.h"
+#include "test.h"
+
+#define MB_SYN_VECTOR_PATH "tests/vectors/s1c88_syn.vec"
+#define MB_FLAT_SIZE (16u * 1024u * 1024u)
+#define MB_FLAT_WINDOW 0x10000u
+#define MB_MAX_MEM_PAIRS 16u
+
+typedef struct {
+    uint8_t a;
+    uint8_t b;
+    uint8_t l;
+    uint8_t h;
+    uint16_t ix;
+    uint16_t iy;
+    uint16_t sp;
+    uint16_t pc;
+    uint8_t br;
+    uint8_t sc;
+    uint8_t cc;
+    uint8_t nb;
+    uint8_t cb;
+    uint8_t ep;
+    uint8_t xp;
+    uint8_t yp;
+} test_state;
+
+typedef struct {
+    uint32_t addr;
+    uint8_t value;
+} test_mem_pair;
+
+static uint8_t flat_mem[MB_FLAT_SIZE];
+static uint8_t before[MB_FLAT_WINDOW];
+
+static void state_from_cpu(test_state *out, const mb_cpu *cpu)
+{
+    out->a = cpu->a;
+    out->b = cpu->b;
+    out->l = cpu->l;
+    out->h = cpu->h;
+    out->ix = cpu->ix;
+    out->iy = cpu->iy;
+    out->sp = cpu->sp;
+    out->pc = cpu->pc;
+    out->br = cpu->br;
+    out->sc = cpu->sc;
+    out->cc = cpu->cc;
+    out->nb = cpu->nb;
+    out->cb = cpu->cb;
+    out->ep = cpu->ep;
+    out->xp = cpu->xp;
+    out->yp = cpu->yp;
+}
+
+static void cpu_from_state(mb_cpu *cpu, const test_state *state)
+{
+    memset(cpu, 0, sizeof(*cpu));
+    cpu->a = state->a;
+    cpu->b = state->b;
+    cpu->l = state->l;
+    cpu->h = state->h;
+    cpu->ix = state->ix;
+    cpu->iy = state->iy;
+    cpu->sp = state->sp;
+    cpu->pc = state->pc;
+    cpu->br = state->br;
+    cpu->sc = state->sc;
+    cpu->cc = state->cc;
+    cpu->nb = state->nb;
+    cpu->cb = state->cb;
+    cpu->ep = state->ep;
+    cpu->xp = state->xp;
+    cpu->yp = state->yp;
+}
+
+/*
+ * Parse a comma-separated KEY=HEX state string. Every one of the 16 registers
+ * must appear exactly once; a missing or unknown key fails the vector.
+ */
+static int parse_state(const char *text, test_state *out)
+{
+    char buffer[256];
+    char *token;
+    unsigned seen = 0u;
+
+    if (strlen(text) >= sizeof(buffer)) {
+        return 1;
+    }
+    strcpy(buffer, text);
+    memset(out, 0, sizeof(*out));
+
+    token = strtok(buffer, ",");
+    while (token != NULL) {
+        char *equals = strchr(token, '=');
+        unsigned long value;
+        unsigned bit = 0u;
+
+        if (equals == NULL) {
+            return 1;
+        }
+        *equals = '\0';
+        value = strtoul(equals + 1, NULL, 16);
+        if (strcmp(token, "A") == 0) {
+            out->a = (uint8_t)value;
+            bit = 1u << 0;
+        } else if (strcmp(token, "B") == 0) {
+            out->b = (uint8_t)value;
+            bit = 1u << 1;
+        } else if (strcmp(token, "L") == 0) {
+            out->l = (uint8_t)value;
+            bit = 1u << 2;
+        } else if (strcmp(token, "H") == 0) {
+            out->h = (uint8_t)value;
+            bit = 1u << 3;
+        } else if (strcmp(token, "IX") == 0) {
+            out->ix = (uint16_t)value;
+            bit = 1u << 4;
+        } else if (strcmp(token, "IY") == 0) {
+            out->iy = (uint16_t)value;
+            bit = 1u << 5;
+        } else if (strcmp(token, "SP") == 0) {
+            out->sp = (uint16_t)value;
+            bit = 1u << 6;
+        } else if (strcmp(token, "PC") == 0) {
+            out->pc = (uint16_t)value;
+            bit = 1u << 7;
+        } else if (strcmp(token, "BR") == 0) {
+            out->br = (uint8_t)value;
+            bit = 1u << 8;
+        } else if (strcmp(token, "SC") == 0) {
+            out->sc = (uint8_t)value;
+            bit = 1u << 9;
+        } else if (strcmp(token, "CC") == 0) {
+            out->cc = (uint8_t)value;
+            bit = 1u << 10;
+        } else if (strcmp(token, "NB") == 0) {
+            out->nb = (uint8_t)value;
+            bit = 1u << 11;
+        } else if (strcmp(token, "CB") == 0) {
+            out->cb = (uint8_t)value;
+            bit = 1u << 12;
+        } else if (strcmp(token, "EP") == 0) {
+            out->ep = (uint8_t)value;
+            bit = 1u << 13;
+        } else if (strcmp(token, "XP") == 0) {
+            out->xp = (uint8_t)value;
+            bit = 1u << 14;
+        } else if (strcmp(token, "YP") == 0) {
+            out->yp = (uint8_t)value;
+            bit = 1u << 15;
+        } else {
+            return 1;
+        }
+        seen |= bit;
+        token = strtok(NULL, ",");
+    }
+    return seen == 0xFFFFu ? 0 : 1;
+}
+
+static int parse_bytes(const char *text, uint8_t *code, size_t *out_len)
+{
+    char buffer[64];
+    char *token;
+    size_t count = 0u;
+
+    if (strlen(text) >= sizeof(buffer)) {
+        return 1;
+    }
+    strcpy(buffer, text);
+    token = strtok(buffer, " ");
+    while (token != NULL) {
+        char *end = NULL;
+        unsigned long value = strtoul(token, &end, 16);
+
+        if (end == token || *end != '\0' || value > 0xFFu ||
+            count >= 4u) {
+            return 1;
+        }
+        code[count++] = (uint8_t)value;
+        token = strtok(NULL, " ");
+    }
+    if (count == 0u) {
+        return 1;
+    }
+    *out_len = count;
+    return 0;
+}
+
+static int parse_mem(const char *text, test_mem_pair *pairs, size_t max,
+                     size_t *out_count)
+{
+    char buffer[256];
+    char *token;
+    size_t count = 0u;
+
+    if (strcmp(text, "-") == 0 || text[0] == '\0') {
+        *out_count = 0u;
+        return 0;
+    }
+    if (strlen(text) >= sizeof(buffer)) {
+        return 1;
+    }
+    strcpy(buffer, text);
+    token = strtok(buffer, ",");
+    while (token != NULL) {
+        char *colon = strchr(token, ':');
+        char *end = NULL;
+        unsigned long addr;
+        unsigned long value;
+
+        if (colon == NULL || count >= max) {
+            return 1;
+        }
+        *colon = '\0';
+        addr = strtoul(token, &end, 16);
+        if (end == token || *end != '\0') {
+            return 1;
+        }
+        value = strtoul(colon + 1, &end, 16);
+        if (end == colon + 1 || *end != '\0' || value > 0xFFu ||
+            addr >= MB_FLAT_SIZE) {
+            return 1;
+        }
+        pairs[count].addr = (uint32_t)addr;
+        pairs[count].value = (uint8_t)value;
+        count++;
+        token = strtok(NULL, ",");
+    }
+    *out_count = count;
+    return 0;
+}
+
+static bool mem_expected(const test_mem_pair *pairs, size_t count,
+                         uint32_t addr, uint8_t *value)
+{
+    size_t i;
+
+    for (i = 0u; i < count; i++) {
+        if (pairs[i].addr == addr) {
+            *value = pairs[i].value;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int verify_memory(const test_mem_pair *diff, size_t diff_count)
+{
+    uint32_t addr;
+
+    for (addr = 0u; addr < MB_FLAT_WINDOW; addr++) {
+        uint8_t expected = before[addr];
+        uint8_t actual;
+
+        (void)mem_expected(diff, diff_count, addr, &expected);
+        actual = flat_mem[addr];
+        if (actual != expected) {
+            fprintf(stderr,
+                    "FAIL: memory 0x%06lX expected 0x%02X, got 0x%02X\n",
+                    (unsigned long)addr, (unsigned)expected,
+                    (unsigned)actual);
+            return 1;
+        }
+    }
+    for (addr = MB_FLAT_WINDOW; addr < MB_FLAT_SIZE; addr++) {
+        uint8_t expected = 0u;
+        uint8_t actual;
+
+        if (!mem_expected(diff, diff_count, addr, &expected)) {
+            continue;
+        }
+        actual = flat_mem[addr];
+        if (actual != expected) {
+            fprintf(stderr,
+                    "FAIL: memory 0x%06lX expected 0x%02X, got 0x%02X\n",
+                    (unsigned long)addr, (unsigned)expected,
+                    (unsigned)actual);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int compare_final(const test_state *expected, const mb_cpu *cpu,
+                         const char *name)
+{
+    test_state actual;
+
+    state_from_cpu(&actual, cpu);
+    if (expected->a != actual.a || expected->b != actual.b ||
+        expected->l != actual.l || expected->h != actual.h ||
+        expected->ix != actual.ix || expected->iy != actual.iy ||
+        expected->sp != actual.sp || expected->pc != actual.pc ||
+        expected->br != actual.br || expected->sc != actual.sc ||
+        expected->cc != actual.cc || expected->nb != actual.nb ||
+        expected->cb != actual.cb || expected->ep != actual.ep ||
+        expected->xp != actual.xp || expected->yp != actual.yp) {
+        fprintf(stderr, "FAIL: %s final state differs\n", name);
+        return 1;
+    }
+    return 0;
+}
+
+static int run_vector(const char *name, const char *kind,
+                      const char *bytes_text, const char *initial_text,
+                      const char *mem_text, const char *final_text,
+                      const char *memdiff_text, unsigned cycles,
+                      const char *stop)
+{
+    uint8_t code[4] = { 0u, 0u, 0u, 0u };
+    size_t code_len = 0u;
+    test_state initial;
+    test_state expected_final;
+    test_mem_pair mem[MB_MAX_MEM_PAIRS];
+    size_t mem_count = 0u;
+    test_mem_pair diff[MB_MAX_MEM_PAIRS];
+    size_t diff_count = 0u;
+    mb_cpu cpu;
+    mb_bus bus;
+    mb_fault fault;
+    uint32_t cost = 0u;
+    mb_stop_reason reason;
+    size_t i;
+
+    if (parse_bytes(bytes_text, code, &code_len) != 0 ||
+        parse_state(initial_text, &initial) != 0 ||
+        parse_mem(mem_text, mem, MB_MAX_MEM_PAIRS, &mem_count) != 0 ||
+        parse_mem(memdiff_text, diff, MB_MAX_MEM_PAIRS, &diff_count) != 0) {
+        fprintf(stderr, "FAIL: %s has a malformed vector field\n", name);
+        return 1;
+    }
+    if (strcmp(kind, "exec") == 0) {
+        if (parse_state(final_text, &expected_final) != 0) {
+            fprintf(stderr, "FAIL: %s has a malformed final state\n", name);
+            return 1;
+        }
+    }
+
+    memset(flat_mem, 0, sizeof(flat_mem));
+    for (i = 0u; i < mem_count; i++) {
+        flat_mem[mem[i].addr] = mem[i].value;
+    }
+    for (i = 0u; i < code_len; i++) {
+        flat_mem[(uint32_t)initial.pc + (uint32_t)i] = code[i];
+    }
+    memcpy(before, flat_mem, sizeof(before));
+
+    mb_bus_init(&bus);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(&bus, 0u, MB_FLAT_SIZE, flat_mem, true));
+    cpu_from_state(&cpu, &initial);
+    memset(&fault, 0, sizeof(fault));
+    reason = mb_cpu_step(&cpu, &bus, &fault, &cost);
+
+    if (strcmp(kind, "exec") == 0) {
+        TEST_ASSERT_EQ(MB_STOP_NONE, reason);
+        TEST_ASSERT_EQ(cycles, cost);
+        if (compare_final(&expected_final, &cpu, name) != 0) {
+            return 1;
+        }
+        if (verify_memory(diff, diff_count) != 0) {
+            fprintf(stderr, "FAIL: %s memory differs\n", name);
+            return 1;
+        }
+        TEST_ASSERT_TRUE(strcmp(stop, "none") == 0);
+    } else if (strcmp(kind, "fault") == 0) {
+        TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, reason);
+        TEST_ASSERT_EQ(0u, cost);
+        TEST_ASSERT_EQ(code_len, (size_t)fault.opcode_len);
+        for (i = 0u; i < code_len; i++) {
+            TEST_ASSERT_EQ(code[i], fault.opcode[i]);
+        }
+        TEST_ASSERT_EQ(initial.cb, fault.code_bank);
+        TEST_ASSERT_TRUE(strcmp(stop, "unsupported") == 0);
+        if (verify_memory(diff, diff_count) != 0) {
+            fprintf(stderr, "FAIL: %s fault wrote memory\n", name);
+            return 1;
+        }
+    } else {
+        fprintf(stderr, "FAIL: %s has an unknown kind '%s'\n", name, kind);
+        return 1;
+    }
+    return 0;
+}
+
+static int run_tests(int argc, char **argv)
+{
+    const char *path = (argc > 1) ? argv[1] : MB_SYN_VECTOR_PATH;
+    FILE *file;
+    char line[2048];
+    unsigned long line_no = 0u;
+    unsigned long vectors = 0u;
+    bool header_seen = false;
+    int failures = 0;
+
+    file = fopen(path, "r");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+
+    while (fgets(line, (int)sizeof(line), file) != NULL) {
+        char *fields[13];
+        size_t field_count = 0u;
+        char *cursor = line;
+        const char *name = NULL;
+        const char *kind = NULL;
+        const char *map = NULL;
+        const char *bytes_text = NULL;
+        const char *initial_text = NULL;
+        const char *mem_text = NULL;
+        const char *final_text = NULL;
+        const char *memdiff_text = NULL;
+        const char *stop = NULL;
+        unsigned cycles = 0u;
+        bool have_cycles = false;
+        size_t i;
+
+        line_no++;
+        while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r') {
+            cursor++;
+        }
+        *cursor = '\0';
+        if (line[0] == '\0') {
+            continue;
+        }
+        if (!header_seen) {
+            if (strncmp(line, "MBV1|", 5u) != 0) {
+                fprintf(stderr,
+                        "FAIL: %s line %lu is not an MBV1 header\n", path,
+                        line_no);
+                failures++;
+                break;
+            }
+            header_seen = true;
+            continue;
+        }
+        cursor = line;
+        fields[field_count++] = cursor;
+        while (*cursor != '\0') {
+            if (*cursor == '|') {
+                *cursor = '\0';
+                if (field_count >= 13u) {
+                    break;
+                }
+                fields[field_count++] = cursor + 1;
+            }
+            cursor++;
+        }
+        for (i = 0u; i < field_count; i++) {
+            char *equals = strchr(fields[i], '=');
+            const char *key;
+            const char *value;
+
+            if (equals == NULL) {
+                continue;
+            }
+            *equals = '\0';
+            key = fields[i];
+            value = equals + 1;
+            if (strcmp(key, "name") == 0) {
+                name = value;
+            } else if (strcmp(key, "kind") == 0) {
+                kind = value;
+            } else if (strcmp(key, "map") == 0) {
+                map = value;
+            } else if (strcmp(key, "bytes") == 0) {
+                bytes_text = value;
+            } else if (strcmp(key, "initial") == 0) {
+                initial_text = value;
+            } else if (strcmp(key, "mem") == 0) {
+                mem_text = value;
+            } else if (strcmp(key, "final") == 0) {
+                final_text = value;
+            } else if (strcmp(key, "memdiff") == 0) {
+                memdiff_text = value;
+            } else if (strcmp(key, "cycles") == 0) {
+                cycles = (unsigned)strtoul(value, NULL, 10);
+                have_cycles = true;
+            } else if (strcmp(key, "stop") == 0) {
+                stop = value;
+            }
+        }
+        if (name == NULL || kind == NULL || map == NULL ||
+            bytes_text == NULL || initial_text == NULL || mem_text == NULL ||
+            final_text == NULL || memdiff_text == NULL || stop == NULL ||
+            !have_cycles) {
+            fprintf(stderr, "FAIL: %s line %lu lacks a required field\n",
+                    path, line_no);
+            failures++;
+            continue;
+        }
+        if (strcmp(map, "flat") != 0) {
+            fprintf(stderr, "FAIL: %s uses unsupported map '%s'\n", name,
+                    map);
+            failures++;
+            continue;
+        }
+        vectors++;
+        if (run_vector(name, kind, bytes_text, initial_text, mem_text,
+                       final_text, memdiff_text, cycles, stop) != 0) {
+            failures++;
+        }
+    }
+    fclose(file);
+
+    if (!header_seen) {
+        fprintf(stderr, "FAIL: %s has no MBV1 header\n", path);
+        return 1;
+    }
+    if (vectors == 0u) {
+        fprintf(stderr, "FAIL: %s has zero vectors\n", path);
+        return 1;
+    }
+    if (failures != 0) {
+        fprintf(stderr, "FAIL: isa suite had %d failing vector(s)\n",
+                failures);
+        return 1;
+    }
+    printf("PASS: isa suite ran %lu vector(s) from %s\n", vectors, path);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    return run_tests(argc, argv);
+}

@@ -732,10 +732,12 @@ static int test_data_fault_keeps_composed_page(void)
 }
 
 /*
- * A fetch fault at an unmapped 16-bit PC still composes the code bank: the
- * effective address is (CB << 16) | pc, unlike a composed data address.
+ * A fetch fault at an unmapped 16-bit PC composes the code bank only in the
+ * bank area: PC below $8000 is bank 0 and PC at or above $8000 is
+ * (CB << 15) | (PC & 0x7FFF). The pre-Phase-5 (CB << 16) | PC formula fails
+ * every case here.
  */
-static int test_fetch_fault_composes_code_bank(void)
+static int check_fetch_fault(uint16_t pc, uint8_t cb, uint32_t expected)
 {
     static uint8_t bios[MB_BIOS_SIZE];
     static uint8_t cart[MB_CART_SIZE];
@@ -746,16 +748,71 @@ static int test_fetch_fault_composes_code_bank(void)
     TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, sizeof(bios), cart,
                                            sizeof(cart)));
     mb_machine_reset(&m);
-    m.cpu.pc = 0x3000u;  /* unmapped in the authored/trimmed map */
-    m.cpu.cb = 0x01u;
+    m.cpu.pc = pc;  /* unmapped in the authored/trimmed map */
+    m.cpu.cb = cb;
 
     (void)mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
     TEST_ASSERT_TRUE(m.fault.has_address);
     TEST_ASSERT_TRUE(m.fault.has_effective_address);
     TEST_ASSERT_TRUE(m.fault.is_fetch);
-    TEST_ASSERT_EQ(0x3000u, m.fault.address);
-    TEST_ASSERT_EQ(0x013000u, m.fault.effective_address);
+    TEST_ASSERT_EQ(pc, m.fault.address);
+    TEST_ASSERT_EQ(expected, m.fault.effective_address);
+    return 0;
+}
+
+static int test_fetch_fault_composes_code_bank(void)
+{
+    /* Common area: bank 0, no bank byte. */
+    if (check_fetch_fault(0x3000u, 0x01u, 0x3000u) != 0) {
+        return 1;
+    }
+    /* Bank area: (CB << 15) | PC[14:0]. */
+    if (check_fetch_fault(0x8000u, 0x01u, 0x8000u) != 0) {
+        return 1;
+    }
+    if (check_fetch_fault(0x8000u, 0x03u, 0x18000u) != 0) {
+        return 1;
+    }
+    /* The old (CB << 16) | PC formula would report 0x1FFFF here. */
+    if (check_fetch_fault(0xFFFFu, 0x01u, 0xFFFFu) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * A PC overflow from $FFFF to $0000 does not update CB (manual section
+ * 2.3.3). The flat bus covers the whole 16-bit PC space, so a wrong banked
+ * formula would fetch outside the region and fault instead of wrapping.
+ */
+static int test_pc_overflow_keeps_code_bank(void)
+{
+    static uint8_t flat[0x10000u];
+    mb_cpu cpu;
+    mb_bus bus;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    memset(flat, 0xFF, sizeof(flat)); /* NOP everywhere. */
+    mb_bus_init(&bus);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_map(&bus, 0u, (uint32_t)sizeof(flat), flat, true));
+    mb_cpu_reset(&cpu, 0xFFFFu);
+    cpu.cb = 0x01u;
+    cpu.nb = 0x02u;
+
+    memset(&fault, 0, sizeof(fault));
+    TEST_ASSERT_EQ(MB_STOP_NONE, mb_cpu_step(&cpu, &bus, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x0000u, cpu.pc);
+    TEST_ASSERT_EQ(0x01u, cpu.cb);
+
+    memset(&fault, 0, sizeof(fault));
+    TEST_ASSERT_EQ(MB_STOP_NONE, mb_cpu_step(&cpu, &bus, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x0001u, cpu.pc);
+    TEST_ASSERT_EQ(0x01u, cpu.cb);
     return 0;
 }
 
@@ -779,6 +836,7 @@ static int run_tests(void)
     failures += test_illegal_effective_address();
     failures += test_data_fault_keeps_composed_page();
     failures += test_fetch_fault_composes_code_bank();
+    failures += test_pc_overflow_keeps_code_bank();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",

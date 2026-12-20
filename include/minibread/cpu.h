@@ -86,7 +86,9 @@ typedef struct {
     uint8_t code_bank;          /* CB at the stop */
     /*
      * The full 24-bit address of the faulting access: the composed data
-     * address unchanged, or (code_bank << 16) | pc for an instruction fetch.
+     * address unchanged, or, for an instruction fetch, pc below $8000 and
+     * (code_bank << 15) | (pc & 0x7FFF) at or above $8000 (manual section
+     * 2.3.2, Fig. 2.3.2.1).
      */
     uint32_t effective_address;
     bool has_effective_address;

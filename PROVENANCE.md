@@ -64,6 +64,19 @@ The header is vendored byte-for-byte unmodified. No other file from
 `libretro-common` is vendored. No implementation was copied: `src/libretro.c`
 is an original adapter over the original MiniBread core.
 
+## Phase 5 ISA fact table (clean-room seed)
+
+The Phase 5 fact table `tools/isa/s1c88_spec.inc` is an original,
+line-oriented expression of functional facts from the Epson S1C88 Core CPU
+Manual (MF658-05, 2001). It uses section 4.3.3 (pp. 42-58) for the
+instruction encodings, byte lengths, bus-cycle counts and flag effects,
+Appendix A (pp. 195-197) for the cell map, and section 2.3.2 (p. 13,
+Fig. 2.3.2.1) for the code-bank composition. Every row carries a citation.
+No manual table, PDF, extracted text or page image entered the repository.
+No table or implementation was copied from PokeMini, MAME or GBE+. The seed
+covers the cells the current decoder implements and the `D0-DF` block; plan
+05-02 completes the full 768-cell table and the provenance scan.
+
 ## Behavior and structure review
 
 PokeMini and SameBoy were read for behavior and structure only. No code was

@@ -897,6 +897,98 @@ static int test_alu_flags(void)
     return 0;
 }
 
+/*
+ * Hand-computed KAT cases for the D0-DF memory-immediate family, so the
+ * independent reference model is not the only oracle. The data address is
+ * EP:BR:ll = 0x001100, inside the writable RAM window.
+ */
+static int test_d0_df_family(void)
+{
+    static const uint8_t and_code[] = { 0xD8u, 0x00u, 0x0Fu };
+    static const uint8_t and_zero_code[] = { 0xD8u, 0x00u, 0x00u };
+    static const uint8_t or_code[] = { 0xD9u, 0x00u, 0x80u };
+    static const uint8_t xor_code[] = { 0xDAu, 0x00u, 0xFFu };
+    static const uint8_t ld_code[] = { 0xDDu, 0x00u, 0x5Au };
+    static const uint8_t undefined_code[] = { 0xD0u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* AND [BR:ll],#0x0F: 0xF3 & 0x0F = 0x03, Z and N clear. */
+    prepare(&m);
+    poke(&m, 0x1000u, and_code, sizeof(and_code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0xF3u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.br = 0x11u;
+    m.cpu.ep = 0x00u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x03u, peek(&m, 0x1100u));
+    TEST_ASSERT_EQ(0x00u, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_N));
+
+    /* AND with a zero immediate sets Z and clears N. */
+    prepare(&m);
+    poke(&m, 0x1000u, and_zero_code, sizeof(and_zero_code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0xF3u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.br = 0x11u;
+    m.cpu.ep = 0x00u;
+    m.cpu.sc = MB_SC_FLAG_N;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0x00u, peek(&m, 0x1100u));
+    TEST_ASSERT_EQ(MB_SC_FLAG_Z, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_N));
+
+    /* OR [BR:ll],#0x80: 0x10 | 0x80 = 0x90, N set. */
+    prepare(&m);
+    poke(&m, 0x1000u, or_code, sizeof(or_code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0x10u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.br = 0x11u;
+    m.cpu.ep = 0x00u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0x90u, peek(&m, 0x1100u));
+    TEST_ASSERT_EQ(MB_SC_FLAG_N, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_N));
+
+    /* XOR [BR:ll],#0xFF: 0x55 ^ 0xFF = 0xAA, N set. */
+    prepare(&m);
+    poke(&m, 0x1000u, xor_code, sizeof(xor_code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0x55u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.br = 0x11u;
+    m.cpu.ep = 0x00u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0xAAu, peek(&m, 0x1100u));
+    TEST_ASSERT_EQ(MB_SC_FLAG_N, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_N));
+
+    /* LD [BR:ll],#nn stores the immediate. */
+    prepare(&m);
+    poke(&m, 0x1000u, ld_code, sizeof(ld_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.br = 0x11u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x5Au, peek(&m, 0x1100u));
+
+    /* D0 is undefined in the seed: fault with the fetched byte. */
+    prepare(&m);
+    poke(&m, 0x1000u, undefined_code, sizeof(undefined_code));
+    m.cpu.pc = 0x1000u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0u, cost);
+    TEST_ASSERT_EQ(1u, fault.opcode_len);
+    TEST_ASSERT_EQ(0xD0u, fault.opcode[0]);
+    return 0;
+}
+
 static int test_nop(void)
 {
     static const uint8_t code[] = { 0xFFu };
@@ -979,6 +1071,7 @@ static int run_tests(void)
     failures += test_push_pop_order();
     failures += test_branch_bank_updates();
     failures += test_alu_flags();
+    failures += test_d0_df_family();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
 

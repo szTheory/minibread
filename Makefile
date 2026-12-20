@@ -125,7 +125,7 @@ $(BUILD)/boot.o: src/boot.c include/minibread/boot.h include/minibread/profile.h
 $(BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cart.c -o $@
 
-$(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cpu.c -o $@
 
 $(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -156,6 +156,34 @@ $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/mac
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
+# --- ISA fact table, reference model and SYN vectors ----------------------
+# gen-spec validates the original cited table and emits src/isa_spec.inc;
+# gen-vectors drives the independent reference model and emits the committed
+# MBV1 baseline. isa_ref.o and the generators stay out of CORE_OBJS so the
+# shipped runner and libretro artifact never link the reference model.
+$(BUILD)/isa_ref.o: src/isa_ref.c src/isa_ref.h | $(BUILD)
+	$(CC) $(CPPFLAGS) -Isrc $(MB_CFLAGS) -c src/isa_ref.c -o $@
+
+$(BUILD)/gen-spec: tools/gen-spec.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) $(LDFLAGS) tools/gen-spec.c -o $@
+
+$(BUILD)/gen-vectors: tools/gen-vectors.c $(BUILD)/isa_ref.o src/isa_ref.h | $(BUILD)
+	$(CC) $(CPPFLAGS) -Isrc $(MB_CFLAGS) $(LDFLAGS) tools/gen-vectors.c \
+	    $(BUILD)/isa_ref.o -o $@
+
+src/isa_spec.inc: tools/isa/s1c88_spec.inc $(BUILD)/gen-spec | $(BUILD)
+	$(BUILD)/gen-spec tools/isa/s1c88_spec.inc src/isa_spec.inc
+
+tests/vectors/s1c88_syn.inc: tools/isa/s1c88_spec.inc \
+                              tests/vectors/s1c88_syn.vec \
+                              $(BUILD)/gen-vectors
+	$(BUILD)/gen-vectors tools/isa/s1c88_spec.inc \
+	    tests/vectors/s1c88_syn.vec tests/vectors/s1c88_syn.inc
+
+cpu-vectors: $(BUILD)/gen-vectors
+	$(BUILD)/gen-vectors tools/isa/s1c88_spec.inc \
+	    tests/vectors/s1c88_syn.vec tests/vectors/s1c88_syn.inc
+
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
@@ -181,7 +209,7 @@ $(PIC_BUILD)/boot.o: src/boot.c include/minibread/boot.h include/minibread/profi
 $(PIC_BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cart.c -o $@
 
-$(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cpu.c -o $@
 
 $(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
@@ -252,6 +280,9 @@ $(BUILD)/test_reset.o: tests/test_reset.c tests/test.h include/minibread/machine
 $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_cpu.c -o $@
 
+$(BUILD)/test_isa.o: tests/test_isa.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_isa.c -o $@
+
 $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_report.c -o $@
 
@@ -308,6 +339,9 @@ $(BUILD)/test_cpu: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                    $(BUILD)/test_cpu.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_isa: $(CORE_OBJS) $(BUILD)/test_isa.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -355,13 +389,14 @@ test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_bus $(BUILD)/test_loader $(BUILD)/test_boot \
-           $(BUILD)/test_report $(BUILD)/test_display \
+           $(BUILD)/test_isa $(BUILD)/test_bus $(BUILD)/test_loader \
+           $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
+	./$(BUILD)/test_isa
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_loader
 	./$(BUILD)/test_boot
@@ -371,6 +406,13 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_save
+
+# Fast CPU lane: the fact-table vector suite, the hand-computed CPU suite and
+# the runner first-fault assertion. It stays under five seconds.
+cpu-smoke: $(BUILD)/test_isa $(BUILD)/test_cpu $(BUILD)/test_runner
+	./$(BUILD)/test_isa
+	./$(BUILD)/test_cpu
+	./$(BUILD)/test_runner
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario
@@ -567,5 +609,5 @@ clean:
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
-        lib install install-core uninstall dist dist-check repro-check \
-        release clean
+        cpu-smoke cpu-vectors lib install install-core uninstall dist \
+        dist-check repro-check release clean
