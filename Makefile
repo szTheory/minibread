@@ -153,8 +153,29 @@ $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 $(PIC_BUILD):
 	mkdir -p $(PIC_BUILD)
 
-$(PIC_BUILD)/%.o: src/%.c | $(PIC_BUILD)
-	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c $< -o $@
+# Mirror the non-PIC header prerequisites so an edited header also rebuilds the
+# shared core. Without them an incremental `make libretro` or `install-core`
+# can ship a PIC object built from a stale header set (WR-11).
+$(PIC_BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/bus.c -o $@
+
+$(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cpu.c -o $@
+
+$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/machine.c -o $@
+
+$(PIC_BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/display.c -o $@
+
+$(PIC_BUILD)/input.o: src/input.c include/minibread/input.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/input.c -o $@
+
+$(PIC_BUILD)/audio.o: src/audio.c include/minibread/audio.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/audio.c -o $@
+
+$(PIC_BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/eeprom.c -o $@
 
 $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
                          include/minibread/machine.h include/minibread/audio.h \
