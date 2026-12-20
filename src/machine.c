@@ -199,6 +199,15 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     }
 
     /*
+     * Full layout is retail: cartridge writes are ignored and counted, the
+     * marker latch is disabled and an unmodeled read is open bus (0x00).
+     * Trimmed/authored keeps the strict preview policy.
+     */
+    m->bus.cart_writes_fault = !full_layout;
+    m->bus.open_bus_zero = full_layout;
+    m->bus.unmodeled_reads = &m->unmodeled_reads;
+
+    /*
      * Register the RTC device once per machine instance, after the region
      * mappings and never in mb_machine_reset: reset runs repeatedly and a
      * second registration would append a duplicate device.
@@ -302,6 +311,8 @@ void mb_machine_reset(mb_machine *m)
     m->instr_pc = entry;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;
+    m->bus.cart_writes = 0u;
+    m->unmodeled_reads = 0u;
 
     /*
      * Reset clears the run-boundary fields; callers arm them after reset.

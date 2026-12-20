@@ -77,6 +77,41 @@ static int json_int(const char *json, const char *key, long long *out)
     return 0;
 }
 
+/*
+ * Return the first key position after an anchor string, or NULL. The report
+ * now has more than one "writes" key (the cart object and the eeprom object),
+ * so eeprom lookups must be scoped to their own object.
+ */
+static const char *find_key_in(const char *json, const char *anchor,
+                               const char *key)
+{
+    const char *base = strstr(json, anchor);
+
+    if (base == NULL) {
+        return NULL;
+    }
+    return find_key(base, key);
+}
+
+static int json_int_in(const char *json, const char *anchor, const char *key,
+                       long long *out)
+{
+    const char *p = find_key_in(json, anchor, key);
+    char *end = NULL;
+    long long value;
+
+    if (p == NULL) {
+        return -1;
+    }
+    errno = 0;
+    value = strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE) {
+        return -1;
+    }
+    *out = value;
+    return 0;
+}
+
 static int json_string(const char *json, const char *key, char *out,
                        size_t capacity)
 {
@@ -167,11 +202,16 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_EQ(0, json_string(json, "cart_layout", cart_layout,
                                   sizeof(cart_layout)));
     TEST_ASSERT_TRUE(cart_layout[0] != '\0');
+    /* Schema 3: the cart object carries writes and the write policy. */
+    TEST_ASSERT_TRUE(find_key(json, "cart") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"cart\": {\"writes\":") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "write_policy") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "unmodeled_reads") != NULL);
     /* The eeprom object is always present; writes and reads are numbers. */
     TEST_ASSERT_TRUE(find_key(json, "eeprom") != NULL);
-    TEST_ASSERT_TRUE(find_key(json, "writes") != NULL);
-    TEST_ASSERT_TRUE(find_key(json, "reads") != NULL);
-    TEST_ASSERT_TRUE(find_key(json, "readback") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "writes") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "reads") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "readback") != NULL);
     return 0;
 }
 
@@ -296,9 +336,13 @@ static int assert_frames(const char *json, int have_frames,
     if (have_audio_peak) {
         TEST_ASSERT_EQ(expect_audio_peak, peak);
     }
-    /* The eeprom object carries the write, read and decoded readback values. */
-    TEST_ASSERT_EQ(0, json_int(json, "writes", &writes));
-    TEST_ASSERT_EQ(0, json_int(json, "reads", &reads));
+    /*
+     * The eeprom object carries the write, read and decoded readback values.
+     * Scope each lookup to the eeprom object: the cart object also has a
+     * "writes" key earlier in the document.
+     */
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "writes", &writes));
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "reads", &reads));
     TEST_ASSERT_TRUE(writes >= 0);
     TEST_ASSERT_TRUE(reads >= 0);
     if (have_eeprom_writes) {
@@ -308,7 +352,8 @@ static int assert_frames(const char *json, int have_frames,
         TEST_ASSERT_EQ(expect_eeprom_reads, reads);
     }
     if (have_eeprom_readback) {
-        TEST_ASSERT_EQ(0, json_int(json, "readback", &readback));
+        TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "readback",
+                                      &readback));
         TEST_ASSERT_EQ(expect_eeprom_readback, readback);
     }
     return 0;

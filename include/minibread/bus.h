@@ -58,9 +58,27 @@ typedef struct {
     uint8_t *cart;
     uint32_t cart_len;
     bool cart_mirror_enabled;
+    /*
+     * Retail/authored access policy (D-07, D-10). cart_writes_fault is true
+     * in authored/preview mode. When it is false (retail), a write to the
+     * marker address, the linear cartridge window or the masked cartridge
+     * image is ignored and counted in cart_writes, and the marker latch never
+     * fires. open_bus_zero makes a read that no device, region or cartridge
+     * decode serves return 0x00 and increment *unmodeled_reads instead of
+     * faulting. unmodeled_reads points at machine-owned storage, so the const
+     * read signature is unchanged.
+     */
+    bool cart_writes_fault;
+    uint64_t cart_writes;
+    bool open_bus_zero;
+    uint64_t *unmodeled_reads;
 } mb_bus;
 
-/* Clear the bus and install the declared marker fields. */
+/*
+ * Clear the bus and install the declared marker fields. The authored/preview
+ * write policy (cart_writes_fault = true) is the default; the machine selects
+ * the retail policy for a full-layout image.
+ */
 void mb_bus_init(mb_bus *bus);
 
 /* Map a region. Returns MB_BUS_FAULT on overflow, overlap or a full table. */

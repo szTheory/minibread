@@ -310,6 +310,7 @@ static int test_full_layout_mirror(void)
 static int test_full_layout_boundaries(void)
 {
     uint8_t value = 0xABu;
+    uint64_t before;
 
     TEST_ASSERT_EQ(0, setup_full());
     full_cart[MB_CART_HEADER_OFFSET - 1u] = 0x22u;
@@ -326,16 +327,110 @@ static int test_full_layout_boundaries(void)
                          &value));
     TEST_ASSERT_EQ(0x44u, value);
 
-    /* Masked address == cart_len: open bus, not the next byte. */
+    /*
+     * Masked address == cart_len: retail open bus is 0x00 and counted, never
+     * the next byte.
+     */
     value = 0xABu;
-    TEST_ASSERT_EQ(MB_BUS_FAULT,
+    before = machine.unmodeled_reads;
+    TEST_ASSERT_EQ(MB_BUS_OK,
                    mb_bus_read8(&machine.bus,
                                 MB_CART_MIRROR_BASE + MB_RETAIL_CART_SIZE,
                                 &value));
-    TEST_ASSERT_EQ(0xABu, value);
-    TEST_ASSERT_EQ(MB_BUS_FAULT,
+    TEST_ASSERT_EQ(0x00u, value);
+    TEST_ASSERT_EQ(before + 1u, machine.unmodeled_reads);
+    value = 0xABu;
+    TEST_ASSERT_EQ(MB_BUS_OK,
                    mb_bus_read8(&machine.bus, MB_RETAIL_CART_SIZE, &value));
+    TEST_ASSERT_EQ(0x00u, value);
+    TEST_ASSERT_EQ(before + 2u, machine.unmodeled_reads);
+    return 0;
+}
+
+/*
+ * Retail mode ignores and counts cartridge writes: the linear window, the
+ * marker address and the masked image. No backing byte changes and the
+ * marker never latches.
+ */
+static int test_retail_write_policy(void)
+{
+    uint64_t before;
+
+    TEST_ASSERT_EQ(0, setup_full());
+    TEST_ASSERT_TRUE(!machine.bus.cart_writes_fault);
+    TEST_ASSERT_TRUE(machine.bus.open_bus_zero);
+
+    full_cart[0] = 0x11u;
+    full_cart[MB_CART_HEADER_OFFSET] = 0x22u;
+    full_cart[MB_CART_MARKER_ADDR] = 0x44u;
+    before = machine.bus.cart_writes;
+
+    /* A write to the linear window returns OK, counts and changes nothing. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&machine.bus, MB_CART_BASE, 0x99u));
+    TEST_ASSERT_EQ(before + 1u, machine.bus.cart_writes);
+    TEST_ASSERT_EQ(0x22u, full_cart[MB_CART_HEADER_OFFSET]);
+
+    /* The marker address is a cartridge write in retail mode, never a latch. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&machine.bus, MB_CART_MARKER_ADDR, 0xA5u));
+    TEST_ASSERT_EQ(before + 2u, machine.bus.cart_writes);
+    TEST_ASSERT_TRUE(!machine.bus.marker_written);
+    TEST_ASSERT_EQ(0x44u, full_cart[MB_CART_MARKER_ADDR]);
+
+    /* A mirrored cartridge write is counted too. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&machine.bus, MB_CART_MIRROR_BASE, 0x77u));
+    TEST_ASSERT_EQ(before + 3u, machine.bus.cart_writes);
+    TEST_ASSERT_EQ(0x11u, full_cart[0]);
+    return 0;
+}
+
+/* Authored/preview mode keeps the strict fault and the marker latch. */
+static int test_authored_write_policy(void)
+{
+    setup();
+    TEST_ASSERT_TRUE(machine.bus.cart_writes_fault);
+    TEST_ASSERT_TRUE(!machine.bus.open_bus_zero);
+
+    cart[0] = 0x11u;
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_write8(&machine.bus, MB_CART_BASE, 0x99u));
+    TEST_ASSERT_EQ(0u, machine.bus.cart_writes);
+    TEST_ASSERT_EQ(0x11u, cart[0]);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&machine.bus, MB_CART_MARKER_ADDR, 0xA5u));
+    TEST_ASSERT_TRUE(machine.bus.marker_written);
+    TEST_ASSERT_EQ(0xA5u, machine.bus.marker_value);
+    return 0;
+}
+
+/*
+ * Retail mode returns 0x00 for an unmodeled read and counts it; authored mode
+ * faults on the same read and leaves the counter untouched.
+ */
+static int test_unmodeled_reads(void)
+{
+    uint8_t value = 0xABu;
+    uint64_t before;
+
+    TEST_ASSERT_EQ(0, setup_full());
+    before = machine.unmodeled_reads;
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_read8(&machine.bus,
+                                MB_CART_MIRROR_BASE + MB_RETAIL_CART_SIZE,
+                                &value));
+    TEST_ASSERT_EQ(0x00u, value);
+    TEST_ASSERT_EQ(before + 1u, machine.unmodeled_reads);
+
+    setup();
+    value = 0xABu;
+    before = machine.unmodeled_reads;
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_read8(&machine.bus, 0xFFFFu, &value));
     TEST_ASSERT_EQ(0xABu, value);
+    TEST_ASSERT_EQ(before, machine.unmodeled_reads);
     return 0;
 }
 
@@ -377,6 +472,9 @@ static int run_tests(void)
     failures += test_overlapping_map_rejected();
     failures += test_full_layout_mirror();
     failures += test_full_layout_boundaries();
+    failures += test_retail_write_policy();
+    failures += test_authored_write_policy();
+    failures += test_unmodeled_reads();
     failures += test_bus_table_capacity();
 
     if (failures != 0) {

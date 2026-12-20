@@ -144,6 +144,13 @@ static int test_illegal_access(void)
     TEST_ASSERT_EQ(1, m.fault.opcode_len);
     TEST_ASSERT_EQ(0x78, m.fault.opcode[0]);
     TEST_ASSERT_TRUE(!m.bus.marker_written);
+    /*
+     * The authored fixture runs under the preview policy: cartridge writes
+     * fault rather than being counted, and no unmodeled read was swallowed.
+     */
+    TEST_ASSERT_TRUE(m.bus.cart_writes_fault);
+    TEST_ASSERT_EQ(0u, m.bus.cart_writes);
+    TEST_ASSERT_EQ(0u, m.unmodeled_reads);
 
     {
         FILE *file = tmpfile();

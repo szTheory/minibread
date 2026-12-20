@@ -34,6 +34,12 @@ typedef struct {
     mb_eeprom eeprom;
     /* Resolved by the loader and reported as cart_layout; never inferred. */
     mb_cart_layout cart_layout;
+    /*
+     * Retail-mode count of reads that no device, region or cartridge decode
+     * served. The bus increments it through a pointer; authored/preview mode
+     * faults on the same read, so this stays zero.
+     */
+    uint64_t unmodeled_reads;
     uint32_t frame_index;
     uint64_t next_frame_cycle;  /* zero after reset; the next run arms it */
     uint32_t frame_limit;

@@ -9,6 +9,33 @@ void mb_bus_init(mb_bus *bus)
     bus->marker_addr = MB_CART_MARKER_ADDR;
     bus->marker_value = 0u;
     bus->marker_written = false;
+    /* Authored/preview is the default; the machine selects retail. */
+    bus->cart_writes_fault = true;
+}
+
+/*
+ * A retail cartridge write covers the marker address, the linear cartridge
+ * window and the masked cartridge image. The region lookup keeps the check
+ * tied to the mapped window instead of a hardcoded range.
+ */
+static bool is_cartridge_write(const mb_bus *bus, uint32_t addr)
+{
+    size_t i;
+
+    if (addr == bus->marker_addr) {
+        return true;
+    }
+    for (i = 0u; i < bus->region_count; i++) {
+        const mb_region *r = &bus->regions[i];
+        if (r->base == (uint32_t)MB_CART_BASE && addr >= r->base &&
+            (addr - r->base) < r->size) {
+            return true;
+        }
+    }
+    if (bus->cart_mirror_enabled && bus->cart != NULL) {
+        return (addr & MB_BUS_ADDR_MASK) < bus->cart_len;
+    }
+    return false;
 }
 
 mb_bus_result mb_bus_map(mb_bus *bus, uint32_t base, uint32_t size,
@@ -120,12 +147,35 @@ mb_bus_result mb_bus_read8(const mb_bus *bus, uint32_t addr, uint8_t *out)
             return MB_BUS_OK;
         }
     }
+
+    /*
+     * Retail mode treats an unmodeled read as open bus: return 0x00 and count
+     * it. Authored/preview mode keeps the strict fault. The target is
+     * machine-owned, so the const bus signature is unchanged.
+     */
+    if (bus->open_bus_zero) {
+        if (bus->unmodeled_reads != NULL) {
+            (*bus->unmodeled_reads)++;
+        }
+        *out = 0x00;
+        return MB_BUS_OK;
+    }
     return MB_BUS_FAULT;
 }
 
 mb_bus_result mb_bus_write8(mb_bus *bus, uint32_t addr, uint8_t value)
 {
     size_t i;
+
+    /*
+     * Retail mode ignores and counts every cartridge write before the marker
+     * latch or the read-only region fault can run, so a flash probe never
+     * stops the guest and a retail write cannot latch the marker.
+     */
+    if (!bus->cart_writes_fault && is_cartridge_write(bus, addr)) {
+        bus->cart_writes++;
+        return MB_BUS_OK;
+    }
 
     /*
      * The marker is a declared profile convention, not hardware behavior.
