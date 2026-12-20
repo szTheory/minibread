@@ -23,6 +23,8 @@ typedef enum {
 #define MB_SC_FLAG_C 0x02u
 #define MB_SC_FLAG_V 0x04u
 #define MB_SC_FLAG_N 0x08u
+#define MB_SC_FLAG_D 0x10u
+#define MB_SC_FLAG_U 0x20u
 
 typedef struct {
     uint8_t a;

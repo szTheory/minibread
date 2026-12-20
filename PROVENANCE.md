@@ -115,7 +115,10 @@ There are nine `fixtures/planted_*.min` images. Four are 1024-byte variants of
 (`planted_budget`, `planted_illegal_access`, `planted_marker_masked`,
 `planted_unsupported`, `planted_wrong_marker`). Each variant changes only the
 bytes described in its `.asm` documentation of record, and every other byte
-matches its base image. For example, `planted_display.min` changes two bytes:
+matches its base image. `fixtures/planted_unsupported.asm` is the
+documentation of record for the migrated 0x7C undefined-cell variant; the
+other four 256-byte variants are documented in `fixtures/reset_witness.asm`.
+For example, `planted_display.min` changes two bytes:
 it zeroes the eight tile-2 bytes based at cartridge offset 0x310, and only the
 two nonzero bytes at offsets 0x310 and 0x311 differ from `play_scene.min`.
 `fixtures/malformed_save.bin` is an original bad-magic container used to

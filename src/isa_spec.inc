@@ -269,7 +269,7 @@ static const mb_isa_row mb_isa_table[] = {
     { 0x00u, 0xF2u, "0:F2", "CARL", "qqrr", 3u, 6u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.84", "unconditional long subroutine", true },
     { 0x00u, 0xF3u, "0:F3", "JRL", "qqrr", 3u, 3u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.110", "unconditional long relative jump", true },
     { 0x00u, 0xF4u, "0:F4", "JP", "HL", 1u, 2u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.109", "jump to HL; CB<-NB in MODEL2/3", true },
-    { 0x00u, 0xF5u, "0:F5", "DJR", "NZ,rr", 2u, 4u, 4u, 4u, "-", "2/3", "manual 4.3.3 p.104", "decrement B and jump", true },
+    { 0x00u, 0xF5u, "0:F5", "DJR", "NZ,rr", 2u, 4u, 4u, 4u, "Z", "2/3", "manual 4.3.3 p.104", "decrement B and jump; Z reflects the decremented B", true },
     { 0x00u, 0xF6u, "0:F6", "SWAP", "A", 1u, 2u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.188", "nibble exchange", true },
     { 0x00u, 0xF7u, "0:F7", "SWAP", "[HL]", 1u, 3u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.188", "nibble exchange", true },
     { 0x00u, 0xF8u, "0:F8", "RET", "-", 1u, 4u, 0u, 0u, "-", "2/3", "manual 4.3.3 p.161", "return; pops PC and CB, NB<-CB", true },

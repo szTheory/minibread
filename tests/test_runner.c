@@ -500,9 +500,11 @@ static int test_stock_first_fault(void)
 }
 
 /*
- * The authored BIOS-path fixture executes the D0-DF family and moves the
- * first fault off $DD at $009F to $9F at $00AB. The tracked fixture is the
- * CI signal; the real BIOS stays local-only.
+ * The authored BIOS-path fixture executes the D0-DF family and 9F, then runs
+ * through its NOP padding and the zero cartridge to an unmapped fetch. The
+ * first fault is therefore an illegal fetch at 0x2200, not unsupported_opcode
+ * at 0x9F: the full first-byte set reaches the end of the authored image. The
+ * tracked fixture is the CI signal; the real BIOS stays local-only.
  */
 static int test_bios_dd_path_first_fault(void)
 {
@@ -531,10 +533,13 @@ static int test_bios_dd_path_first_fault(void)
                                            sizeof(cart)));
     mb_machine_reset(&m);
     (void)mb_machine_run(&m);
-    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
-    TEST_ASSERT_EQ(0x00ABu, m.fault.instr_pc);
-    TEST_ASSERT_EQ(1u, m.fault.opcode_len);
-    TEST_ASSERT_EQ(0x9Fu, m.fault.opcode[0]);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_EQ(0x2200u, m.fault.instr_pc);
+    TEST_ASSERT_TRUE(m.fault.is_fetch);
+    TEST_ASSERT_TRUE(m.fault.has_address);
+    TEST_ASSERT_EQ(0x2200u, m.fault.address);
+    TEST_ASSERT_EQ(0x2200u, m.fault.effective_address);
+    TEST_ASSERT_EQ(0u, m.fault.opcode_len);
     TEST_ASSERT_EQ(0x01u, m.fault.code_bank);
     return 0;
 }
@@ -605,8 +610,9 @@ static int test_fast_full_cart(void)
     (void)mb_machine_run(&m);
     TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "fault") == 0);
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
-    TEST_ASSERT_EQ(MB_CART_BASE + MB_CART_HEADER_DISCRIMINATOR_OFFSET,
-                   m.fault.instr_pc);
+    TEST_ASSERT_EQ(MB_CART_VECTOR_ADDR, m.fault.instr_pc);
+    TEST_ASSERT_EQ(1u, m.fault.opcode_len);
+    TEST_ASSERT_EQ(0x7Cu, m.fault.opcode[0]);
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);

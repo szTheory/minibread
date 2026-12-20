@@ -269,7 +269,7 @@ cell|prefix|byte|mnemonic|operands|bytes|cycles_max|cycles_taken|cycles_not_take
 0:F2|0|F2|CARL|qqrr|3|6|-|-|-|2/3|manual 4.3.3 p.84|unconditional long subroutine
 0:F3|0|F3|JRL|qqrr|3|3|-|-|-|2/3|manual 4.3.3 p.110|unconditional long relative jump
 0:F4|0|F4|JP|HL|1|2|-|-|-|2/3|manual 4.3.3 p.109|jump to HL; CB<-NB in MODEL2/3
-0:F5|0|F5|DJR|NZ,rr|2|4|4|4|-|2/3|manual 4.3.3 p.104|decrement B and jump
+0:F5|0|F5|DJR|NZ,rr|2|4|4|4|Z|2/3|manual 4.3.3 p.104|decrement B and jump; Z reflects the decremented B
 0:F6|0|F6|SWAP|A|1|2|-|-|-|2/3|manual 4.3.3 p.188|nibble exchange
 0:F7|0|F7|SWAP|[HL]|1|3|-|-|-|2/3|manual 4.3.3 p.188|nibble exchange
 0:F8|0|F8|RET|-|1|4|-|-|-|2/3|manual 4.3.3 p.161|return; pops PC and CB, NB<-CB

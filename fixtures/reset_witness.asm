@@ -82,12 +82,14 @@
 ; Expected stop: marker_reached with marker value 0x00. Status is
 ; check_failure and the runner exits 1; this is not a fault (exit 3).
 
-; planted_unsupported.min: entry jumps to an unimplemented CE second byte.
+; planted_unsupported.min: entry jumps to an undefined first-byte cell.
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
 2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
-21D0: CE D8 ; MLT (unimplemented) -> unsupported_opcode
-; Expected stop: unsupported_opcode at PC 0x21D0 with opcode bytes CE D8;
-; the runner exits 3.
+21D0: 7C ; undefined first-byte cell -> unsupported_opcode
+; Expected stop: unsupported_opcode at PC 0x21D0 with opcode_len 1 and
+; opcode[0] 0x7C; the runner exits 3. fixtures/planted_unsupported.asm is the
+; documentation of record for this variant. The earlier CE D8 (MLT) cell was
+; migrated because plan 05-03 implements MLT.
 
 ; planted_illegal_access.min: entry jumps to a store above the cartridge window.
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles

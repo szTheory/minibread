@@ -115,9 +115,8 @@ static int test_unsupported_opcode(void)
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, reason);
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
     TEST_ASSERT_EQ(0x21D0, m.fault.instr_pc);
-    TEST_ASSERT_EQ(2, m.fault.opcode_len);
-    TEST_ASSERT_EQ(0xCE, m.fault.opcode[0]);
-    TEST_ASSERT_EQ(0xD8, m.fault.opcode[1]);
+    TEST_ASSERT_EQ(1, m.fault.opcode_len);
+    TEST_ASSERT_EQ(0x7C, m.fault.opcode[0]);
     TEST_ASSERT_TRUE(!m.bus.marker_written);
     return 0;
 }
@@ -140,9 +139,10 @@ static int test_illegal_access(void)
     TEST_ASSERT_TRUE(m.fault.has_address);
     TEST_ASSERT_EQ(0x2200, m.fault.address);
     TEST_ASSERT_EQ(0x21D4, m.fault.instr_pc);
-    /* 0x21D4 is LD [BR:0x00],A; the first-fault log carries its byte. */
-    TEST_ASSERT_EQ(1, m.fault.opcode_len);
+    /* 0x21D4 is LD [BR:0x00],A; the record carries the full instruction. */
+    TEST_ASSERT_EQ(2, m.fault.opcode_len);
     TEST_ASSERT_EQ(0x78, m.fault.opcode[0]);
+    TEST_ASSERT_EQ(0x00, m.fault.opcode[1]);
     TEST_ASSERT_TRUE(!m.bus.marker_written);
     /*
      * The authored fixture runs under the preview policy: cartridge writes
@@ -176,8 +176,9 @@ static int test_illegal_access(void)
         count = fread(json, 1u, sizeof(json) - 1u, file);
         json[count] = '\0';
         fclose(file);
-        TEST_ASSERT_TRUE(strstr(json, "\"opcode\": [120]") != NULL);
-        TEST_ASSERT_TRUE(strstr(json, "\"opcode_hex\": \"0x78\"") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"opcode\": [120, 0]") != NULL);
+        TEST_ASSERT_TRUE(strstr(json,
+                                "\"opcode_hex\": \"0x78 0x00\"") != NULL);
     }
     return 0;
 }

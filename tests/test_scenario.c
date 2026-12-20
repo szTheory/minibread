@@ -169,8 +169,7 @@ static int test_step_frame_keeps_unsupported_sticky(void)
     uint64_t cycles;
 
     memset(fault_cart, 0, sizeof(fault_cart));
-    fault_cart[2] = 0xCEu; /* 0x2102: CE prefix */
-    fault_cart[3] = 0xD8u; /* unsupported CE second byte */
+    fault_cart[2] = 0x7Cu; /* 0x2102: undefined first-byte cell */
     if (init_armed(m, fault_cart, MB_CART_SIZE) != 0) {
         return 1;
     }

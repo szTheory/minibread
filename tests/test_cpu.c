@@ -253,8 +253,10 @@ static int test_illegal_data_access(void)
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, step_one(&m, &fault, &cost));
     TEST_ASSERT_TRUE(fault.has_address);
     TEST_ASSERT_EQ(0x121FFu, fault.address);
-    TEST_ASSERT_EQ(1u, fault.opcode_len);
+    /* The full instruction is recorded: LD [BR:ll],A is 78 FF here. */
+    TEST_ASSERT_EQ(2u, fault.opcode_len);
     TEST_ASSERT_EQ(0x78u, fault.opcode[0]);
+    TEST_ASSERT_EQ(0xFFu, fault.opcode[1]);
 
     /* A CE-prefixed store records both fetched opcode bytes. */
     {
@@ -266,9 +268,10 @@ static int test_illegal_data_access(void)
         m.cpu.ix = 0x1000u;
         m.cpu.xp = 0x01u; /* page 1 composes to 0x10FFE, which is unmapped */
         TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, step_one(&m, &fault, &cost));
-        TEST_ASSERT_EQ(2u, fault.opcode_len);
+        TEST_ASSERT_EQ(3u, fault.opcode_len);
         TEST_ASSERT_EQ(0xCEu, fault.opcode[0]);
         TEST_ASSERT_EQ(0x44u, fault.opcode[1]);
+        TEST_ASSERT_EQ(0xFEu, fault.opcode[2]);
     }
     return 0;
 }
@@ -909,7 +912,7 @@ static int test_d0_df_family(void)
     static const uint8_t or_code[] = { 0xD9u, 0x00u, 0x80u };
     static const uint8_t xor_code[] = { 0xDAu, 0x00u, 0xFFu };
     static const uint8_t ld_code[] = { 0xDDu, 0x00u, 0x5Au };
-    static const uint8_t undefined_code[] = { 0xD0u };
+    static const uint8_t undefined_code[] = { 0x7Cu };
     mb_machine m;
     mb_fault fault;
     uint32_t cost = 0u;
@@ -978,14 +981,14 @@ static int test_d0_df_family(void)
     TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
     TEST_ASSERT_EQ(0x5Au, peek(&m, 0x1100u));
 
-    /* D0 is undefined in the seed: fault with the fetched byte. */
+    /* 0x7C is an undefined first-byte cell: fault with the fetched byte. */
     prepare(&m);
     poke(&m, 0x1000u, undefined_code, sizeof(undefined_code));
     m.cpu.pc = 0x1000u;
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(0u, cost);
     TEST_ASSERT_EQ(1u, fault.opcode_len);
-    TEST_ASSERT_EQ(0xD0u, fault.opcode[0]);
+    TEST_ASSERT_EQ(0x7Cu, fault.opcode[0]);
     return 0;
 }
 
@@ -1005,46 +1008,299 @@ static int test_nop(void)
     return 0;
 }
 
+/*
+ * Undefined cells fault with the full context in every prefix space. 0x7C
+ * and 0xFE are the manual's two undefined first-byte cells; CE 64 and CF 10
+ * are undefined subtable cells.
+ */
 static int test_unimplemented_opcodes_fault(void)
 {
-    static const uint8_t code_add_hl[] = { 0x03u };       /* ADD A,[HL] */
-    static const uint8_t code_ld_br_hl[] = { 0x7Du };     /* LD [BR:ll],HL */
-    static const uint8_t code_mul[] = { 0xCEu, 0xD8u };   /* MLT L,A */
-    static const uint8_t code_add_ba[] = { 0xCFu, 0x00u };/* ADD BA,BA */
+    static const uint8_t code_7c[] = { 0x7Cu };
+    static const uint8_t code_fe[] = { 0xFEu };
+    static const uint8_t code_ce_undefined[] = { 0xCEu, 0x64u };
+    static const uint8_t code_cf_undefined[] = { 0xCFu, 0x10u };
     mb_machine m;
     mb_fault fault;
     uint32_t cost = 0u;
 
     prepare(&m);
-    poke(&m, 0x1000u, code_add_hl, sizeof(code_add_hl));
+    poke(&m, 0x1000u, code_7c, sizeof(code_7c));
     m.cpu.pc = 0x1000u;
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(0x1000u, fault.instr_pc);
     TEST_ASSERT_EQ(1u, fault.opcode_len);
-    TEST_ASSERT_EQ(0x03u, fault.opcode[0]);
+    TEST_ASSERT_EQ(0x7Cu, fault.opcode[0]);
 
     prepare(&m);
-    poke(&m, 0x1000u, code_ld_br_hl, sizeof(code_ld_br_hl));
+    poke(&m, 0x1000u, code_fe, sizeof(code_fe));
     m.cpu.pc = 0x1000u;
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(1u, fault.opcode_len);
-    TEST_ASSERT_EQ(0x7Du, fault.opcode[0]);
+    TEST_ASSERT_EQ(0xFEu, fault.opcode[0]);
 
     prepare(&m);
-    poke(&m, 0x1000u, code_mul, sizeof(code_mul));
+    poke(&m, 0x1000u, code_ce_undefined, sizeof(code_ce_undefined));
     m.cpu.pc = 0x1000u;
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(2u, fault.opcode_len);
     TEST_ASSERT_EQ(0xCEu, fault.opcode[0]);
-    TEST_ASSERT_EQ(0xD8u, fault.opcode[1]);
+    TEST_ASSERT_EQ(0x64u, fault.opcode[1]);
 
     prepare(&m);
-    poke(&m, 0x1000u, code_add_ba, sizeof(code_add_ba));
+    poke(&m, 0x1000u, code_cf_undefined, sizeof(code_cf_undefined));
     m.cpu.pc = 0x1000u;
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(2u, fault.opcode_len);
     TEST_ASSERT_EQ(0xCFu, fault.opcode[0]);
-    TEST_ASSERT_EQ(0x00u, fault.opcode[1]);
+    TEST_ASSERT_EQ(0x10u, fault.opcode[1]);
+    return 0;
+}
+
+/*
+ * Hand-computed KATs for the expanded first-byte and special families.
+ * Expected values come from the manual's instruction pages, not from the
+ * decoder.
+ */
+static int test_alu_memory_form(void)
+{
+    static const uint8_t code[] = { 0x03u }; /* ADD A,[HL] */
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1010u, code, sizeof(code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0x30u }, 1u);
+    m.cpu.pc = 0x1010u;
+    m.cpu.a = 0x50u;
+    m.cpu.h = 0x11u;
+    m.cpu.l = 0x00u;
+    m.cpu.sc = 0x00u;
+
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x80u, m.cpu.a);
+    TEST_ASSERT_EQ(MB_SC_FLAG_N | MB_SC_FLAG_V,
+                   m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                               MB_SC_FLAG_V | MB_SC_FLAG_N));
+    return 0;
+}
+
+static int test_16bit_alu_and_transfer(void)
+{
+    static const uint8_t add_code[] = { 0xC1u, 0x34u, 0x12u }; /* ADD HL */
+    static const uint8_t ld_code[] = { 0xB8u, 0x00u, 0x11u };  /* LD BA,[ ] */
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1010u, add_code, sizeof(add_code));
+    m.cpu.pc = 0x1010u;
+    m.cpu.h = 0x10u;
+    m.cpu.l = 0x00u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x22u, m.cpu.h);
+    TEST_ASSERT_EQ(0x34u, m.cpu.l);
+    TEST_ASSERT_EQ(0x00u, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                      MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    prepare(&m);
+    poke(&m, 0x1010u, ld_code, sizeof(ld_code));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0xCDu, 0xABu }, 2u);
+    m.cpu.pc = 0x1010u;
+    m.cpu.a = 0x00u;
+    m.cpu.b = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0xCDu, m.cpu.a);
+    TEST_ASSERT_EQ(0xABu, m.cpu.b);
+    return 0;
+}
+
+static int check_du_pair(const uint8_t *code, size_t len, uint8_t a0,
+                         uint8_t b0, uint8_t mode, uint8_t expect_a,
+                         uint8_t expect_flags)
+{
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, code, len);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = a0;
+    m.cpu.b = b0;
+    m.cpu.sc = (uint8_t)(mode | MB_SC_FLAG_C);
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(expect_a, m.cpu.a);
+    TEST_ASSERT_EQ(expect_flags,
+                   m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                               MB_SC_FLAG_V | MB_SC_FLAG_N));
+    /* The mode flags are not result flags and survive the operation. */
+    TEST_ASSERT_EQ(mode, m.cpu.sc & (MB_SC_FLAG_D | MB_SC_FLAG_U));
+    return 0;
+}
+
+static int test_decimal_and_unpack_modes(void)
+{
+    static const uint8_t add_b[] = { 0x01u }; /* ADD A,B */
+    static const uint8_t sub_b[] = { 0x11u }; /* SUB A,B */
+
+    /* D=1: 18 + 24 = 42 and 88 - 39 = 49 in BCD, no result flags. */
+    if (check_du_pair(add_b, sizeof(add_b), 0x18u, 0x24u, MB_SC_FLAG_D,
+                      0x42u, 0x00u) != 0) {
+        fprintf(stderr, "FAIL: D-mode ADD A,B\n");
+        return 1;
+    }
+    if (check_du_pair(sub_b, sizeof(sub_b), 0x88u, 0x39u, MB_SC_FLAG_D,
+                      0x49u, 0x00u) != 0) {
+        fprintf(stderr, "FAIL: D-mode SUB A,B\n");
+        return 1;
+    }
+    /* U=1: one-digit base-10 arithmetic; 18 + 24 = 02 carry, 88 - 39 = 09
+     * borrow. N and V stay clear for these digits. */
+    if (check_du_pair(add_b, sizeof(add_b), 0x18u, 0x24u, MB_SC_FLAG_U,
+                      0x02u, MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: U-mode ADD A,B\n");
+        return 1;
+    }
+    if (check_du_pair(sub_b, sizeof(sub_b), 0x88u, 0x39u, MB_SC_FLAG_U,
+                      0x09u, MB_SC_FLAG_C) != 0) {
+        fprintf(stderr, "FAIL: U-mode SUB A,B\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int test_special_families(void)
+{
+    static const uint8_t mlt_code[] = { 0xCEu, 0xD8u };
+    static const uint8_t div_code[] = { 0xCEu, 0xD9u };
+    static const uint8_t sla_code[] = { 0xCEu, 0x80u };
+    static const uint8_t pack_code[] = { 0xDEu };
+    static const uint8_t upck_code[] = { 0xDFu };
+    static const uint8_t swap_code[] = { 0xF6u };
+    static const uint8_t bit_code[] = { 0x96u, 0x80u };
+    static const uint8_t push_br_code[] = { 0xA4u };
+    static const uint8_t neg_code[] = { 0xCEu, 0xA4u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* MLT: L=0x64 * A=0x58 = 0x2260 in HL. */
+    prepare(&m);
+    poke(&m, 0x1000u, mlt_code, sizeof(mlt_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.l = 0x64u;
+    m.cpu.a = 0x58u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(12u, cost);
+    TEST_ASSERT_EQ(0x22u, m.cpu.h);
+    TEST_ASSERT_EQ(0x60u, m.cpu.l);
+    TEST_ASSERT_EQ(0x00u, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                      MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    /* DIV: 0x1A16 / 0x64 = 0x42 remainder 0x4E. */
+    prepare(&m);
+    poke(&m, 0x1000u, div_code, sizeof(div_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.h = 0x1Au;
+    m.cpu.l = 0x16u;
+    m.cpu.a = 0x64u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(13u, cost);
+    TEST_ASSERT_EQ(0x4Eu, m.cpu.h);
+    TEST_ASSERT_EQ(0x42u, m.cpu.l);
+
+    /* SLA: 0x90 << 1 = 0x20 with C and V set. */
+    prepare(&m);
+    poke(&m, 0x1000u, sla_code, sizeof(sla_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x90u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x20u, m.cpu.a);
+    TEST_ASSERT_EQ(MB_SC_FLAG_C | MB_SC_FLAG_V,
+                   m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                               MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    /* PACK: BA=0x38C4 -> A=0x84; UPCK: A=0x84 -> BA=0x0804. */
+    prepare(&m);
+    poke(&m, 0x1000u, pack_code, sizeof(pack_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.b = 0x38u;
+    m.cpu.a = 0xC4u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x84u, m.cpu.a);
+
+    prepare(&m);
+    poke(&m, 0x1000u, upck_code, sizeof(upck_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x84u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x08u, m.cpu.b);
+    TEST_ASSERT_EQ(0x04u, m.cpu.a);
+
+    /* SWAP A: 0xAB -> 0xBA. */
+    prepare(&m);
+    poke(&m, 0x1000u, swap_code, sizeof(swap_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0xABu;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0xBAu, m.cpu.a);
+
+    /* BIT A,#0x80: the tested bit sets N and leaves Z clear. */
+    prepare(&m);
+    poke(&m, 0x1000u, bit_code, sizeof(bit_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x80u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(MB_SC_FLAG_N, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_N));
+
+    /* PUSH BR: SP pre-decrements and the byte lands at the new SP. */
+    prepare(&m);
+    poke(&m, 0x1000u, push_br_code, sizeof(push_br_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.br = 0x21u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x1FEFu, m.cpu.sp);
+    TEST_ASSERT_EQ(0x21u, peek(&m, 0x1FEFu));
+
+    /* NEG in D mode: 0 - 57 BCD = 43 with borrow; in U mode 03. */
+    prepare(&m);
+    poke(&m, 0x1000u, neg_code, sizeof(neg_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x57u;
+    m.cpu.sc = MB_SC_FLAG_D;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0x43u, m.cpu.a);
+    TEST_ASSERT_EQ(MB_SC_FLAG_C, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                             MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    prepare(&m);
+    poke(&m, 0x1000u, neg_code, sizeof(neg_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x57u;
+    m.cpu.sc = MB_SC_FLAG_U;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x03u, m.cpu.a);
+    TEST_ASSERT_EQ(MB_SC_FLAG_C, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                             MB_SC_FLAG_V | MB_SC_FLAG_N));
     return 0;
 }
 
@@ -1072,6 +1328,10 @@ static int run_tests(void)
     failures += test_branch_bank_updates();
     failures += test_alu_flags();
     failures += test_d0_df_family();
+    failures += test_alu_memory_form();
+    failures += test_16bit_alu_and_transfer();
+    failures += test_decimal_and_unpack_modes();
+    failures += test_special_families();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
 
