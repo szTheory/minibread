@@ -462,6 +462,15 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
 
         if (m->cpu.cycles >= m->next_frame_cycle) {
             frame_tick(m);
+            /*
+             * Record the success stop, not just the return value, so a
+             * step-based consumer's single report authority classifies the
+             * completed frame as pass/frames_elapsed instead of fault/none.
+             * The next call clears it: only a guest fault is sticky.
+             */
+            memset(&m->fault, 0, sizeof(m->fault));
+            m->fault.reason = MB_STOP_FRAMES_ELAPSED;
+            fill_context(&m->fault, &m->cpu, m->cpu.pc);
             return MB_STOP_FRAMES_ELAPSED; /* one frame done; non-sticky */
         }
 

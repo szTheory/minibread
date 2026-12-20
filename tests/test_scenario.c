@@ -126,6 +126,8 @@ static int test_step_frame_resumes(void)
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
     TEST_ASSERT_EQ(1u, m->frame_index);
     TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m->display));
+    /* The success stop is recorded, so the report authority sees pass. */
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, m->fault.reason);
 
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, mb_machine_step_frame(m));
     TEST_ASSERT_EQ(2u, m->frame_index);
