@@ -26,10 +26,14 @@ done
 
 # A non-word character (or line start) before the name and an optional
 # whitespace run before "(" keep names such as mb_bus_write8 from matching.
-# The families are printing/formatting, host file I/O (including stream
-# positioning, stream flags, buffering and file removal/rename), wall time,
-# randomness, environment, process control and termination.
-pattern='(^|[^[:alnum:]_])(printf|fprintf|vfprintf|sprintf|snprintf|vprintf|puts|fputs|putchar|fputc|perror|fopen|fread|fwrite|fclose|fseek|ftell|rewind|remove|rename|tmpfile|fgets|fgetc|getc|getchar|ungetc|feof|ferror|clearerr|setvbuf|fflush|time|clock|clock_gettime|gettimeofday|rand|srand|getenv|system|popen|exit|abort)[[:space:]]*\('
+# Member-access prefixes (. and ->) are excluded too, so a device callback such
+# as d->read(...) or d->write(...) is not mistaken for POSIX read(2)/write(2).
+# The families are printing/formatting, host file I/O (stdio stream and
+# positioning calls, and POSIX open/close/read/write/lseek/stat, directory
+# iteration, mmap/munmap and dlopen), wall time, randomness, environment,
+# process control and termination. src/save.c owns host file I/O and is never
+# scanned.
+pattern='(^|[^[:alnum:]_.>-])(printf|fprintf|vfprintf|sprintf|snprintf|vprintf|puts|fputs|putchar|fputc|perror|fopen|fread|fwrite|fclose|fseek|ftell|rewind|remove|rename|tmpfile|fgets|fgetc|getc|getchar|ungetc|feof|ferror|clearerr|setvbuf|fflush|open|close|read|write|lseek|stat|opendir|readdir|closedir|mmap|munmap|dlopen|time|clock|clock_gettime|gettimeofday|rand|srand|getenv|system|popen|exit|abort)[[:space:]]*\('
 
 for path in "$@"; do
     if matches=$(grep -nE "$pattern" "$path"); then

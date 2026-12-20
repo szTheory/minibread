@@ -7,8 +7,8 @@
 #      including the libretro adapter at the host boundary.
 #   2. It exits 1 for a source copy containing a forbidden host call,
 #      including a printing call (fputs) that could be shadowed by a suffix,
-#      a file-I/O call (rename) from the extended family, and an
-#      adapter-shaped copy that opens a host file.
+#      a file-I/O call (rename) from the extended family, POSIX open(2) and
+#      read(2) calls, and an adapter-shaped copy that opens a host file.
 #
 # The negative copies are written under build/ and removed on exit. The
 # forbidden-call text never appears in a tracked core source.
@@ -46,10 +46,12 @@ mkdir -p build
 negative_rand=build/core_purity_negative_rand.c
 negative_fputs=build/core_purity_negative_fputs.c
 negative_rename=build/core_purity_negative_rename.c
+negative_open=build/core_purity_negative_open.c
+negative_read=build/core_purity_negative_read.c
 negative_adapter=build/core_purity_negative_libretro.c
 cleanup() {
     rm -f "$negative_rand" "$negative_fputs" "$negative_rename" \
-          "$negative_adapter"
+          "$negative_open" "$negative_read" "$negative_adapter"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -77,6 +79,26 @@ cat > "$negative_rename" <<'EOF'
 int mb_core_purity_negative_rename(void)
 {
     return rename("a", "b");
+}
+EOF
+
+cat > "$negative_open" <<'EOF'
+#include <fcntl.h>
+
+int mb_core_purity_negative_open(void)
+{
+    return open("host-output", O_RDONLY);
+}
+EOF
+
+cat > "$negative_read" <<'EOF'
+#include <unistd.h>
+
+int mb_core_purity_negative_read(void)
+{
+    char byte;
+
+    return (int)read(0, &byte, 1u);
 }
 EOF
 
@@ -114,6 +136,19 @@ if tools/check-core-purity.sh "$negative_rename"; then
     fail "planted rename call was accepted"
 else
     pass "planted rename call rejected"
+fi
+
+# open/read prove the POSIX file-I/O family is enforced (WR-12).
+if tools/check-core-purity.sh "$negative_open"; then
+    fail "planted open call was accepted"
+else
+    pass "planted open call rejected"
+fi
+
+if tools/check-core-purity.sh "$negative_read"; then
+    fail "planted read call was accepted"
+else
+    pass "planted read call rejected"
 fi
 
 # The adapter-shaped copy proves src/libretro.c's scan is not a silent no-op.
