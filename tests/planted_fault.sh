@@ -66,6 +66,23 @@ if run_expect "clean witness" 0 build/planted_clean.json \
     fi
 fi
 
+# --- AUTO refuses a truncated full-shaped image as bad_size (CR-01). ---
+# Truncating the tracked full fixture keeps its header at 0x2100 while
+# dropping the exact retail size, so AUTO must refuse it before machine
+# construction instead of failing with no machine-readable document.
+dd if=fixtures/cart_layout_full.min of=build/auto_bad_size.min bs=1 \
+    count=300000 2>/dev/null
+if run_expect "auto full bad_size" 2 build/planted_auto_bad_size.json \
+        build/minibread --boot authored --cart build/auto_bad_size.min \
+        --cart-layout auto --json; then
+    if grep -q '"status": "refused"' build/planted_auto_bad_size.json &&
+            grep -q '"reason": "bad_size"' build/planted_auto_bad_size.json; then
+        pass "auto full bad_size (exit 2, refused bad_size)"
+    else
+        fail "auto full bad_size: document is not a bad_size refusal"
+    fi
+fi
+
 # --- Unsupported opcode: exit 3, fault with both opcode bytes. ---
 if run_expect "planted_unsupported" 3 build/planted_unsupported.json \
         build/minibread --json --cart fixtures/planted_unsupported.min; then

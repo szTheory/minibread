@@ -66,9 +66,11 @@ const char *mb_cart_load_result_name(mb_cart_load_result result);
  *   position lacks the discriminator.
  *
  * AUTO selects FULL only when a plausible header is at
- * MB_CART_HEADER_OFFSET and not at offset 0, and TRIMMED only in the mirror
- * case. On MB_CART_LOAD_OK, *out_layout (when non-NULL) is the resolved
- * layout; on any refusal it is MB_CART_LAYOUT_UNKNOWN.
+ * MB_CART_HEADER_OFFSET, not at offset 0, and the length is exactly
+ * MB_RETAIL_CART_SIZE; a plausible full header at any other length is
+ * BAD_SIZE. AUTO selects TRIMMED only in the mirror case. On
+ * MB_CART_LOAD_OK, *out_layout (when non-NULL) is the resolved layout; on any
+ * refusal it is MB_CART_LAYOUT_UNKNOWN.
  *
  * A plausible header is the declared eight-byte discriminator at header
  * offset MB_CART_HEADER_DISCRIMINATOR_OFFSET; the sequence is compared as
@@ -83,9 +85,10 @@ mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
  * win. AUTO resolves from the boot mode:
  *
  * - AUTHORED keeps the 04-01 authored-auto rule above.
- * - STOCK selects FULL only. A header only at offset 0 is MISSING_HEADER with
- *   an explicit-layout hint, because a stock run needs a full retail image;
- *   both plausible headers stay AMBIGUOUS_LAYOUT.
+ * - STOCK selects FULL only, with the exact retail size. A header only at
+ *   offset 0 is MISSING_HEADER with an explicit-layout hint, because a stock
+ *   run needs a full retail image; both plausible headers stay
+ *   AMBIGUOUS_LAYOUT. A full-shaped image of any other length is BAD_SIZE.
  * - FAST keeps the authored detection order so the local sweep can smoke both
  *   layouts.
  *

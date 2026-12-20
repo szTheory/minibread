@@ -21,6 +21,7 @@
 static uint8_t full_image[MB_RETAIL_CART_SIZE];
 static uint8_t oversize_image[MB_RETAIL_CART_SIZE + 1u];
 static uint8_t trimmed_image[MB_CART_SIZE];
+static uint8_t mid_size_image[300000];
 
 static const uint8_t nintendo[8] = {
     0x4Eu, 0x49u, 0x4Eu, 0x54u, 0x45u, 0x4Eu, 0x44u, 0x4Fu
@@ -316,6 +317,52 @@ static int test_full_size_requirement(void)
     return 0;
 }
 
+/*
+ * AUTO resolves FULL only for the exact retail size. A full-shaped image at
+ * the minimum header window, one byte above it, and a mid-size image must all
+ * be bad_size instead of reaching machine construction with no refusal.
+ */
+static int test_auto_full_size_requirement(void)
+{
+    uint8_t window[MB_CART_HEADER_OFFSET +
+                   MB_CART_HEADER_DISCRIMINATOR_OFFSET + 8u];
+    uint8_t above[sizeof(window) + 1u];
+    mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
+
+    memset(window, 0, sizeof(window));
+    plant_header(window, (size_t)MB_CART_HEADER_OFFSET);
+    TEST_ASSERT_TRUE(sizeof(window) < (size_t)MB_RETAIL_CART_SIZE);
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(window, sizeof(window), MB_CART_LAYOUT_AUTO,
+                            &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+
+    memset(above, 0, sizeof(above));
+    plant_header(above, (size_t)MB_CART_HEADER_OFFSET);
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(above, sizeof(above), MB_CART_LAYOUT_AUTO,
+                            &resolved));
+
+    memset(mid_size_image, 0, sizeof(mid_size_image));
+    plant_header(mid_size_image, (size_t)MB_CART_HEADER_OFFSET);
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(mid_size_image, sizeof(mid_size_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+
+    /* The boot-aware AUTO rule is the same for the authored and fast modes. */
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   mb_cart_validate_for_boot(mid_size_image,
+                                             sizeof(mid_size_image),
+                                             MB_CART_LAYOUT_AUTO,
+                                             MB_BOOT_FAST, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   mb_cart_validate_for_boot(mid_size_image,
+                                             sizeof(mid_size_image),
+                                             MB_CART_LAYOUT_AUTO,
+                                             MB_BOOT_AUTHORED, &resolved));
+    return 0;
+}
+
 /* Explicit trimmed also requires a length at or below the retail size. */
 static int test_trimmed_size_requirement(void)
 {
@@ -365,6 +412,7 @@ static int run_tests(void)
     failures += test_missing_header_unknown();
     failures += test_ambiguous_layout_unknown();
     failures += test_full_size_requirement();
+    failures += test_auto_full_size_requirement();
     failures += test_trimmed_size_requirement();
     failures += test_null_inputs();
 

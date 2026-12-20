@@ -124,6 +124,15 @@ mb_cart_load_result mb_cart_validate_for_boot(const uint8_t *data, size_t len,
             return MB_CART_LOAD_AMBIGUOUS_LAYOUT;
         }
         if (header_at_full != 0) {
+            /*
+             * AUTO selects FULL only for the exact retail size, matching the
+             * explicit FULL rule and the machine's construction contract. A
+             * truncated full-shaped image is refused as bad_size here instead
+             * of reaching mb_machine_init_cart with no refusal document.
+             */
+            if (len != (size_t)MB_RETAIL_CART_SIZE) {
+                return MB_CART_LOAD_BAD_SIZE;
+            }
             resolved = MB_CART_LAYOUT_FULL;
         } else if (header_at_zero != 0) {
             /*
