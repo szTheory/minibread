@@ -28,11 +28,16 @@ UNAME_S := $(shell uname -s)
 # Reproducible builds (REPRO=1): strip the build path, enforce the date
 # policy and disable link-time build IDs. Off by default so an ordinary build
 # keeps its source paths.
+#
+# Darwin note: dyld refuses to run or dlopen an executable or dylib without an
+# LC_UUID load command, so -Wl,-no_uuid cannot be used on macOS. ld64 derives
+# the UUID from the linked image, so two builds of the same source carry the
+# same UUID and stay byte-identical; the two-directory rehearsal proves it.
 REPRO ?= 0
 ifeq ($(REPRO),1)
 REPRO_CFLAGS = -ffile-prefix-map=$(CURDIR)=. -Wdate-time
 ifeq ($(UNAME_S),Darwin)
-REPRO_LDFLAGS = -Wl,-no_uuid
+REPRO_LDFLAGS =
 else
 REPRO_LDFLAGS = -Wl,--build-id=none
 endif
@@ -369,12 +374,84 @@ dist:
 	    epoch=$$(git log -1 --format=%ct "$(TAG)" 2>/dev/null || true); \
 	    if [ -n "$$epoch" ]; then export SOURCE_DATE_EPOCH="$$epoch"; fi; \
 	    git archive --format=tar --prefix=minibread-$(VERSION)/ "$(TAG)" > "$$tmp"; \
-	    gzip -9 -n "$$tmp"; \
+	    gzip -9 -n -f "$$tmp"; \
 	    rm -f "$$tmp"
+
+# --- Release rehearsal ----------------------------------------------------
+# The release bundle is built from the tagged source tarball and a dedicated
+# REPRO=1 build tree, so the shipped bytes are the deterministic bytes the
+# two-directory rehearsal compares. A bundle carries only the CLI, the static
+# library, the headers, the .pc file, the shared core and its matching .info:
+# never fixtures, BIOS, ROMs, saves or anything named bios*.
+DIST = dist
+UNAME_M := $(shell uname -m)
+ifeq ($(UNAME_S),Darwin)
+RELEASE_PLATFORM := macos-$(UNAME_M)
+else
+RELEASE_PLATFORM := linux-$(UNAME_M)
+endif
+RELEASE_BUILD = $(BUILD)/release
+
+# Both spellings run the same exact-artifact rehearsal. Release-only, not a
+# per-PR check.
+dist-check repro-check:
+	sh tests/test_tarball_build.sh
+
+release: dist
+	@test "$(REPRO)" = "1" || { \
+	    printf '%s\n' "error: make release requires REPRO=1" >&2; exit 1; }
+	@command -v zip >/dev/null 2>&1 || { \
+	    printf '%s\n' "error: zip is required for make release" >&2; exit 1; }
+	@$(MAKE) --no-print-directory BUILD=$(RELEASE_BUILD) REPRO=1 \
+	    $(RELEASE_BUILD)/minibread lib libretro $(RELEASE_BUILD)/minibread.pc
+	@set -eu; \
+	    export LC_ALL=C TZ=UTC; \
+	    umask 022; \
+	    mkdir -p "$(DIST)"; \
+	    stage="$(DIST)/stage"; \
+	    rm -rf "$$stage"; \
+	    mkdir -p "$$stage/minibread-$(VERSION)/bin" \
+	             "$$stage/minibread-$(VERSION)/lib/pkgconfig" \
+	             "$$stage/minibread-$(VERSION)/include/minibread"; \
+	    $(INSTALL) -m 755 "$(RELEASE_BUILD)/minibread" \
+	        "$$stage/minibread-$(VERSION)/bin/minibread"; \
+	    $(INSTALL) -m 644 "$(RELEASE_BUILD)/libminibread.a" \
+	        "$$stage/minibread-$(VERSION)/lib/libminibread.a"; \
+	    $(INSTALL) -m 644 include/minibread/*.h \
+	        "$$stage/minibread-$(VERSION)/include/minibread/"; \
+	    $(INSTALL) -m 644 "$(RELEASE_BUILD)/minibread.pc" \
+	        "$$stage/minibread-$(VERSION)/lib/pkgconfig/minibread.pc"; \
+	    COPYFILE_DISABLE=1 tar -czf "$(DIST)/minibread-$(VERSION)-bin.tar.gz" \
+	        -C "$$stage" "minibread-$(VERSION)"; \
+	    rm -rf "$$stage"; \
+	    rm -f "$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip"; \
+	    ( cd "$(RELEASE_BUILD)" && zip -X -q \
+	        "$(CURDIR)/$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip" \
+	        "$(notdir $(LIBRETRO_ARTIFACT))" "$(notdir $(LIBRETRO_INFO))" ); \
+	    cp "$(RELEASE_BUILD)/minibread_libretro.info" \
+	        "$(DIST)/minibread_libretro.info"; \
+	    if command -v sha256sum >/dev/null 2>&1; then hash=sha256sum; \
+	    else hash='shasum -a 256'; fi; \
+	    ( cd "$(DIST)" && $$hash "minibread-$(VERSION).tar.gz" \
+	        "minibread-$(VERSION)-bin.tar.gz" \
+	        "minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip" \
+	        minibread_libretro.info > SHA256SUMS ); \
+	    ld_desc=$$(ld --version 2>/dev/null | head -n 1); \
+	    if [ -z "$$ld_desc" ]; then ld_desc=$$(ld -v 2>&1 | head -n 1); fi; \
+	    { \
+	        printf 'VERSION: %s\n' "$(VERSION)"; \
+	        printf 'SOURCE_COMMIT: %s\n' "$$(git rev-parse HEAD)"; \
+	        printf 'SOURCE_DATE_EPOCH: %s\n' \
+	            "$$(git log -1 --format=%ct "$(TAG)")"; \
+	        printf 'HOST: %s\n' "$$(uname -srm)"; \
+	        printf 'CC: %s\n' "$$($(CC) --version 2>/dev/null | head -n 1)"; \
+	        printf 'MAKE: %s\n' "$$(make --version 2>/dev/null | head -n 1)"; \
+	        printf 'LD: %s\n' "$$ld_desc"; \
+	    } > "$(DIST)/MANIFEST"
 
 clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check libretro test-libretro lib install install-core \
-        uninstall dist clean
+        uninstall dist dist-check repro-check release clean
