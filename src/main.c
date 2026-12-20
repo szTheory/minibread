@@ -41,7 +41,8 @@ static void usage(FILE *out, const char *program)
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
-    fprintf(out, "  --input PATH    replay a frame-to-button input script\n");
+    fprintf(out, "  --input PATH    replay a frame-to-button input script "
+                 "(requires --frames)\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a "
                  "P6 PPM (requires --frames)\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
@@ -566,6 +567,16 @@ int main(int argc, char **argv)
      */
     if (frame_out_path != NULL && !frames_limited) {
         fprintf(stderr, "error: --frame-out requires --frames\n");
+        return MB_EXIT_USAGE;
+    }
+
+    /*
+     * --input needs a frame timeline: frame ticks, and therefore every event
+     * after frame 0, run only for a frame-limited run. Require --frames so a
+     * script is never parsed and then silently ignored.
+     */
+    if (input_path != NULL && !frames_limited) {
+        fprintf(stderr, "error: --input requires --frames\n");
         return MB_EXIT_USAGE;
     }
 

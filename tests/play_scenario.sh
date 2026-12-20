@@ -173,6 +173,13 @@ if run_expect "frame-out without frames" 2 build/play_no_frames.json \
     fi
 fi
 
+# --- --input without --frames is a usage error, not an ignored script. ---
+if run_expect "input without frames" 2 build/play_no_frames_input.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --json; then
+    pass "input without frames rejected (exit 2)"
+fi
+
 # --- Malformed save: exit 2 and the file is byte-identical afterwards. ---
 before=$(cksum fixtures/malformed_save.bin)
 if run_expect "malformed save" 2 build/play_malformed_save.json \

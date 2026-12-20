@@ -29,7 +29,8 @@ build/minibread [--bios PATH] [--cart PATH] [--cycles N] [--frames N]
   `--frames` is set without `--cycles`, the budget is derived from the frame
   limit (with one frame of headroom) so a long frame run is not cut short.
 - `--frames N` stops after N declared frames as a success stop.
-- `--input PATH` replays a frame-to-button input script.
+- `--input PATH` replays a frame-to-button input script (requires `--frames`,
+  because frame ticks drive the script).
 - `--save PATH` loads the EEPROM payload before reset and stores it after a
   passing run. The path is always explicit; MiniBread never writes a save
   beside the cartridge or into a derived directory.
