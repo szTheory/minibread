@@ -19,10 +19,11 @@ order.
 
 The mapping file is `$MINIBREAD_SWEEP_MAP`, defaulting to
 `.local/sweep-map.txt`. It is the only place a filename is written, it is
-rewritten on every run, and it is never tracked. The per-image JSON
-documents are written beside it, in `${MINIBREAD_SWEEP_MAP%/*}`, so a
-fixture map under `build/sweep-fixture/` writes
-`build/sweep-fixture/img-NN.json`.
+rewritten on every non-empty run, and it is never tracked. An empty or
+missing corpus exits before truncation, so a mapping from an earlier run is
+left in place. The per-image JSON documents are written beside it, in
+`${MINIBREAD_SWEEP_MAP%/*}`, so a fixture map under `build/sweep-fixture/`
+writes `build/sweep-fixture/img-NN.json`.
 
 The output carries no hash, path, filename or title. Each image produces
 one opaque line:
