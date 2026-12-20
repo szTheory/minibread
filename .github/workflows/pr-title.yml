@@ -1,0 +1,28 @@
+name: PR title
+
+# Squash-merge uses the PR title as the commit subject, so the title is the
+# release contract. Inline check (no third-party action) keeps startup cheap.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional:
+    name: Conventional title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|chore|refactor|test|perf|build|ci|revert)(\([a-zA-Z0-9._/-]+\))?!?: .+'
+          if ! printf '%s' "$TITLE" | grep -Eq "$pattern"; then
+            echo "PR title must be a Conventional Commit, e.g. 'feat(03): ...' or 'fix: ...'." >&2
+            echo "Title: $TITLE" >&2
+            exit 1
+          fi
+          echo "Conventional title: $TITLE"

@@ -1,0 +1,126 @@
+name: Release
+
+# Tag-driven. Pushing vX.Y.Z runs the exact-tag gate, the two-directory
+# reproducibility rehearsal, and then publishes a verified GitHub Release.
+# Re-runs are safe: an existing release for the tag is refused rather than
+# overwritten; delete a draft and re-run to recover.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate exact tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils file zip
+      - name: Verify the tag matches VERSION
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: test "v$(cat VERSION)" = "$TAG"
+      - name: Run the single gate on the tagged commit
+        run: tools/check.sh
+
+  package:
+    name: Exact-artifact rehearsal
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils file zip
+      - name: R5 exact-artifact rehearsal
+        # make REPRO=1 release + two differently named unpack/build/cmp trees +
+        # the unpacked-tree gate + the Linux ubuntu:24.04 rehearsal.
+        run: sh tests/test_tarball_build.sh
+      - name: Upload release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-assets
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+            dist/MANIFEST
+            dist/minibread_libretro.info
+
+  publish:
+    name: Publish GitHub Release
+    needs: [gate, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - name: Create draft release from curated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A release for $TAG already exists; refusing to overwrite." >&2
+            echo "Delete the draft and re-run the workflow to recover." >&2
+            exit 1
+          fi
+          notes="docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            echo "Missing curated release notes: $notes" >&2
+            exit 1
+          fi
+          gh release create "$TAG" \
+            --draft \
+            --verify-tag \
+            --title "MiniBread $TAG" \
+            --notes-file "$notes" \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/MANIFEST \
+            dist/minibread_libretro.info
+      - name: Publish (undraft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: gh release edit "$TAG" --draft=false

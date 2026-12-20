@@ -1,15 +1,19 @@
 # MiniBread
 
+[![CI](https://github.com/szTheory/minibread/actions/workflows/ci.yml/badge.svg)](https://github.com/szTheory/minibread/actions/workflows/ci.yml)
+[![Release](https://github.com/szTheory/minibread/actions/workflows/release.yml/badge.svg)](https://github.com/szTheory/minibread/actions/workflows/release.yml)
+
 MiniBread is an original portable C emulator project for the Nintendo
-Pokémon Mini. The current milestone is the Phase 2 authored-playable preview:
-one original cartridge scene renders a known 96x64 frame, changes it through
-scripted input, plays a bounded non-silent tone, and writes and reads an
-EEPROM value that survives a fresh process.
+Pokémon Mini. **v0.1.0 — Authored Playable Preview** ships an authored reset
+witness, a visible 96×64 tile scene driven by scripted input, a bounded
+non-silent tone, EEPROM persistence across a fresh process, a libretro core and
+an installed libfuturo consumer.
 
 Build with `make`. Run the unit, integration and planted-fault suites with
 `make check` and `make planted-fault-check`, the runner-level scenario with
 `make play-scenario`, or everything, including the public-tree and
-core-purity gates, with `tools/check.sh` from a full Git checkout.
+core-purity gates, with `tools/check.sh` from a full Git checkout. Releases are
+cut with `tools/cut-release.sh`; see [RELEASING.md](RELEASING.md).
 
 ## Runner
 
