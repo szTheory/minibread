@@ -151,6 +151,29 @@ static int test_cartridge_vector(void)
     return 0;
 }
 
+/*
+ * The authored machine still maps exactly the 256-byte cartridge window, so
+ * 0x2200 remains unmapped and the strict preview policy stays in force.
+ */
+static int test_authored_cartridge_window(void)
+{
+    mb_machine m;
+    uint8_t value = 0xABu;
+
+    prepare(&m);
+    TEST_ASSERT_TRUE(m.bus.cart_writes_fault);
+    TEST_ASSERT_TRUE(!m.bus.open_bus_zero);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_read8(&m.bus, MB_CART_BASE + MB_CART_SIZE - 1u,
+                                &value));
+    TEST_ASSERT_EQ(0u, value);
+    value = 0xABu;
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_read8(&m.bus, 0x2200u, &value));
+    TEST_ASSERT_EQ(0xABu, value);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -161,6 +184,7 @@ static int run_tests(void)
     failures += test_reset_clears_previous_state();
     failures += test_reset_faults_when_vector_unreadable();
     failures += test_cartridge_vector();
+    failures += test_authored_cartridge_window();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: reset suite had %d failing case(s)\n", failures);

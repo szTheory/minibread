@@ -343,6 +343,40 @@ static int test_refusal_document(void)
     return 0;
 }
 
+/*
+ * The v0.1 authored path is pinned independently of the retail path: the
+ * fixture still matches its C mirror, the clean witness reaches 0xA5 in 44
+ * cycles, and the machine reports the authored policy with zero retail
+ * counters.
+ */
+static int test_authored_witness_unchanged(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    size_t cart_len = 0u;
+    mb_machine m;
+
+    if (load_file(MB_WITNESS_FIXTURE, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (compare_bytes("authored witness binary vs C mirror",
+                      mb_fixture_reset_witness,
+                      mb_fixture_reset_witness_size, cart, cart_len) != 0) {
+        return 1;
+    }
+    if (run_witness(&m, bios, cart) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, m.fault.reason);
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
+    TEST_ASSERT_EQ(44, m.cpu.cycles);
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_TRIMMED, m.cart_layout);
+    TEST_ASSERT_TRUE(m.bus.cart_writes_fault);
+    TEST_ASSERT_EQ(0u, m.bus.cart_writes);
+    TEST_ASSERT_EQ(0u, m.unmodeled_reads);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -353,6 +387,7 @@ static int run_tests(void)
     failures += test_independent_instances();
     failures += test_trimmed_layout_report();
     failures += test_refusal_document();
+    failures += test_authored_witness_unchanged();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",
