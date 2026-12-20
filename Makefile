@@ -71,16 +71,16 @@ CPPFLAGS = -Iinclude -DMB_VERSION=\"$(VERSION)\"
 
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
-CORE_SOURCES = src/bus.c src/cart.c src/cpu.c src/machine.c src/display.c \
-               src/input.c src/audio.c src/eeprom.c src/save.c src/report.c \
-               src/main.c
+CORE_SOURCES = src/bus.c src/boot.c src/cart.c src/cpu.c src/machine.c \
+               src/display.c src/input.c src/audio.c src/eeprom.c src/save.c \
+               src/report.c src/main.c
 
 # Every target that links machine.o also links display.o, input.o, audio.o and
 # eeprom.o. Keeping one shared list means a new machine-linking target cannot
 # silently omit a device the machine references.
-CORE_OBJS = $(BUILD)/bus.o $(BUILD)/cart.o $(BUILD)/cpu.o $(BUILD)/machine.o \
-            $(BUILD)/display.o $(BUILD)/input.o $(BUILD)/audio.o \
-            $(BUILD)/eeprom.o
+CORE_OBJS = $(BUILD)/bus.o $(BUILD)/boot.o $(BUILD)/cart.o $(BUILD)/cpu.o \
+            $(BUILD)/machine.o $(BUILD)/display.o $(BUILD)/input.o \
+            $(BUILD)/audio.o $(BUILD)/eeprom.o
 
 # PIC objects for the shared libretro core: the same CORE_OBJS plus the adapter
 # and the embedded synthetic BIOS. Never main.o, report.o or save.o.
@@ -105,7 +105,7 @@ LIBRETRO_INFO = $(BUILD)/minibread_libretro.info
 
 all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_cpu $(BUILD)/test_bus $(BUILD)/test_loader \
-     $(BUILD)/test_report \
+     $(BUILD)/test_boot $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
      $(BUILD)/test_runner $(BUILD)/test_scenario
@@ -116,14 +116,18 @@ $(BUILD):
 $(BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/bus.c -o $@
 
+# boot.c is pure boot-mode and identity logic: no host I/O, so it is core.
+$(BUILD)/boot.o: src/boot.c include/minibread/boot.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/boot.c -o $@
+
 # cart.c is pure layout detection: no host I/O, so it is part of the core.
-$(BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cart.c -o $@
 
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cpu.c -o $@
 
-$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/machine.c -o $@
 
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -143,10 +147,10 @@ $(BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/pro
 $(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/save.c -o $@
 
-$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/report.c -o $@
 
-$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
@@ -165,13 +169,16 @@ $(PIC_BUILD):
 $(PIC_BUILD)/bus.o: src/bus.c include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/bus.c -o $@
 
-$(PIC_BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/boot.o: src/boot.c include/minibread/boot.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/boot.c -o $@
+
+$(PIC_BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cart.c -o $@
 
 $(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cpu.c -o $@
 
-$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/machine.c -o $@
 
 $(PIC_BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
@@ -239,8 +246,11 @@ $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/repor
 $(BUILD)/test_bus.o: tests/test_bus.c tests/test.h include/minibread/bus.h include/minibread/machine.h include/minibread/cart.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_bus.c -o $@
 
-$(BUILD)/test_loader.o: tests/test_loader.c tests/test.h include/minibread/cart.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_loader.o: tests/test_loader.c tests/test.h include/minibread/cart.h include/minibread/boot.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_loader.c -o $@
+
+$(BUILD)/test_boot.o: tests/test_boot.c tests/test.h include/minibread/boot.h include/minibread/cart.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_boot.c -o $@
 
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_faults.c -o $@
@@ -295,6 +305,10 @@ $(BUILD)/test_bus: $(CORE_OBJS) $(BUILD)/test_bus.o
 $(BUILD)/test_loader: $(CORE_OBJS) $(BUILD)/test_loader.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_boot: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                    $(BUILD)/test_boot.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -328,8 +342,8 @@ test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_bus $(BUILD)/test_loader $(BUILD)/test_report \
-           $(BUILD)/test_display \
+           $(BUILD)/test_bus $(BUILD)/test_loader $(BUILD)/test_boot \
+           $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save
 	./$(BUILD)/test_tracer
@@ -337,6 +351,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_loader
+	./$(BUILD)/test_boot
 	./$(BUILD)/test_report
 	./$(BUILD)/test_display
 	./$(BUILD)/test_input

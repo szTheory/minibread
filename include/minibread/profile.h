@@ -48,6 +48,21 @@
 #define MB_BIOS_ENTRY 0x0010u
 #define MB_CART_VECTOR_ADDR 0x2102u
 
+/*
+ * Declared fast-boot state (D-08). Fast boot is a labelled diagnostic that
+ * enters the cartridge at MB_CART_VECTOR_ADDR with this post-BIOS register
+ * and register-window state. Every value is a declared profile value, not a
+ * hardware-verified description of any retail system.
+ */
+#define MB_FAST_BOOT_SP 0x2000u
+#define MB_FAST_BOOT_B 0xFFu
+#define MB_FAST_BOOT_A 0xFFu
+#define MB_FAST_BOOT_BR 0x00u
+#define MB_FAST_BOOT_HL 0x0000u
+#define MB_FAST_BOOT_SC 0xC0u
+#define MB_FAST_BOOT_PRC_MODE 0x00u
+#define MB_FAST_BOOT_PRC_RATE 0x07u
+
 /* Declared cartridge marker. The bus latches a write to this address. */
 #define MB_CART_MARKER_ADDR 0x21FFu
 #define MB_CART_MARKER_VALUE 0xA5u

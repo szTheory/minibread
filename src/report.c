@@ -55,6 +55,7 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "status: %s\n", mb_report_status_name(m));
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
     fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
+    fprintf(out, "boot_mode: %s\n", mb_boot_mode_name(m->boot_mode));
     fprintf(out, "cart: writes=%" PRIu64 " write_policy=%s\n",
             m->bus.cart_writes,
             m->bus.cart_writes_fault ? "fault" : "ignore");
@@ -130,6 +131,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
             mb_report_reason_name(f->reason));
     fprintf(out, "  \"cart_layout\": \"%s\",\n",
             mb_cart_layout_name(m->cart_layout));
+    fprintf(out, "  \"boot_mode\": \"%s\",\n",
+            mb_boot_mode_name(m->boot_mode));
     fprintf(out,
             "  \"cart\": {\"writes\": %" PRIu64 ", "
             "\"write_policy\": \"%s\"},\n",
@@ -213,12 +216,13 @@ void mb_report_json(const mb_machine *m, FILE *out)
 }
 
 void mb_report_refusal_json(mb_cart_load_result result,
-                            mb_cart_layout requested, FILE *out)
+                            mb_cart_layout requested, mb_boot_mode boot_mode,
+                            FILE *out)
 {
     /*
      * Every value is a fixed string. The requested layout name is reported
-     * because no detection ran; the boot_mode placeholder stays "authored"
-     * until plan 04-04 adds the real field.
+     * because no detection ran; the boot mode is the one the caller asked
+     * for, never a placeholder.
      */
     fprintf(out, "{\n");
     fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
@@ -227,6 +231,7 @@ void mb_report_refusal_json(mb_cart_load_result result,
             mb_cart_load_result_name(result));
     fprintf(out, "  \"cart_layout\": \"%s\",\n",
             mb_cart_layout_name(requested));
-    fprintf(out, "  \"boot_mode\": \"authored\"\n");
+    fprintf(out, "  \"boot_mode\": \"%s\"\n",
+            mb_boot_mode_name(boot_mode));
     fprintf(out, "}\n");
 }

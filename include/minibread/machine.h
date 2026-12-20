@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "profile.h"
+#include "boot.h"
 #include "bus.h"
 #include "cart.h"
 #include "cpu.h"
@@ -32,6 +33,8 @@ typedef struct {
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;
+    /* Explicit boot mode (D-08); always reported and never inferred. */
+    mb_boot_mode boot_mode;
     /* Resolved by the loader and reported as cart_layout; never inferred. */
     mb_cart_layout cart_layout;
     /*
@@ -89,6 +92,18 @@ bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
  * cycles only; the core never reads a host clock.
  */
 void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
+
+/* Set the explicit boot mode reported by the machine. */
+void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode);
+
+/*
+ * Fast boot (D-08): the labelled diagnostic exception. Clear RAM, load the
+ * declared post-BIOS register state from the profile constants, set the two
+ * PRC register bytes, and enter the cartridge at MB_CART_VECTOR_ADDR. It
+ * never reads the reset vector and records no BIOS identity. The EEPROM array
+ * is preserved exactly as reset preserves it.
+ */
+void mb_machine_fast_boot(mb_machine *m);
 
 /*
  * Read the reset vector and load the CPU reset state. If the vector is

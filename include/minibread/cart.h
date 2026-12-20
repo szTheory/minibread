@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "boot.h"
+
 /*
  * Declared cartridge layout (D-07).
  *
@@ -75,6 +77,24 @@ const char *mb_cart_load_result_name(mb_cart_load_result result);
 mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
                                      mb_cart_layout requested,
                                      mb_cart_layout *out_layout);
+
+/*
+ * Boot-aware validation (D-08). The explicit FULL and TRIMMED modes always
+ * win. AUTO resolves from the boot mode:
+ *
+ * - AUTHORED keeps the 04-01 authored-auto rule above.
+ * - STOCK selects FULL only. A header only at offset 0 is MISSING_HEADER with
+ *   an explicit-layout hint, because a stock run needs a full retail image;
+ *   both plausible headers stay AMBIGUOUS_LAYOUT.
+ * - FAST keeps the authored detection order so the local sweep can smoke both
+ *   layouts.
+ *
+ * mb_cart_validate is the AUTHORED wrapper for the 04-01/04-03 callers.
+ */
+mb_cart_load_result mb_cart_validate_for_boot(const uint8_t *data, size_t len,
+                                              mb_cart_layout requested,
+                                              mb_boot_mode boot_mode,
+                                              mb_cart_layout *out_layout);
 
 /*
  * Layout-only wrapper for the plan 04-01 callers. Returns the resolved

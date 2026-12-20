@@ -30,8 +30,12 @@
  * the top-level "unmodeled_reads" counter, and a refusal document for a
  * cartridge the loader rejects before any guest cycle: a fixed "status" of
  * refused, a fixed "reason" from the closed loader set, the requested layout
- * and a "boot_mode" placeholder. The refusal document carries no path,
+ * and the actual requested "boot_mode". The refusal document carries no path,
  * filename or input-derived string.
+ *
+ * Schema 3 adds the top-level "boot_mode" string ("authored", "stock" or
+ * "fast") immediately after "cart_layout". The mode is always reported and
+ * never used to change pass/fail.
  */
 #define MB_JSON_SCHEMA_VERSION 3
 
@@ -60,10 +64,11 @@ void mb_report_json(const mb_machine *m, FILE *out);
 /*
  * Fixed-schema refusal document for an image refused before any guest cycle.
  * It carries schema 3, "status": "refused", the fixed reason string, the
- * requested layout name and a "boot_mode" placeholder of "authored" until
- * plan 04-04 adds the real field. It emits no path, filename or hash.
+ * requested layout name and the actual requested boot mode. It emits no path,
+ * filename or hash.
  */
 void mb_report_refusal_json(mb_cart_load_result result,
-                            mb_cart_layout requested, FILE *out);
+                            mb_cart_layout requested, mb_boot_mode boot_mode,
+                            FILE *out);
 
 #endif /* MB_REPORT_H */

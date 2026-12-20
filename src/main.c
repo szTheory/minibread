@@ -6,6 +6,7 @@
 
 #include "minibread/machine.h"
 #include "minibread/audio.h"
+#include "minibread/boot.h"
 #include "minibread/cart.h"
 #include "minibread/input.h"
 #include "minibread/profile.h"
@@ -39,13 +40,14 @@ static uint8_t cart_image[MB_CART_MAX_SIZE];
 static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
-                 "[--cycles N] [--frames N] [--input PATH] [--frame-out PATH] "
-                 "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
-                 "[--version] [--help]\n",
+                 "[--boot MODE] [--cycles N] [--frames N] [--input PATH] "
+                 "[--frame-out PATH] [--audio-out PATH] [--save PATH] "
+                 "[--rtc SECONDS] [--json] [--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
     fprintf(out, "  --cart-layout MODE  auto (default), full or trimmed\n");
+    fprintf(out, "  --boot MODE     authored (default), stock or fast\n");
     fprintf(out, "  --cycles N      cycle budget (default %u, or derived "
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
@@ -475,6 +477,7 @@ int main(int argc, char **argv)
     bool have_cycles = false;
     bool have_rtc = false;
     bool json_output = false;
+    mb_boot_mode boot_mode = MB_BOOT_AUTHORED;
     mb_cart_layout cart_layout_request = MB_CART_LAYOUT_AUTO;
     mb_cart_layout cart_layout = MB_CART_LAYOUT_UNKNOWN;
     uint8_t bios[MB_BIOS_SIZE];
@@ -506,6 +509,24 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             cart_path = argv[++i];
+        } else if (strcmp(arg, "--boot") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --boot requires a mode\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "authored") == 0) {
+                boot_mode = MB_BOOT_AUTHORED;
+            } else if (strcmp(text, "stock") == 0) {
+                boot_mode = MB_BOOT_STOCK;
+            } else if (strcmp(text, "fast") == 0) {
+                boot_mode = MB_BOOT_FAST;
+            } else {
+                fprintf(stderr, "error: invalid --boot value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
         } else if (strcmp(arg, "--cart-layout") == 0) {
             const char *text;
 
@@ -712,8 +733,9 @@ int main(int argc, char **argv)
                             &cart_len);
 
         if (cart_result == MB_CART_LOAD_OK) {
-            cart_result = mb_cart_validate(cart_image, cart_len,
-                                           cart_layout_request, &cart_layout);
+            cart_result = mb_cart_validate_for_boot(cart_image, cart_len,
+                                                    cart_layout_request,
+                                                    boot_mode, &cart_layout);
             if (cart_result != MB_CART_LOAD_OK && !json_output) {
                 fprintf(stderr, "error: cartridge %s: %s\n", cart_path,
                         mb_cart_load_result_name(cart_result));
@@ -722,7 +744,7 @@ int main(int argc, char **argv)
         if (cart_result != MB_CART_LOAD_OK) {
             if (json_output) {
                 mb_report_refusal_json(cart_result, cart_layout_request,
-                                       stdout);
+                                       boot_mode, stdout);
             }
             return MB_EXIT_USAGE;
         }
@@ -733,6 +755,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "error: cannot construct the machine\n");
         return MB_EXIT_USAGE;
     }
+    mb_machine_set_boot_mode(&machine, boot_mode);
 
     /*
      * Bind the audio buffer after construction and before reset. Reset clears
@@ -782,7 +805,16 @@ int main(int argc, char **argv)
     if (have_rtc) {
         mb_machine_set_rtc(&machine, rtc_seconds);
     }
-    mb_machine_reset(&machine);
+    /*
+     * Fast boot is the labelled diagnostic exception: it enters the cartridge
+     * at the declared vector with the post-BIOS state and never reads the
+     * reset vector. Authored and stock boot use the reset path.
+     */
+    if (boot_mode == MB_BOOT_FAST) {
+        mb_machine_fast_boot(&machine);
+    } else {
+        mb_machine_reset(&machine);
+    }
 
     machine.budget = budget;
     /*

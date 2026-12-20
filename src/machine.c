@@ -254,6 +254,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
 
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
+    m->boot_mode = MB_BOOT_AUTHORED;
     m->cart_layout = layout;
     return true;
 }
@@ -273,6 +274,58 @@ bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
 void mb_machine_set_rtc(mb_machine *m, uint32_t seconds)
 {
     m->rtc_seconds = seconds & 0xFFFFFFu;
+}
+
+void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode)
+{
+    m->boot_mode = mode;
+}
+
+void mb_machine_fast_boot(mb_machine *m)
+{
+    /*
+     * Declared post-BIOS state (D-08). This is a labelled diagnostic: it
+     * never reads the reset vector, never records a BIOS identity and never
+     * claims a stock boot. The RTC start injected before the call survives,
+     * exactly as it survives mb_machine_reset.
+     */
+    mb_cpu_reset(&m->cpu, MB_CART_VECTOR_ADDR);
+    m->cpu.a = (uint8_t)MB_FAST_BOOT_A;
+    m->cpu.b = (uint8_t)MB_FAST_BOOT_B;
+    m->cpu.l = (uint8_t)(MB_FAST_BOOT_HL & 0xFFu);
+    m->cpu.h = (uint8_t)((MB_FAST_BOOT_HL >> 8) & 0xFFu);
+    m->cpu.sp = (uint16_t)MB_FAST_BOOT_SP;
+    m->cpu.br = (uint8_t)MB_FAST_BOOT_BR;
+    m->cpu.sc = (uint8_t)MB_FAST_BOOT_SC;
+    m->cpu.nb = 0u;
+    m->cpu.cb = 0u;
+
+    memset(m->ram, 0, sizeof(m->ram));
+    m->regs[(size_t)(MB_PRC_MODE_ADDR - MB_REG_BASE)] =
+        (uint8_t)MB_FAST_BOOT_PRC_MODE;
+    m->regs[(size_t)(MB_PRC_RATE_ADDR - MB_REG_BASE)] =
+        (uint8_t)MB_FAST_BOOT_PRC_RATE;
+
+    mb_display_init(&m->display);
+    mb_audio_reset(&m->audio);
+    mb_eeprom_reset(&m->eeprom);
+    mb_input_reset(&m->input);
+    mb_input_apply(&m->input, 0u);
+    mb_input_latch(&m->input);
+
+    memset(&m->fault, 0, sizeof(m->fault));
+    m->instr_pc = MB_CART_VECTOR_ADDR;
+    m->bus.marker_written = false;
+    m->bus.marker_value = 0u;
+    m->bus.cart_writes = 0u;
+    m->unmodeled_reads = 0u;
+
+    m->frame_index = 0u;
+    m->next_frame_cycle = 0u;
+    m->frame_limit = 0u;
+    m->frames_limited = false;
+    m->next_rtc_cycle = (uint64_t)MB_CYCLES_PER_SECOND;
+    m->rtc_enabled = true;
 }
 
 void mb_machine_reset(mb_machine *m)

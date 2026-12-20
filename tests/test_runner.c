@@ -327,7 +327,8 @@ static int test_refusal_document(void)
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
-    mb_report_refusal_json(MB_CART_LOAD_TOO_SMALL, MB_CART_LAYOUT_AUTO, file);
+    mb_report_refusal_json(MB_CART_LOAD_TOO_SMALL, MB_CART_LAYOUT_AUTO,
+                           MB_BOOT_AUTHORED, file);
     if (read_document(file, json, sizeof(json)) != 0) {
         fclose(file);
         fprintf(stderr, "FAIL: cannot read refusal document\n");

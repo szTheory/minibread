@@ -74,9 +74,10 @@ const char *mb_cart_load_result_name(mb_cart_load_result result)
     return "unknown";
 }
 
-mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
-                                     mb_cart_layout requested,
-                                     mb_cart_layout *out_layout)
+mb_cart_load_result mb_cart_validate_for_boot(const uint8_t *data, size_t len,
+                                              mb_cart_layout requested,
+                                              mb_boot_mode boot_mode,
+                                              mb_cart_layout *out_layout)
 {
     mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
     int header_at_zero;
@@ -118,13 +119,21 @@ mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
         resolved = MB_CART_LAYOUT_TRIMMED;
         break;
     case MB_CART_LAYOUT_AUTO:
-        /* Ambiguity is refused, never guessed. */
+        /* Ambiguity is refused, never guessed, in every boot mode. */
         if (header_at_full != 0 && header_at_zero != 0) {
             return MB_CART_LOAD_AMBIGUOUS_LAYOUT;
         }
         if (header_at_full != 0) {
             resolved = MB_CART_LAYOUT_FULL;
         } else if (header_at_zero != 0) {
+            /*
+             * A stock run needs a full retail image. The header-at-zero case
+             * is refused with an explicit-layout hint: the caller may pass
+             * --cart-layout trimmed or use the authored/fast modes.
+             */
+            if (boot_mode == MB_BOOT_STOCK) {
+                return MB_CART_LOAD_MISSING_HEADER;
+            }
             resolved = MB_CART_LAYOUT_TRIMMED;
         } else {
             return MB_CART_LOAD_MISSING_HEADER;
@@ -139,6 +148,14 @@ mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
         *out_layout = resolved;
     }
     return MB_CART_LOAD_OK;
+}
+
+mb_cart_load_result mb_cart_validate(const uint8_t *data, size_t len,
+                                     mb_cart_layout requested,
+                                     mb_cart_layout *out_layout)
+{
+    return mb_cart_validate_for_boot(data, len, requested, MB_BOOT_AUTHORED,
+                                     out_layout);
 }
 
 mb_cart_layout mb_cart_detect_layout(const uint8_t *data, size_t len,

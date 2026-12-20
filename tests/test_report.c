@@ -174,6 +174,7 @@ static int assert_common(const char *json, const char *expect_status)
 {
     char status[32];
     char cart_layout[32];
+    char boot_mode[32];
     char opcode_hex[64];
     long long schema = -1;
     long long cycles = -1;
@@ -202,6 +203,12 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_EQ(0, json_string(json, "cart_layout", cart_layout,
                                   sizeof(cart_layout)));
     TEST_ASSERT_TRUE(cart_layout[0] != '\0');
+    /* Schema 3: every document states the explicit boot mode. */
+    TEST_ASSERT_EQ(0, json_string(json, "boot_mode", boot_mode,
+                                  sizeof(boot_mode)));
+    TEST_ASSERT_TRUE(strcmp(boot_mode, "authored") == 0 ||
+                     strcmp(boot_mode, "stock") == 0 ||
+                     strcmp(boot_mode, "fast") == 0);
     /* Schema 3: the cart object carries writes and the write policy. */
     TEST_ASSERT_TRUE(find_key(json, "cart") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"cart\": {\"writes\":") != NULL);
@@ -583,6 +590,62 @@ static int constructed_layout(void)
     return 0;
 }
 
+/*
+ * Every boot mode is reported with its exact fixed string. A fast machine
+ * carries "boot_mode": "fast" and never a stock identity.
+ */
+static int constructed_boot_modes(void)
+{
+    static const mb_boot_mode modes[3] = {
+        MB_BOOT_AUTHORED, MB_BOOT_STOCK, MB_BOOT_FAST
+    };
+    size_t index;
+
+    for (index = 0u; index < 3u; index++) {
+        mb_machine m;
+        FILE *file;
+        char json[4096];
+        char name[32];
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+        m.boot_mode = modes[index];
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read boot-mode document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_EQ(0, json_string(json, "boot_mode", name, sizeof(name)));
+        TEST_ASSERT_TRUE(strcmp(name, mb_boot_mode_name(modes[index])) == 0);
+    }
+
+    {
+        mb_machine m;
+        FILE *file;
+        char json[4096];
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+        m.boot_mode = MB_BOOT_FAST;
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read fast boot document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"boot_mode\": \"fast\"") != NULL);
+    }
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -628,6 +691,7 @@ int main(int argc, char **argv)
         failures += constructed_unsupported();
         failures += constructed_illegal();
         failures += constructed_layout();
+        failures += constructed_boot_modes();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;
