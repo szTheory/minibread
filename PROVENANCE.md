@@ -78,6 +78,14 @@ retail cartridge image or owner save. `fixtures/reset_witness_bytes.c` and
 `fixtures/play_scene_bytes.c` are byte-for-byte mirrors of the tracked
 binaries. `fixtures/reset_witness.asm` and `fixtures/play_scene.asm` are the
 reviewed documentation of record for every byte, address, mnemonic and cycle.
-The four `fixtures/planted_*.min` images are `play_scene.min` with exactly one
-documented subsystem byte changed, and `fixtures/malformed_save.bin` is an
-original bad-magic container used to prove bounded refusal.
+There are nine `fixtures/planted_*.min` images. Four are 1024-byte variants of
+`play_scene.min` (`planted_audio`, `planted_display`, `planted_eeprom`,
+`planted_input`) and five are 256-byte variants of `reset_witness.min`
+(`planted_budget`, `planted_illegal_access`, `planted_marker_masked`,
+`planted_unsupported`, `planted_wrong_marker`). Each variant changes only the
+bytes described in its `.asm` documentation of record, and every other byte
+matches its base image. For example, `planted_display.min` changes two bytes:
+it zeroes the eight tile-2 bytes based at cartridge offset 0x310, and only the
+two nonzero bytes at offsets 0x310 and 0x311 differ from `play_scene.min`.
+`fixtures/malformed_save.bin` is an original bad-magic container used to
+prove bounded refusal.
