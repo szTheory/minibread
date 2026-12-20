@@ -389,6 +389,31 @@ else
     pass "core archive carries only the shared core and its .info"
 fi
 
+# Both published binary artifacts are copies of the software, so the MIT
+# license notice must travel with them (WR-06).
+if tar -tzf "$BIN_TAR" | grep -Eq '(^|/)LICENSE$'; then
+    pass "binary bundle carries LICENSE"
+else
+    fail "binary bundle is missing LICENSE"
+fi
+if tar -xzOf "$BIN_TAR" "minibread-$VERSION/LICENSE" 2>/dev/null |
+        grep -q 'Permission is hereby granted'; then
+    pass "binary bundle LICENSE carries the MIT grant"
+else
+    fail "binary bundle LICENSE is missing the MIT grant"
+fi
+if unzip -l "$CORE_ZIP" | grep -Eq '(^| )LICENSE$'; then
+    pass "core archive carries LICENSE"
+else
+    fail "core archive is missing LICENSE"
+fi
+if unzip -p "$CORE_ZIP" LICENSE 2>/dev/null |
+        grep -q 'Permission is hereby granted'; then
+    pass "core archive LICENSE carries the MIT grant"
+else
+    fail "core archive LICENSE is missing the MIT grant"
+fi
+
 # The published binary bundle must satisfy the installed-header contract: a
 # consumer that includes the bundled headers and links the bundled archive
 # resolves every public family (CR-02).

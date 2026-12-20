@@ -436,13 +436,17 @@ release: dist
 	        "$$stage/minibread-$(VERSION)/include/minibread/"; \
 	    $(INSTALL) -m 644 "$(RELEASE_BUILD)/minibread.pc" \
 	        "$$stage/minibread-$(VERSION)/lib/pkgconfig/minibread.pc"; \
+	    $(INSTALL) -m 644 "$$src/LICENSE" \
+	        "$$stage/minibread-$(VERSION)/LICENSE"; \
 	    COPYFILE_DISABLE=1 tar -czf "$(DIST)/minibread-$(VERSION)-bin.tar.gz" \
 	        -C "$$stage" "minibread-$(VERSION)"; \
 	    rm -rf "$$stage"; \
+	    $(INSTALL) -m 644 "$$src/LICENSE" "$(RELEASE_BUILD)/LICENSE"; \
 	    rm -f "$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip"; \
 	    ( cd "$(RELEASE_BUILD)" && zip -X -q \
 	        "$(CURDIR)/$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip" \
-	        "$(notdir $(LIBRETRO_ARTIFACT))" "$(notdir $(LIBRETRO_INFO))" ); \
+	        "$(notdir $(LIBRETRO_ARTIFACT))" "$(notdir $(LIBRETRO_INFO))" \
+	        LICENSE ); \
 	    cp "$(RELEASE_BUILD)/minibread_libretro.info" \
 	        "$(DIST)/minibread_libretro.info"; \
 	    if command -v sha256sum >/dev/null 2>&1; then hash=sha256sum; \
