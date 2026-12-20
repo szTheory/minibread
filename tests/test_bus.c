@@ -383,6 +383,29 @@ static int test_retail_write_policy(void)
                    mb_bus_write8(&machine.bus, MB_CART_MIRROR_BASE, 0x77u));
     TEST_ASSERT_EQ(before + 3u, machine.bus.cart_writes);
     TEST_ASSERT_EQ(0x11u, full_cart[0]);
+
+    /*
+     * The masked image is reachable only above MB_CART_MIRROR_BASE. A retail
+     * write to RAM or to the register window must reach storage and must not
+     * be miscounted as a cartridge write (regression: the pre-fix classifier
+     * matched every address whose 21-bit mask fell below cart_len).
+     */
+    before = machine.bus.cart_writes;
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, MB_RAM_BASE, 0x5Au));
+    {
+        uint8_t readback = 0x00u;
+        TEST_ASSERT_EQ(MB_BUS_OK,
+                       mb_bus_read8(&machine.bus, MB_RAM_BASE, &readback));
+        TEST_ASSERT_EQ(0x5Au, readback);
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, MB_REG_BASE, 0x3Cu));
+    {
+        uint8_t readback = 0x00u;
+        TEST_ASSERT_EQ(MB_BUS_OK,
+                       mb_bus_read8(&machine.bus, MB_REG_BASE, &readback));
+        TEST_ASSERT_EQ(0x3Cu, readback);
+    }
+    TEST_ASSERT_EQ(before, machine.bus.cart_writes);
     return 0;
 }
 

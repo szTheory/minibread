@@ -15,8 +15,13 @@ void mb_bus_init(mb_bus *bus)
 
 /*
  * A retail cartridge write covers the marker address, the linear cartridge
- * window and the masked cartridge image. The region lookup keeps the check
- * tied to the mapped window instead of a hardcoded range.
+ * window and the masked cartridge image. The first MB_CART_HEADER_OFFSET
+ * bytes of a full image are not visible at $0000-$20FF: the BIOS, RAM and
+ * register windows decode normally there, and the hidden image bytes are
+ * reachable only through the $200000+ mirror. The mirror branch therefore
+ * requires MB_CART_MIRROR_BASE before masking, so a retail RAM or register
+ * write still reaches its region or device instead of being counted as a
+ * cartridge write.
  */
 static bool is_cartridge_write(const mb_bus *bus, uint32_t addr)
 {
@@ -32,7 +37,8 @@ static bool is_cartridge_write(const mb_bus *bus, uint32_t addr)
             return true;
         }
     }
-    if (bus->cart_mirror_enabled && bus->cart != NULL) {
+    if (bus->cart_mirror_enabled && bus->cart != NULL &&
+        addr >= (uint32_t)MB_CART_MIRROR_BASE) {
         return (addr & MB_BUS_ADDR_MASK) < bus->cart_len;
     }
     return false;
