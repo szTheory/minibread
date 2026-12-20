@@ -10,8 +10,8 @@
  *   --smoke     ART CART          two retro_run calls, video and audio present
  *   --metadata  ART               static system/AV metadata and version
  *   --lifecycle ART CART          init/load/run/unload/deinit and negatives
- *   --bios-discovery ART CART     system-directory bios.min accepted, empty
- *                                 directory refused for a full cartridge
+ *   --bios-discovery ART CART     declared option wins, broken override fails
+ *                                 closed, system-directory bios.min accepted
  *   --scenario  ART CART INPUT OUT 12 frames compared against the runner
  *   --long-run  ART CART          run past the retired session bound, then
  *                                 prove a button release still advances
@@ -81,6 +81,9 @@ static int poll_calls;
 static size_t audio_frames_total;
 static int env_pixel_format_requests;
 static int env_input_descriptor_calls;
+static int env_core_option_calls;
+static const char *env_core_option_key;
+static const char *env_core_option_default;
 static enum retro_pixel_format env_requested_format;
 static bool env_allow_pixel_format = true;
 static const char *g_system_dir;
@@ -106,6 +109,9 @@ static void reset_recording(void)
     audio_frames_total = 0u;
     env_pixel_format_requests = 0;
     env_input_descriptor_calls = 0;
+    env_core_option_calls = 0;
+    env_core_option_key = NULL;
+    env_core_option_default = NULL;
     env_requested_format = RETRO_PIXEL_FORMAT_0RGB1555;
     g_system_dir = NULL;
     g_bios_option = NULL;
@@ -175,6 +181,17 @@ static bool env_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         env_input_descriptor_calls++;
         return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS: {
+        const struct retro_core_option_definition *definitions =
+            (const struct retro_core_option_definition *)data;
+
+        env_core_option_calls++;
+        if (definitions != NULL) {
+            env_core_option_key = definitions[0].key;
+            env_core_option_default = definitions[0].default_value;
+        }
+        return true;
+    }
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         struct retro_variable *variable = (struct retro_variable *)data;
 
@@ -876,6 +893,7 @@ static int run_bios_discovery(const char *core_path, const char *cart_path)
     char bios_dir[MB_PATH_SIZE];
     char empty_dir[MB_PATH_SIZE];
     char bios_path[MB_PATH_SIZE];
+    char missing_path[MB_PATH_SIZE];
     bool bios_dir_created = false;
     bool empty_dir_created = false;
     bool initialized = false;
@@ -885,6 +903,7 @@ static int run_bios_discovery(const char *core_path, const char *cart_path)
     bios_dir[0] = '\0';
     empty_dir[0] = '\0';
     bios_path[0] = '\0';
+    missing_path[0] = '\0';
 
     reset_recording();
     if (load_core(core_path) != 0) {
@@ -931,12 +950,26 @@ static int run_bios_discovery(const char *core_path, const char *cart_path)
         failed = 1;
         goto cleanup;
     }
+    if (snprintf(missing_path, sizeof(missing_path), "%s/missing.bin",
+                 bios_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the broken-override path\n");
+        failed = 1;
+        goto cleanup;
+    }
     if (write_file(bios_path, bios, bios_len) != 0) {
         failed = 1;
         goto cleanup;
     }
 
     install_callbacks();
+    if (env_core_option_calls == 0 || env_core_option_key == NULL ||
+        strcmp(env_core_option_key, "minibread_bios") != 0 ||
+        env_core_option_default == NULL ||
+        strcmp(env_core_option_default, "system") != 0) {
+        fprintf(stderr,
+                "FAIL: the minibread_bios core option was not declared\n");
+        failed = 1;
+    }
     g_core.init();
     initialized = true;
 
@@ -945,6 +978,7 @@ static int run_bios_discovery(const char *core_path, const char *cart_path)
     game.size = cart_len;
     game.meta = NULL;
 
+    /* 1. The system-directory bios.min loads a full cartridge. */
     g_bios_option = NULL;
     g_system_dir = bios_dir;
     if (!g_core.load_game(&game)) {
@@ -956,6 +990,44 @@ static int run_bios_discovery(const char *core_path, const char *cart_path)
         g_core.unload_game();
     }
 
+    /* 2. The declared "system" default still falls through to bios.min. */
+    g_bios_option = "system";
+    g_system_dir = bios_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: the declared system default did not fall through to "
+                "bios.min\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    /* 3. A valid option path wins with no usable system directory. */
+    g_bios_option = bios_path;
+    g_system_dir = empty_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a valid minibread_bios override was not used\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    /*
+     * 4. A broken override fails closed even when a valid bios.min is
+     * present, proving the option is exclusive rather than a hint.
+     */
+    g_bios_option = missing_path;
+    g_system_dir = bios_dir;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a broken minibread_bios override fell through to "
+                "bios.min\n");
+        failed = 1;
+    }
+
+    /* 5. No option and an empty system directory fails closed. */
+    g_bios_option = NULL;
     g_system_dir = empty_dir;
     if (g_core.load_game(&game)) {
         fprintf(stderr,
@@ -987,8 +1059,8 @@ cleanup:
     if (failed != 0) {
         return 1;
     }
-    printf("PASS: bios discovery (bios.min accepted, empty directory "
-           "refused)\n");
+    printf("PASS: bios discovery (declared option wins, broken override "
+           "fails closed, bios.min accepted)\n");
     return 0;
 }
 

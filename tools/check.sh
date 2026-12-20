@@ -88,8 +88,9 @@ build/test_libretro_host --lifecycle "$ART" fixtures/play_scene.min
 # so a button release still changes the rendered frame (CR-01 regression).
 build/test_libretro_host --long-run "$ART" fixtures/play_scene.min
 
-# R2c: the adapter discovers a BIOS-shaped bios.min from the system directory
-# and fails closed when the directory is empty (D-21, fixture-proven).
+# R2c: the declared minibread_bios core option wins exclusively, a broken
+# override fails closed, and a system-directory bios.min is discovered when
+# the option is unset (D-21, fixture-proven).
 build/test_libretro_host --bios-discovery "$ART" fixtures/cart_layout_full.min
 
 # R3: the artifact's 12-frame PPM, WAV and raw EEPROM payload must match the

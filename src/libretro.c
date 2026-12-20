@@ -36,8 +36,31 @@ extern uint8_t mb_fixture_bios_reset_witness[4096];
 
 /* The closed discovery order (D-21): option, then system bios.min. */
 #define MB_BIOS_OPTION_KEY "minibread_bios"
+#define MB_BIOS_OPTION_SYSTEM "system"
 #define MB_BIOS_FILE_NAME "bios.min"
 #define MB_BIOS_PATH_MAX 1024u
+
+/*
+ * Declared core option. The default "system" sentinel falls through to
+ * bios.min in the system directory; any other configured value is treated as
+ * a frontend-supplied path and is the only candidate. The option must be
+ * declared or a frontend cannot return a value for it, which would make the
+ * option-first discovery step unreachable.
+ */
+static const struct retro_core_option_definition g_core_options[] = {
+    {
+        MB_BIOS_OPTION_KEY,
+        "BIOS image for full retail cartridges",
+        "\"system\" uses bios.min in the system directory; any other value "
+        "is a path to a 4096-byte stock BIOS and is the only candidate.",
+        {
+            { MB_BIOS_OPTION_SYSTEM, "bios.min in the system directory" },
+            { NULL, NULL }
+        },
+        MB_BIOS_OPTION_SYSTEM
+    },
+    { NULL, NULL, NULL, { { NULL, NULL } }, NULL }
+};
 
 /* One declared frame emits 306 or 307 mono samples, never more. */
 #define MB_LIBRETRO_MAX_SAMPLES 307u
@@ -141,9 +164,9 @@ static bool join_system_path(char *out, size_t capacity, const char *dir,
 /*
  * Discover the owner-supplied BIOS in the closed order (D-21): the
  * minibread_bios core option first, then bios.min in the system directory,
- * then a closed failure. When the option is set it is the only candidate, so
- * a broken override never silently falls through to another image. There is
- * no FreeBIOS fallback.
+ * then a closed failure. A configured option value other than the declared
+ * "system" sentinel is the only candidate, so a broken override never
+ * silently falls through to another image. There is no FreeBIOS fallback.
  */
 static bool discover_bios(uint8_t *buf, size_t *out_len)
 {
@@ -157,7 +180,8 @@ static bool discover_bios(uint8_t *buf, size_t *out_len)
     variable.value = NULL;
     if (g.env != NULL &&
         g.env(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) &&
-        variable.value != NULL && variable.value[0] != '\0') {
+        variable.value != NULL && variable.value[0] != '\0' &&
+        strcmp(variable.value, MB_BIOS_OPTION_SYSTEM) != 0) {
         return mb_bios_io_load(variable.value, buf, MB_BIOS_SIZE, out_len) ==
                MB_BIOS_IO_OK;
     }
@@ -172,6 +196,15 @@ static bool discover_bios(uint8_t *buf, size_t *out_len)
 
     *out_len = 0u;
     return false;
+}
+
+/* Declare the BIOS override option so the frontend can return a value. */
+static void set_core_options(void)
+{
+    if (g.env != NULL) {
+        (void)g.env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS,
+                    (void *)g_core_options);
+    }
 }
 
 static void set_input_descriptors(void)
@@ -252,6 +285,7 @@ static void emit_audio(void)
 RETRO_API void retro_set_environment(retro_environment_t cb)
 {
     g.env = cb;
+    set_core_options();
 }
 
 RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb)
