@@ -51,8 +51,9 @@ A new tracked fixture needs all of the following before it can pass
 
 Private firmware, retail images and owner saves stay under `.local/` and are
 never tracked. The extension ignores in `.gitignore` cover ROM/BIOS/save
-extensions; `fixtures/` and `tests/` are re-included explicitly so an authored
-fixture can never be hidden by an ignore rule.
+extensions; `fixtures/` is re-included explicitly so an authored fixture can
+never be hidden by an ignore rule. `tests/` is not re-included: it carries no
+private-extension fixture, so a stray ROM or save cannot hide there.
 
 ## Gates
 
