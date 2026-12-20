@@ -20,6 +20,7 @@ INCLUDEDIR ?= $(PREFIX)/include
 PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
 CORE_DIR ?= $(LIBDIR)/libretro
 CORE_INFO_DIR ?= $(CORE_DIR)
+LICENSEDIR ?= $(PREFIX)/share/licenses/minibread
 INSTALL ?= install
 
 # Platform selectors for the shared libretro artifact and its export control.
@@ -340,9 +341,12 @@ install: $(BUILD)/minibread lib $(BUILD)/minibread.pc
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(LIBDIR)"
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(INCLUDEDIR)/minibread"
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(PKGCONFIGDIR)"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(LICENSEDIR)"
 	$(INSTALL) -m 755 "$(BUILD)/minibread" "$(DESTDIR)$(BINDIR)/minibread"
 	$(INSTALL) -m 644 "$(BUILD)/libminibread.a" "$(DESTDIR)$(LIBDIR)/libminibread.a"
 	$(INSTALL) -m 644 include/minibread/*.h "$(DESTDIR)$(INCLUDEDIR)/minibread/"
+	$(INSTALL) -m 644 LICENSE "$(DESTDIR)$(LICENSEDIR)/LICENSE"
+	$(INSTALL) -m 644 PROVENANCE.md "$(DESTDIR)$(LICENSEDIR)/PROVENANCE.md"
 	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
 	    minibread.pc.in > "$(DESTDIR)$(PKGCONFIGDIR)/minibread.pc"
 
@@ -350,10 +354,13 @@ install: $(BUILD)/minibread lib $(BUILD)/minibread.pc
 install-core: libretro
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(CORE_DIR)"
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(CORE_INFO_DIR)"
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(LICENSEDIR)"
 	$(INSTALL) -m 755 "$(LIBRETRO_ARTIFACT)" \
 	    "$(DESTDIR)$(CORE_DIR)/$(notdir $(LIBRETRO_ARTIFACT))"
 	$(INSTALL) -m 644 "$(LIBRETRO_INFO)" \
 	    "$(DESTDIR)$(CORE_INFO_DIR)/minibread_libretro.info"
+	$(INSTALL) -m 644 LICENSE "$(DESTDIR)$(LICENSEDIR)/LICENSE"
+	$(INSTALL) -m 644 PROVENANCE.md "$(DESTDIR)$(LICENSEDIR)/PROVENANCE.md"
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/minibread"
@@ -362,6 +369,8 @@ uninstall:
 	rm -f "$(DESTDIR)$(PKGCONFIGDIR)/minibread.pc"
 	rm -f "$(DESTDIR)$(CORE_DIR)/$(notdir $(LIBRETRO_ARTIFACT))"
 	rm -f "$(DESTDIR)$(CORE_INFO_DIR)/minibread_libretro.info"
+	rm -f "$(DESTDIR)$(LICENSEDIR)/LICENSE"
+	rm -f "$(DESTDIR)$(LICENSEDIR)/PROVENANCE.md"
 
 # The release input is the tagged commit, never a working-tree tar or a GitHub
 # auto archive. git archive writes to a checked temporary file first, so a git

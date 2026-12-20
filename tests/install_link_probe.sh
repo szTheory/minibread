@@ -41,6 +41,23 @@ if [ ! -f "$include/minibread/report.h" ] ||
     exit 1
 fi
 
+# An installed binary and static library are copies of the software, so the
+# MIT notice and the vendored-header provenance must travel with them (WR-09).
+license="$prefix/usr/share/licenses/minibread/LICENSE"
+provenance="$prefix/usr/share/licenses/minibread/PROVENANCE.md"
+if [ ! -f "$license" ]; then
+    printf '%s\n' "FAIL: staged LICENSE is missing: $license" >&2
+    exit 1
+fi
+if ! grep -q 'Permission is hereby granted' "$license"; then
+    printf '%s\n' "FAIL: staged LICENSE lacks the MIT permission grant" >&2
+    exit 1
+fi
+if [ ! -f "$provenance" ]; then
+    printf '%s\n' "FAIL: staged PROVENANCE.md is missing: $provenance" >&2
+    exit 1
+fi
+
 cc=${CC:-cc}
 # The flags are intentionally word-split; CC may carry an architecture flag.
 if ! $cc -std=c99 -Wall -Wextra -pedantic -I"$include" \
@@ -53,4 +70,4 @@ if ! $cc -std=c99 -Wall -Wextra -pedantic -I"$include" \
 fi
 
 printf '%s\n' \
-    "PASS: installed consumer links report and save from libminibread.a"
+    "PASS: installed consumer links report and save from libminibread.a; LICENSE and PROVENANCE.md staged"
