@@ -38,7 +38,7 @@
 #define MB_CART_MIRROR_BASE 0x200000u
 #define MB_CART_HEADER_OFFSET 0x2100u
 #define MB_RETAIL_CART_SIZE 524288u
-#define MB_CART_HEADER_NINTENDO_OFFSET 0xA4u
+#define MB_CART_HEADER_DISCRIMINATOR_OFFSET 0xA4u
 
 /*
  * Reset and authored entry points. The authored BIOS jumps to

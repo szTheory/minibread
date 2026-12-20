@@ -38,9 +38,9 @@ const char *mb_cart_layout_name(mb_cart_layout layout);
  * MB_CART_HEADER_OFFSET. Explicit TRIMMED requires a plausible header at
  * offset 0. A NULL data pointer or out_layout yields UNKNOWN.
  *
- * A plausible header is the declared "NINTENDO" byte sequence at header
- * offset MB_CART_HEADER_NINTENDO_OFFSET; the sequence is compared as raw
- * bytes, never as a text literal outside the fixtures.
+ * A plausible header is the declared eight-byte discriminator at header
+ * offset MB_CART_HEADER_DISCRIMINATOR_OFFSET; the sequence is compared as
+ * raw bytes, never as a text literal outside the fixtures.
  */
 mb_cart_layout mb_cart_detect_layout(const uint8_t *data, size_t len,
                                      mb_cart_layout requested,

@@ -6,3 +6,15 @@
 /out/
 /dist/
 .DS_Store
+
+# Private-input extensions are ignored everywhere. The authored fixtures and
+# tests are re-included explicitly so a tracked fixture can never be hidden.
+*.min
+*.bin
+*.rom
+*.bios
+*.sav
+*.srm
+*.eep
+!fixtures/**
+!tests/**

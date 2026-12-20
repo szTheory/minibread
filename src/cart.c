@@ -7,7 +7,7 @@
 /*
  * Cartridge layout detection. This module is pure: it reads only the caller's
  * in-memory image and performs no host file I/O. The header check is the
- * declared "NINTENDO" byte sequence, stored as raw bytes so no text literal
+ * declared eight-byte discriminator, stored as raw bytes so no text literal
  * appears outside the fixtures.
  */
 
@@ -28,10 +28,12 @@ static int plausible_header_at(const uint8_t *data, size_t len,
         return 0;
     }
     if (len - header_offset <
-        (size_t)MB_CART_HEADER_NINTENDO_OFFSET + sizeof(mb_cart_nintendo)) {
+        (size_t)MB_CART_HEADER_DISCRIMINATOR_OFFSET +
+        sizeof(mb_cart_nintendo)) {
         return 0;
     }
-    nintendo_offset = header_offset + (size_t)MB_CART_HEADER_NINTENDO_OFFSET;
+    nintendo_offset = header_offset +
+                      (size_t)MB_CART_HEADER_DISCRIMINATOR_OFFSET;
     return memcmp(data + nintendo_offset, mb_cart_nintendo,
                   sizeof(mb_cart_nintendo)) == 0;
 }

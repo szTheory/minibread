@@ -6,6 +6,13 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
+# Private-content gate first: a leaked private path, firmware signature or
+# secret is the costliest failure. Its self-test plants each family under
+# build/ and proves the failing direction. The gate prints a fixed SKIP line
+# in a release tarball.
+tools/check-private-content.sh
+sh tests/test_private_content.sh
+
 # Public-tree checks only make sense in a Git checkout. A release tarball has
 # no .git, so record the skip explicitly instead of failing the build.
 if git rev-parse --git-dir >/dev/null 2>&1; then

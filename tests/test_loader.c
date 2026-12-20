@@ -5,8 +5,9 @@
  * calls mb_cart_detect_layout. The 512 KiB image is file-scope so the test
  * never creates a large stack frame.
  *
- * The declared "NINTENDO" discriminator is stored as raw bytes here, never
- * as a text literal, so the literal appears only in the tracked fixtures.
+ * The declared eight-byte discriminator is stored as raw bytes here, never
+ * as a text literal, so the byte sequence appears only in the tracked
+ * fixtures.
  */
 
 #include <stddef.h>
@@ -25,10 +26,11 @@ static const uint8_t nintendo[8] = {
     0x4Eu, 0x49u, 0x4Eu, 0x54u, 0x45u, 0x4Eu, 0x44u, 0x4Fu
 };
 
-/* Plant the discriminator at header_offset + MB_CART_HEADER_NINTENDO_OFFSET. */
+/* Plant the discriminator at header_offset + the discriminator offset. */
 static void plant_header(uint8_t *image, size_t header_offset)
 {
-    memcpy(image + header_offset + (size_t)MB_CART_HEADER_NINTENDO_OFFSET,
+    memcpy(image + header_offset +
+               (size_t)MB_CART_HEADER_DISCRIMINATOR_OFFSET,
            nintendo, sizeof(nintendo));
 }
 
@@ -143,7 +145,7 @@ static int test_ambiguous_layout_unknown(void)
 static int test_full_size_requirement(void)
 {
     uint8_t small[MB_CART_HEADER_OFFSET +
-                  MB_CART_HEADER_NINTENDO_OFFSET + 8u];
+                  MB_CART_HEADER_DISCRIMINATOR_OFFSET + 8u];
 
     memset(small, 0, sizeof(small));
     plant_header(small, (size_t)MB_CART_HEADER_OFFSET);

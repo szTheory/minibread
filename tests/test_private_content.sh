@@ -1,0 +1,139 @@
+#!/bin/sh
+# Private-content gate self-test.
+#
+# Proves the gate in both directions so its failing path is a repeatable
+# automated check:
+#   1. the clean tracked tree is accepted;
+#   2. a private absolute path is rejected;
+#   3. a BIOS discriminator outside fixtures/ is rejected;
+#   4. a ROM signature is rejected;
+#   5. a secret prefix is rejected;
+#   6. a clean fixture that legitimately carries the discriminator is accepted;
+#   7. a no-argument invocation scans the tracked list and exits 0;
+#   8. a simulated no-Git run prints the fixed SKIP line and exits 0.
+#
+# The negatives are written under build/ and removed on exit. The signatures
+# are built from octal escapes and the secret prefix is split, so this file
+# never carries the literals it plants.
+set -eu
+# Resolve the repository root without git so the self-test runs from any
+# working directory.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+failures=0
+
+pass() {
+    printf '%s\n' "PASS: $1"
+}
+
+fail() {
+    printf '%s\n' "FAIL: $1" >&2
+    failures=$((failures + 1))
+}
+
+mkdir -p build
+dir=build/private-content-selftest
+rm -rf "$dir"
+mkdir -p "$dir"
+cleanup() {
+    rm -rf "$dir"
+}
+trap cleanup EXIT HUP INT TERM
+
+private_path="$dir/private_path.txt"
+bios_signature="$dir/bios_signature.bin"
+rom_signature="$dir/rom_signature.bin"
+secret="$dir/secret.txt"
+no_git_worktree="$dir/no-git-worktree"
+
+cat > "$private_path" <<'EOF'
+owner home: /Users/example/private
+EOF
+
+# Build the discriminator and the ROM signature as raw bytes from octal
+# escapes, so this file never contains either literal.
+{
+    printf '\116\111\116\124\105\116\104\117'
+    printf '\n'
+} > "$bios_signature"
+
+{
+    printf '\316\355\146\146'
+    printf '\n'
+} > "$rom_signature"
+
+# Split the token prefix so this file does not carry it contiguously.
+{
+    printf 'token: gh%s_%s\n' 'p' 'exampleexampleexample'
+} > "$secret"
+
+# --- Direction 1: the clean tracked tree is accepted. ---
+if tools/check-private-content.sh >/dev/null; then
+    pass "clean tracked tree accepted"
+else
+    fail "clean tracked tree rejected"
+fi
+
+# --- Direction 2: each planted negative is rejected. ---
+if tools/check-private-content.sh "$private_path" >/dev/null 2>&1; then
+    fail "planted private path accepted"
+else
+    pass "planted private path rejected"
+fi
+
+if tools/check-private-content.sh "$bios_signature" >/dev/null 2>&1; then
+    fail "planted BIOS signature outside fixtures accepted"
+else
+    pass "planted BIOS signature outside fixtures rejected"
+fi
+
+if tools/check-private-content.sh "$rom_signature" >/dev/null 2>&1; then
+    fail "planted ROM signature accepted"
+else
+    pass "planted ROM signature rejected"
+fi
+
+if tools/check-private-content.sh "$secret" >/dev/null 2>&1; then
+    fail "planted secret prefix accepted"
+else
+    pass "planted secret prefix rejected"
+fi
+
+# --- Direction 3: a clean fixture carrying the discriminator is accepted. ---
+if tools/check-private-content.sh fixtures/cart_layout_full.min >/dev/null; then
+    pass "clean fixture with the discriminator accepted"
+else
+    fail "clean fixture with the discriminator rejected"
+fi
+
+# --- Direction 4: the no-argument form scans the tracked list. ---
+if tools/check-private-content.sh >/dev/null; then
+    pass "no-argument tracked scan accepted"
+else
+    fail "no-argument tracked scan rejected"
+fi
+
+# --- Direction 5: a no-Git run prints the fixed SKIP line. ---
+mkdir -p "$no_git_worktree"
+if output=$(GIT_DIR="$dir/nonexistent.git" GIT_WORK_TREE="$no_git_worktree" \
+        tools/check-private-content.sh); then
+    status=0
+else
+    status=$?
+fi
+if [ "$status" -eq 0 ] &&
+        [ "$output" = "SKIP: private-content gate needs a Git checkout (NOT RUN)" ]; then
+    pass "no-Git run prints the fixed SKIP line"
+else
+    fail "no-Git run did not print the fixed SKIP line (status $status)"
+fi
+
+if [ "$failures" -ne 0 ]; then
+    printf '%s\n' \
+        "FAIL: private-content self-test had $failures failing case(s)" >&2
+    exit 1
+fi
+
+printf '%s\n' \
+    "PASS: private-content self-test (clean accepted, planted rejected, SKIP honored)"
