@@ -388,6 +388,11 @@ check-fast: $(BUILD)/test_tracer $(BUILD)/test_bus $(BUILD)/test_loader \
 # CLI validation in src/main.c) is covered by the advertised check target.
 check: test-unit test-integration $(BUILD)/minibread
 
+# Local-only cartridge sweep: it reads the owner's private corpus under
+# .local/ and is deliberately absent from check, check-fast and tools/check.sh.
+sweep-local: $(BUILD)/minibread
+	tools/sweep-local.sh
+
 # --- Static library, staged install and the source tarball ----------------
 # The archive holds the non-PIC core objects plus the report and save families.
 # The runner's main.o is never included. report.o and save.o are host-boundary
@@ -552,5 +557,6 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
-        play-scenario check check-fast libretro test-libretro lib install \
-        install-core uninstall dist dist-check repro-check release clean
+        play-scenario check check-fast sweep-local libretro test-libretro \
+        lib install install-core uninstall dist dist-check repro-check \
+        release clean
