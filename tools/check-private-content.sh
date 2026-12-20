@@ -1,10 +1,11 @@
 #!/bin/sh
 # Private-content gate.
 #
-# Rejects three families in tracked content:
+# Rejects four families in tracked content:
 #   1. private absolute paths (/Users/, /home/, C:\Users\)
 #   2. ROM/BIOS structural signatures, compared as raw bytes
 #   3. secret prefixes (host tokens and a private-key BEGIN marker)
+#   4. the manual PDF's SHA-256 and a distinctive manual text marker
 #
 # The signatures are stored as hex so the scanner's own text cannot match the
 # raw-byte check. Signatures are allowed only under fixtures/, where the
@@ -34,13 +35,30 @@ esac
 bios_signature='4e494e54454e444f'
 rom_signature='ceed6666'
 
+# The Epson S1C88 Core CPU Manual (MF658-05, 2001) PDF SHA-256. A tracked
+# copy of the manual is rejected even when no readable marker survives.
+manual_pdf_sha256='f0df7b30ca2e11b7a7c426f7e1faae5b51f15ef00f2be12e582888b8ad89cccf'
+
+# A distinctive manual text marker ("No part of this material may be
+# reproduced or duplicated") as lowercase hex. Extracted manual text is
+# rejected even if it is not the PDF.
+manual_text_marker='4e6f2070617274206f662074686973206d6174657269616c206d617920626520726570726f6475636564206f72206475706c696361746564'
+
 # Split so the scanner does not contain the full marker it looks for.
 marker_prefix='-----BEGIN '
 marker_suffix='PRIVATE KEY-----'
 private_key_marker="${marker_prefix}${marker_suffix}"
 
+# Host-hash fallback: the repository ships no crypto code.
+if command -v sha256sum >/dev/null 2>&1; then
+    hash_cmd='sha256sum'
+else
+    hash_cmd='shasum -a 256'
+fi
+
 tmp=$(mktemp "${TMPDIR:-/tmp}/mb-private-content.XXXXXX")
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
+hexfile=$(mktemp "${TMPDIR:-/tmp}/mb-private-hex.XXXXXX")
+trap 'rm -f "$tmp" "$hexfile"' EXIT HUP INT TERM
 
 if [ "$#" -gt 0 ]; then
     printf '%s\n' "$@" > "$tmp"
@@ -73,14 +91,30 @@ while IFS= read -r path; do
         exit 1
     fi
 
+    file_hash=$($hash_cmd "$path" | awk '{print $1}')
+    if [ "$file_hash" = "$manual_pdf_sha256" ]; then
+        printf '%s\n' \
+            "FAIL: private-content gate found a tracked copy of the manual PDF in $path" >&2
+        exit 1
+    fi
+
+    # One hex dump per file serves both the manual-text scan and the
+    # ROM/BIOS signature scan.
+    od -An -v -tx1 -- "$path" | tr -d ' \011\012' > "$hexfile"
+
+    if grep -q "$manual_text_marker" "$hexfile"; then
+        printf '%s\n' \
+            "FAIL: private-content gate found the manual text marker in $path" >&2
+        exit 1
+    fi
+
     case "$path" in
         fixtures/*)
             # The authored BIOS-shaped fixture legitimately carries the
             # discriminator; the manifest is the hash and license control.
             ;;
         *)
-            if od -An -v -tx1 -- "$path" | tr -d ' \011\012' |
-                    grep -qE "($bios_signature|$rom_signature)"; then
+            if grep -qE "($bios_signature|$rom_signature)" "$hexfile"; then
                 printf '%s\n' \
                     "FAIL: private-content gate found a ROM/BIOS signature in $path" >&2
                 exit 1

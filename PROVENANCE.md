@@ -64,24 +64,42 @@ The header is vendored byte-for-byte unmodified. No other file from
 `libretro-common` is vendored. No implementation was copied: `src/libretro.c`
 is an original adapter over the original MiniBread core.
 
-## Phase 5 ISA fact table (clean-room seed)
+## Phase 5 ISA fact table (clean-room record)
 
 The Phase 5 fact table `tools/isa/s1c88_spec.inc` is an original,
 line-oriented expression of functional facts from the Epson S1C88 Core CPU
-Manual (MF658-05, 2001). It uses section 4.3.3 (pp. 42-58) for the
-instruction encodings, byte lengths, bus-cycle counts and flag effects,
-Appendix A (pp. 195-197) for the cell map, and section 2.3.2 (p. 13,
-Fig. 2.3.2.1) for the code-bank composition. Every row carries a citation.
-No manual table, PDF, extracted text or page image entered the repository.
-No table or implementation was copied from PokeMini, MAME or GBE+. The seed
-covers the cells the current decoder implements and the `D0-DF` block; plan
-05-02 completes the full 768-cell table and the provenance scan.
+Manual, MF658-05 (2001), the 226-page Epson manual. The sections used are
+1.2, 2.3-2.4, 3.1, 3.3, 3.5, 4.1-4.4 and Appendix A. Section 4.3.3
+(pp. 42-58) supplies the encodings, byte lengths, max-mode bus-cycle counts
+and flag effects; Appendix A (pp. 195-197) supplies the operation code maps.
+Every row carries a citation.
+
+The repository contains no manual text, table layout, PDF, extracted text or
+page image. The table is an original expression: it does not reproduce the
+manual's page layout, prose, examples or table arrangement. The two
+cross-reference disagreements found in the manual are recorded in the table:
+`AND [BR:ll],#nn` is D8 in the map and detailed page but DB in the
+instruction list (D8 is chosen), and `CALL [hhll]` reads the high byte at
+hhll+1 in the table and detail but hhll-1 in the prose (hhll+1 is chosen).
+The table header records that the manual's 608 is its type count and that
+the cell count is derived by enumerating the 768 cells.
+
+The manual PDF's SHA-256 and a distinctive manual text marker are enforced by
+`tools/check-private-content.sh`; `tests/test_private_content.sh` proves the
+failing direction with a planted marker. `docs/isa-fact-table-review.md` is
+the durable two-reader spot-check record.
+
+MAME and PokeMini were reviewed black-box only for this phase: no source was
+read, no code was copied and no table was imported. Their shared lineage
+(MAME's `minx` core derives from PokeMini) is recorded as one REF signal,
+never as two independent confirmations.
 
 ## Behavior and structure review
 
-PokeMini and SameBoy were read for behavior and structure only. No code was
-copied from either project, and no implementation is derived from them
-without a documented license and provenance review.
+For the Phase 2 display, input and audio review, PokeMini and SameBoy were
+read for behavior and structure only. No code was copied from either project,
+and no implementation is derived from them without a documented license and
+provenance review.
 
 ## Fixtures
 
