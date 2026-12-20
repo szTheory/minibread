@@ -54,7 +54,10 @@ typedef struct {
 static const char *const gs_mnemonics[] = {
     "LD", "ADD", "ADC", "SUB", "SBC", "AND", "OR", "CP", "XOR",
     "INC", "DEC", "NOP", "PUSH", "POP", "CARS", "RET", "JRS", "JRL",
-    "undefined"
+    "CARL", "DJR", "JP", "CALL", "INT", "RETE", "RETS", "HALT",
+    "SLP", "EX", "SWAP", "BIT", "CPL", "NEG", "MLT", "DIV", "SEP",
+    "PACK", "UPCK", "RL", "RLC", "RR", "RRC", "SLA", "SLL", "SRA",
+    "SRL", "EXPAND", "undefined"
 };
 
 static void fail(const char *message, const char *detail)
@@ -313,6 +316,14 @@ static int load_table(const char *path, gs_row *rows, size_t *out_count)
         }
         trim_eol(line);
         if (line[0] == '\0') {
+            continue;
+        }
+        /*
+         * Header notes are comments. They carry the derivation and the
+         * 608-as-a-type-count reconciliation, so they are part of the
+         * reviewable table rather than the generator.
+         */
+        if (line[0] == '#') {
             continue;
         }
         if (!header_seen) {
