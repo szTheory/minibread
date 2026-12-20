@@ -382,11 +382,13 @@ dist:
 	    rm -f "$$tmp"
 
 # --- Release rehearsal ----------------------------------------------------
-# The release bundle is built from the tagged source tarball and a dedicated
-# REPRO=1 build tree, so the shipped bytes are the deterministic bytes the
-# two-directory rehearsal compares. A bundle carries only the CLI, the static
-# library, the headers, the .pc file, the shared core and its matching .info:
-# never fixtures, BIOS, ROMs, saves or anything named bios*.
+# The release bundle is built from the tagged source tarball, not the working
+# tree: the recipe unpacks dist/minibread-$(VERSION).tar.gz and runs the
+# tagged Makefile against it in a dedicated REPRO=1 build tree, so an
+# uncommitted working tree cannot leak into the shipped bytes. A bundle
+# carries only the CLI, the static library, the headers, the .pc file, the
+# shared core and its matching .info: never fixtures, BIOS, ROMs, saves or
+# anything named bios*.
 DIST = dist
 UNAME_M := $(shell uname -m)
 ifeq ($(UNAME_S),Darwin)
@@ -406,11 +408,20 @@ release: dist
 	    printf '%s\n' "error: make release requires REPRO=1" >&2; exit 1; }
 	@command -v zip >/dev/null 2>&1 || { \
 	    printf '%s\n' "error: zip is required for make release" >&2; exit 1; }
-	@$(MAKE) --no-print-directory BUILD=$(RELEASE_BUILD) REPRO=1 \
-	    $(RELEASE_BUILD)/minibread lib libretro $(RELEASE_BUILD)/minibread.pc
 	@set -eu; \
 	    export LC_ALL=C TZ=UTC; \
 	    umask 022; \
+	    srcroot="$(DIST)/release-src"; \
+	    rm -rf "$$srcroot"; \
+	    mkdir -p "$$srcroot"; \
+	    trap 'rm -rf "$$srcroot"' EXIT HUP INT TERM; \
+	    tar -xzf "$(DIST)/minibread-$(VERSION).tar.gz" -C "$$srcroot"; \
+	    src="$$srcroot/minibread-$(VERSION)"; \
+	    rm -rf "$(RELEASE_BUILD)"; \
+	    $(MAKE) --no-print-directory -C "$$src" \
+	        BUILD="$(CURDIR)/$(RELEASE_BUILD)" REPRO=1 \
+	        "$(CURDIR)/$(RELEASE_BUILD)/minibread" lib libretro \
+	        "$(CURDIR)/$(RELEASE_BUILD)/minibread.pc"; \
 	    mkdir -p "$(DIST)"; \
 	    stage="$(DIST)/stage"; \
 	    rm -rf "$$stage"; \
@@ -421,7 +432,7 @@ release: dist
 	        "$$stage/minibread-$(VERSION)/bin/minibread"; \
 	    $(INSTALL) -m 644 "$(RELEASE_BUILD)/libminibread.a" \
 	        "$$stage/minibread-$(VERSION)/lib/libminibread.a"; \
-	    $(INSTALL) -m 644 include/minibread/*.h \
+	    $(INSTALL) -m 644 "$$src/include/minibread/"*.h \
 	        "$$stage/minibread-$(VERSION)/include/minibread/"; \
 	    $(INSTALL) -m 644 "$(RELEASE_BUILD)/minibread.pc" \
 	        "$$stage/minibread-$(VERSION)/lib/pkgconfig/minibread.pc"; \

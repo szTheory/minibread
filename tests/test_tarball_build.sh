@@ -57,9 +57,10 @@ usage() {
 }
 
 # Return 0 only for a Git checkout with the exact release tag and a clean
-# working tree. The rehearsal's own new files are the one allowed exception so
-# the script can be exercised before its first commit. Return 2 when the
-# directory is not a Git checkout at all; PRECOND_REASON names the exact cause.
+# working tree. Return 2 when the directory is not a Git checkout at all;
+# PRECOND_REASON names the exact cause. The release bundle is built from the
+# tagged source tarball, so the tree must be fully clean: no file, including
+# this script or the Makefile, may be uncommitted.
 PRECOND_REASON=''
 check_preconditions() {
     dir=$1
@@ -70,15 +71,7 @@ check_preconditions() {
         return 2
     fi
 
-    dirty=$(git -C "$dir" status --porcelain | while IFS= read -r line; do
-        path=${line#???}
-        if [ "$path" = "tests/test_tarball_build.sh" ] ||
-                [ "$path" = "Makefile" ]; then
-            :
-        else
-            printf '%s\n' "$line"
-        fi
-    done)
+    dirty=$(git -C "$dir" status --porcelain)
     if [ -n "$dirty" ]; then
         PRECOND_REASON="working tree is dirty: $(printf '%s' "$dirty" | tr '\n' ';')"
         return 1
@@ -200,12 +193,9 @@ run_linux_rehearsal() {
         rm -rf "$work" || true
         return 0
     fi
-    # Overlay the rehearsal's own files so a pre-commit run exercises the same
-    # script and Makefile the checkout has. They are the only dirty paths the
-    # inner precondition allows.
-    cp "$ROOT/tests/test_tarball_build.sh" \
-        "$work/src/tests/test_tarball_build.sh"
-    cp "$ROOT/Makefile" "$work/src/Makefile"
+    # The outer run already required a clean checkout, so the clone carries
+    # the same committed script and Makefile; no working-tree overlay is
+    # allowed. Keep the tag available in the clone for the inner rehearsal.
     if ! git -C "$work/src" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
         git -C "$work/src" tag "$TAG" \
             "$(git -C "$ROOT" rev-parse "$TAG^{commit}")"
