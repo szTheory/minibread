@@ -632,8 +632,9 @@ static int test_boot_refusal_documents(void)
 }
 
 /*
- * The extended first-fault context: an illegal access carries the code bank
- * and the 24-bit effective address in both the machine fault and the report.
+ * The extended first-fault context: an illegal data access carries the code
+ * bank and the composed 24-bit effective address in both the machine fault
+ * and the report.
  */
 static int test_illegal_effective_address(void)
 {
@@ -659,9 +660,9 @@ static int test_illegal_effective_address(void)
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
     TEST_ASSERT_TRUE(m.fault.has_address);
     TEST_ASSERT_TRUE(m.fault.has_effective_address);
+    TEST_ASSERT_TRUE(!m.fault.is_fetch);
     TEST_ASSERT_EQ(0x2200, m.fault.address);
-    TEST_ASSERT_EQ(((uint32_t)m.fault.code_bank << 16) | 0x2200u,
-                   m.fault.effective_address);
+    TEST_ASSERT_EQ(0x2200u, m.fault.effective_address);
 
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
@@ -673,9 +674,88 @@ static int test_illegal_effective_address(void)
     }
     fclose(file);
     TEST_ASSERT_TRUE(strstr(json, "\"code_bank\":") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"address_hex\": \"0x2200\"") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"effective_address\":") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"effective_address_hex\": \"0x002200\"") !=
                      NULL);
+    return 0;
+}
+
+/*
+ * WR-01 regression: EP=0x02, CB=0x01 and HL=0xFF00 make LD [HL],A fault at
+ * the already-composed data address 0x02FF00. The effective address must keep
+ * the page byte; ORing the code bank into it would report 0x03FF00.
+ */
+static int test_data_fault_keeps_composed_page(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(bios, 0, sizeof(bios));
+    memset(cart, 0, sizeof(cart));
+    cart[0] = 0x68u;  /* LD [HL],A */
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, sizeof(bios), cart,
+                                           sizeof(cart)));
+    mb_machine_reset(&m);
+    m.cpu.pc = MB_CART_BASE;
+    m.cpu.cb = 0x01u;
+    m.cpu.ep = 0x02u;
+    m.cpu.h = 0xFFu;
+    m.cpu.l = 0x00u;
+    m.cpu.a = 0x5Au;
+
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.has_address);
+    TEST_ASSERT_TRUE(m.fault.has_effective_address);
+    TEST_ASSERT_TRUE(!m.fault.is_fetch);
+    TEST_ASSERT_EQ(0x02FF00u, m.fault.address);
+    TEST_ASSERT_EQ(0x02FF00u, m.fault.effective_address);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read page-byte document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"address_hex\": \"0x02FF00\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json,
+                            "\"effective_address_hex\": \"0x02FF00\"") !=
+                     NULL);
+    return 0;
+}
+
+/*
+ * A fetch fault at an unmapped 16-bit PC still composes the code bank: the
+ * effective address is (CB << 16) | pc, unlike a composed data address.
+ */
+static int test_fetch_fault_composes_code_bank(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+
+    memset(bios, 0, sizeof(bios));
+    memset(cart, 0, sizeof(cart));
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, sizeof(bios), cart,
+                                           sizeof(cart)));
+    mb_machine_reset(&m);
+    m.cpu.pc = 0x3000u;  /* unmapped in the authored/trimmed map */
+    m.cpu.cb = 0x01u;
+
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.has_address);
+    TEST_ASSERT_TRUE(m.fault.has_effective_address);
+    TEST_ASSERT_TRUE(m.fault.is_fetch);
+    TEST_ASSERT_EQ(0x3000u, m.fault.address);
+    TEST_ASSERT_EQ(0x013000u, m.fault.effective_address);
     return 0;
 }
 
@@ -697,6 +777,8 @@ static int run_tests(void)
     failures += test_fast_full_cart();
     failures += test_boot_refusal_documents();
     failures += test_illegal_effective_address();
+    failures += test_data_fault_keeps_composed_page();
+    failures += test_fetch_fault_composes_code_bank();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",

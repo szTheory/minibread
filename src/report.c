@@ -118,7 +118,15 @@ void mb_report_human(const mb_machine *m, FILE *out)
     }
 
     if (f->has_address) {
-        fprintf(out, "address: 0x%04X\n", (unsigned)f->address);
+        /*
+         * A data fault carries a full 24-bit address; keep the hex form the
+         * same width as the value instead of dropping the page byte.
+         */
+        if (f->address > 0xFFFFu) {
+            fprintf(out, "address: 0x%06X\n", (unsigned)f->address);
+        } else {
+            fprintf(out, "address: 0x%04X\n", (unsigned)f->address);
+        }
     }
     if (f->has_effective_address) {
         fprintf(out, "effective_address: 0x%06X\n",
@@ -230,8 +238,15 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "\"");
 
     if (f->has_address) {
-        fprintf(out, ",\n  \"address\": %u,\n  \"address_hex\": \"0x%04X\"",
-                (unsigned)f->address, (unsigned)f->address);
+        if (f->address > 0xFFFFu) {
+            fprintf(out,
+                    ",\n  \"address\": %u,\n  \"address_hex\": \"0x%06X\"",
+                    (unsigned)f->address, (unsigned)f->address);
+        } else {
+            fprintf(out,
+                    ",\n  \"address\": %u,\n  \"address_hex\": \"0x%04X\"",
+                    (unsigned)f->address, (unsigned)f->address);
+        }
     }
     if (f->has_effective_address) {
         fprintf(out,

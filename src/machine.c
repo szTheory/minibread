@@ -25,12 +25,19 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
     fault->regs.yp = cpu->yp;
 
     /*
-     * A 24-bit effective address composes the fault's code bank with the
-     * 16-bit address. Stops without an address carry no effective address.
+     * The effective address is already 24 bits wide. A data access carries
+     * its EP/XP/YP-composed address unchanged; only an instruction fetch is a
+     * 16-bit PC that needs the code bank composed. Stops without an address
+     * carry no effective address.
      */
     if (fault->has_address) {
-        fault->effective_address =
-            ((uint32_t)fault->code_bank << 16) | (uint32_t)fault->address;
+        if (fault->is_fetch) {
+            fault->effective_address =
+                ((uint32_t)fault->code_bank << 16) |
+                ((uint32_t)fault->address & 0xFFFFu);
+        } else {
+            fault->effective_address = fault->address;
+        }
         fault->has_effective_address = true;
     } else {
         fault->effective_address = 0u;

@@ -77,8 +77,18 @@ typedef struct {
     uint8_t opcode_len;
     uint32_t address;
     bool has_address;
+    /*
+     * True when the faulting access was an instruction fetch at a 16-bit PC.
+     * A data access already carries the EP/XP/YP-composed 24-bit address, so
+     * only a fetch composes the code bank.
+     */
+    bool is_fetch;
     uint8_t code_bank;          /* CB at the stop */
-    uint32_t effective_address; /* (code_bank << 16) | address */
+    /*
+     * The full 24-bit address of the faulting access: the composed data
+     * address unchanged, or (code_bank << 16) | pc for an instruction fetch.
+     */
+    uint32_t effective_address;
     bool has_effective_address;
     uint64_t cycles;      /* cycles accumulated when the stop was recorded */
     mb_registers regs;    /* CPU registers at the stop */

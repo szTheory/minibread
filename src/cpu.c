@@ -148,7 +148,8 @@ static void write_reg8(mb_cpu *cpu, uint8_t code, uint8_t value)
     }
 }
 
-static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr)
+static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr,
+                                     bool is_fetch)
 {
     ctx->fault->reason = MB_STOP_ILLEGAL_ACCESS;
     ctx->fault->instr_pc = ctx->instr;
@@ -159,6 +160,7 @@ static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr)
     ctx->fault->opcode_len = ctx->opcode_len;
     ctx->fault->address = addr;
     ctx->fault->has_address = true;
+    ctx->fault->is_fetch = is_fetch;
     ctx->fault->code_bank = ctx->cpu->cb;
     return MB_STOP_ILLEGAL_ACCESS;
 }
@@ -180,7 +182,7 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx, uint8_t first,
 static bool read8(mb_exec_ctx *ctx, uint32_t addr, uint8_t *out)
 {
     if (mb_bus_read8(ctx->bus, addr, out) != MB_BUS_OK) {
-        (void)record_illegal(ctx, addr);
+        (void)record_illegal(ctx, addr, false);
         return false;
     }
     return true;
@@ -189,15 +191,21 @@ static bool read8(mb_exec_ctx *ctx, uint32_t addr, uint8_t *out)
 static bool write8(mb_exec_ctx *ctx, uint32_t addr, uint8_t value)
 {
     if (mb_bus_write8(ctx->bus, addr, value) != MB_BUS_OK) {
-        (void)record_illegal(ctx, addr);
+        (void)record_illegal(ctx, addr, false);
         return false;
     }
     return true;
 }
 
+/*
+ * An instruction fetch is the one access whose address is a 16-bit PC, so it
+ * records is_fetch and lets the report compose the code bank. Every data
+ * access already passes a 24-bit composed address.
+ */
 static bool fetch8(mb_exec_ctx *ctx, uint8_t *out)
 {
-    if (!read8(ctx, ctx->cpu->pc, out)) {
+    if (mb_bus_read8(ctx->bus, ctx->cpu->pc, out) != MB_BUS_OK) {
+        (void)record_illegal(ctx, ctx->cpu->pc, true);
         return false;
     }
     ctx->cpu->pc++;
