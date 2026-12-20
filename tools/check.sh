@@ -22,6 +22,16 @@ else
     printf '%s\n' "SKIP: public-tree checks need a Git checkout (NOT RUN)"
 fi
 
+# Fixture-manifest gate: one row per tracked fixture with a matching SHA-256
+# and an allowlisted license. It needs the tracked fixture inventory, so it is
+# guarded the same way as the public-tree checks.
+if git rev-parse --git-dir >/dev/null 2>&1; then
+    tools/check-fixtures.sh
+    sh tests/test_fixtures.sh
+else
+    printf '%s\n' "SKIP: fixture-manifest checks need a Git checkout (NOT RUN)"
+fi
+
 # License and vendored-header provenance: a missing item fails, never skips.
 if [ ! -f LICENSE ]; then
     printf '%s\n' "FAIL: LICENSE is missing" >&2
