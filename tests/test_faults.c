@@ -246,6 +246,49 @@ static int test_cycle_budget(void)
 }
 
 /*
+ * A non-sticky stop must not block a later call. After a cycle-budget or
+ * frame-limit return the consumer raises the bound and calls mb_machine_run
+ * again; the run must advance instead of replaying the stale marker (WR-07).
+ */
+static int test_resume_after_non_sticky_stop(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    mb_stop_reason reason;
+    uint64_t first_cycles;
+
+    /* Cycle-budget stop: raise the budget and make progress. */
+    if (prepare(MB_BUDGET_FIXTURE, 40u, &m, bios, cart) != 0) {
+        return 1;
+    }
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, reason);
+    first_cycles = m.cpu.cycles;
+    m.budget = MB_DEFAULT_CYCLE_BUDGET;
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, reason);
+    TEST_ASSERT_TRUE(m.cpu.cycles > first_cycles);
+
+    /* Frame-limit stop: raise the limit and reach the next frame. */
+    if (prepare(MB_BUDGET_FIXTURE, MB_DEFAULT_CYCLE_BUDGET, &m, bios, cart) !=
+        0) {
+        return 1;
+    }
+    m.frames_limited = true;
+    m.frame_limit = 1u;
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    first_cycles = m.cpu.cycles;
+    m.frame_limit = 2u;
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_TRUE(m.cpu.cycles > first_cycles);
+    TEST_ASSERT_TRUE(m.frame_index >= 2u);
+    return 0;
+}
+
+/*
  * The wrong-marker fixture latches 0x00 and completes. The report classifies
  * that as check_failure, not a fault: the exit-code boundary is asserted
  * again by the runner checks in the integration suite.
@@ -294,6 +337,7 @@ static int run_tests(void)
     failures += test_illegal_access();
     failures += test_marker_masked();
     failures += test_cycle_budget();
+    failures += test_resume_after_non_sticky_stop();
     failures += test_wrong_marker();
 
     if (failures != 0) {
@@ -303,7 +347,7 @@ static int run_tests(void)
     }
 
     printf("PASS: planted faults unsupported, illegal access, masked marker, "
-           "budget and wrong marker\n");
+           "budget, resumed non-sticky stops and wrong marker\n");
     return 0;
 }
 

@@ -369,10 +369,18 @@ static void frame_tick(mb_machine *m)
 
 mb_stop_reason mb_machine_run(mb_machine *m)
 {
-    /* A fault recorded during reset (unreadable vector) stops the run first. */
-    if (m->fault.reason != MB_STOP_NONE) {
+    /*
+     * Only a guest fault is sticky, matching mb_machine_step_frame. The
+     * frame-complete and budget returns are non-sticky markers recorded in the
+     * same field, so a consumer that raises frame_limit or budget and calls
+     * again must make progress instead of returning the stale marker. A
+     * reset-vector fault is an illegal access, so it stays sticky.
+     */
+    if (m->fault.reason == MB_STOP_UNSUPPORTED_OPCODE ||
+        m->fault.reason == MB_STOP_ILLEGAL_ACCESS) {
         return m->fault.reason;
     }
+    memset(&m->fault, 0, sizeof(m->fault));
 
     /*
      * A consumer may set frames_limited and frame_limit directly after reset,
