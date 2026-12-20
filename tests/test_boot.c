@@ -37,6 +37,18 @@ static void plant_header(uint8_t *image, size_t header_offset)
            discriminator, sizeof(discriminator));
 }
 
+static void plant_bios_reset_word(uint8_t *bios)
+{
+    bios[0] = (uint8_t)(MB_BIOS_RESET_WORD & 0xFFu);
+    bios[1] = (uint8_t)((MB_BIOS_RESET_WORD >> 8) & 0xFFu);
+}
+
+static void plant_bios_discriminator(uint8_t *bios)
+{
+    memcpy(bios + (size_t)MB_BIOS_DISCRIMINATOR_OFFSET, discriminator,
+           sizeof(discriminator));
+}
+
 static mb_cart_load_result validate_for(const uint8_t *data, size_t len,
                                         mb_cart_layout requested,
                                         mb_boot_mode boot_mode,
@@ -114,6 +126,114 @@ static int test_fast_boot_state(void)
     /* The EEPROM array survives fast boot exactly as it survives reset. */
     TEST_ASSERT_EQ(0x5A, m.eeprom.data[0]);
     TEST_ASSERT_EQ(0xA5, m.eeprom.data[MB_EEPROM_SIZE - 1u]);
+
+    /* Fast boot clears any prior identity: it can never report a stock claim. */
+    {
+        mb_bios_identity_detail prior;
+
+        memset(&prior, 0, sizeof(prior));
+        prior.checked = true;
+        prior.size_ok = true;
+        prior.vector_ok = true;
+        prior.nintendo_ok = true;
+        prior.result = MB_BIOS_IDENTITY_STOCK;
+        mb_machine_set_bios_identity(&m, &prior);
+        mb_machine_fast_boot(&m);
+        TEST_ASSERT_TRUE(!m.bios_identity.checked);
+        TEST_ASSERT_EQ(MB_BIOS_IDENTITY_UNKNOWN, m.bios_identity.result);
+    }
+    return 0;
+}
+
+static int test_bios_identity_names(void)
+{
+    TEST_ASSERT_TRUE(strcmp(mb_bios_identity_name(MB_BIOS_IDENTITY_UNKNOWN),
+                            "unknown") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_bios_identity_name(MB_BIOS_IDENTITY_STOCK),
+                            "stock") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_bios_identity_name(MB_BIOS_IDENTITY_BAD_SIZE),
+                            "bad_size") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_bios_identity_name(MB_BIOS_IDENTITY_BAD_VECTOR),
+                            "bad_vector") == 0);
+    TEST_ASSERT_TRUE(
+        strcmp(mb_bios_identity_name(
+                   MB_BIOS_IDENTITY_MISSING_DISCRIMINATOR),
+               "missing_nintendo") == 0);
+    TEST_ASSERT_TRUE(mb_bios_identity_name((mb_bios_identity)99) != NULL);
+    return 0;
+}
+
+static int test_bios_identity_bad_size(void)
+{
+    uint8_t bios[MB_BIOS_IDENTITY_SIZE];
+    mb_bios_identity_detail detail;
+
+    memset(bios, 0, sizeof(bios));
+    plant_bios_reset_word(bios);
+    plant_bios_discriminator(bios);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_BAD_SIZE,
+                   mb_bios_check_identity(bios, sizeof(bios) - 1u, &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(!detail.size_ok);
+    TEST_ASSERT_TRUE(!detail.vector_ok);
+    TEST_ASSERT_TRUE(!detail.nintendo_ok);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_BAD_SIZE, detail.result);
+    return 0;
+}
+
+static int test_bios_identity_bad_vector(void)
+{
+    uint8_t bios[MB_BIOS_IDENTITY_SIZE];
+    mb_bios_identity_detail detail;
+
+    memset(bios, 0, sizeof(bios));
+    plant_bios_discriminator(bios);
+    /* The right discriminator but the wrong reset word. */
+    bios[0] = 0x10u;
+    bios[1] = 0x00u;
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_BAD_VECTOR,
+                   mb_bios_check_identity(bios, sizeof(bios), &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(detail.size_ok);
+    TEST_ASSERT_TRUE(!detail.vector_ok);
+    TEST_ASSERT_TRUE(!detail.nintendo_ok);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_BAD_VECTOR, detail.result);
+    return 0;
+}
+
+static int test_bios_identity_missing_discriminator(void)
+{
+    uint8_t bios[MB_BIOS_IDENTITY_SIZE];
+    mb_bios_identity_detail detail;
+
+    /* The FreeBIOS-like shape: right size and vector, no discriminator. */
+    memset(bios, 0, sizeof(bios));
+    plant_bios_reset_word(bios);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_MISSING_DISCRIMINATOR,
+                   mb_bios_check_identity(bios, sizeof(bios), &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(detail.size_ok);
+    TEST_ASSERT_TRUE(detail.vector_ok);
+    TEST_ASSERT_TRUE(!detail.nintendo_ok);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_MISSING_DISCRIMINATOR, detail.result);
+    return 0;
+}
+
+static int test_bios_identity_stock(void)
+{
+    uint8_t bios[MB_BIOS_IDENTITY_SIZE];
+    mb_bios_identity_detail detail;
+
+    memset(bios, 0, sizeof(bios));
+    plant_bios_reset_word(bios);
+    plant_bios_discriminator(bios);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_STOCK,
+                   mb_bios_check_identity(bios, sizeof(bios), &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(detail.size_ok);
+    TEST_ASSERT_TRUE(detail.vector_ok);
+    TEST_ASSERT_TRUE(detail.nintendo_ok);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_STOCK, detail.result);
     return 0;
 }
 
@@ -187,6 +307,11 @@ static int run_tests(void)
 
     failures += test_boot_mode_names();
     failures += test_fast_boot_state();
+    failures += test_bios_identity_names();
+    failures += test_bios_identity_bad_size();
+    failures += test_bios_identity_bad_vector();
+    failures += test_bios_identity_missing_discriminator();
+    failures += test_bios_identity_stock();
     failures += test_authored_auto_trimmed();
     failures += test_stock_auto_full();
     failures += test_stock_auto_refuses_trimmed();

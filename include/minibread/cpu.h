@@ -69,10 +69,17 @@ typedef struct {
 typedef struct {
     mb_stop_reason reason;
     uint16_t instr_pc;
-    uint8_t opcode[2];
+    /*
+     * The capacity is four bytes for Phase 5; Phase 4 fetches at most two and
+     * leaves the remaining slots zero.
+     */
+    uint8_t opcode[4];
     uint8_t opcode_len;
     uint32_t address;
     bool has_address;
+    uint8_t code_bank;          /* CB at the stop */
+    uint32_t effective_address; /* (code_bank << 16) | address */
+    bool has_effective_address;
     uint64_t cycles;      /* cycles accumulated when the stop was recorded */
     mb_registers regs;    /* CPU registers at the stop */
 } mb_fault;

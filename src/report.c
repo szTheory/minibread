@@ -56,6 +56,14 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
     fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
     fprintf(out, "boot_mode: %s\n", mb_boot_mode_name(m->boot_mode));
+    fprintf(out,
+            "bios_identity: checked=%s result=%s size_ok=%s vector_ok=%s "
+            "nintendo_ok=%s\n",
+            m->bios_identity.checked ? "true" : "false",
+            mb_bios_identity_name(m->bios_identity.result),
+            m->bios_identity.size_ok ? "true" : "false",
+            m->bios_identity.vector_ok ? "true" : "false",
+            m->bios_identity.nintendo_ok ? "true" : "false");
     fprintf(out, "cart: writes=%" PRIu64 " write_policy=%s\n",
             m->bus.cart_writes,
             m->bus.cart_writes_fault ? "fault" : "ignore");
@@ -95,11 +103,12 @@ void mb_report_human(const mb_machine *m, FILE *out)
             (unsigned)r->nb, (unsigned)r->cb, (unsigned)r->ep,
             (unsigned)r->xp, (unsigned)r->yp);
     fprintf(out, "bank: 0x%02X\n", (unsigned)r->cb);
+    fprintf(out, "code_bank: 0x%02X\n", (unsigned)f->code_bank);
 
     if (f->opcode_len > 0u) {
         size_t len = (size_t)f->opcode_len;
-        if (len > 2u) {
-            len = 2u;
+        if (len > 4u) {
+            len = 4u;
         }
         fprintf(out, "opcode:");
         for (i = 0u; i < len; i++) {
@@ -111,6 +120,10 @@ void mb_report_human(const mb_machine *m, FILE *out)
     if (f->has_address) {
         fprintf(out, "address: 0x%04X\n", (unsigned)f->address);
     }
+    if (f->has_effective_address) {
+        fprintf(out, "effective_address: 0x%06X\n",
+                (unsigned)f->effective_address);
+    }
 }
 
 void mb_report_json(const mb_machine *m, FILE *out)
@@ -120,8 +133,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
     size_t i;
     size_t len = (size_t)f->opcode_len;
 
-    if (len > 2u) {
-        len = 2u;
+    if (len > 4u) {
+        len = 4u;
     }
 
     fprintf(out, "{\n");
@@ -133,6 +146,14 @@ void mb_report_json(const mb_machine *m, FILE *out)
             mb_cart_layout_name(m->cart_layout));
     fprintf(out, "  \"boot_mode\": \"%s\",\n",
             mb_boot_mode_name(m->boot_mode));
+    fprintf(out,
+            "  \"bios_identity\": {\"checked\": %s, \"result\": \"%s\", "
+            "\"size_ok\": %s, \"vector_ok\": %s, \"nintendo_ok\": %s},\n",
+            m->bios_identity.checked ? "true" : "false",
+            mb_bios_identity_name(m->bios_identity.result),
+            m->bios_identity.size_ok ? "true" : "false",
+            m->bios_identity.vector_ok ? "true" : "false",
+            m->bios_identity.nintendo_ok ? "true" : "false");
     fprintf(out,
             "  \"cart\": {\"writes\": %" PRIu64 ", "
             "\"write_policy\": \"%s\"},\n",
@@ -192,6 +213,7 @@ void mb_report_json(const mb_machine *m, FILE *out)
             (unsigned)r->ep, (unsigned)r->xp, (unsigned)r->yp);
     fprintf(out, "  },\n");
     fprintf(out, "  \"bank\": %u,\n", (unsigned)r->cb);
+    fprintf(out, "  \"code_bank\": %u,\n", (unsigned)f->code_bank);
 
     fprintf(out, "  \"opcode\": [");
     for (i = 0u; i < len; i++) {
@@ -210,6 +232,13 @@ void mb_report_json(const mb_machine *m, FILE *out)
     if (f->has_address) {
         fprintf(out, ",\n  \"address\": %u,\n  \"address_hex\": \"0x%04X\"",
                 (unsigned)f->address, (unsigned)f->address);
+    }
+    if (f->has_effective_address) {
+        fprintf(out,
+                ",\n  \"effective_address\": %u,\n"
+                "  \"effective_address_hex\": \"0x%06X\"",
+                (unsigned)f->effective_address,
+                (unsigned)f->effective_address);
     }
 
     fprintf(out, "\n}\n");
@@ -233,5 +262,44 @@ void mb_report_refusal_json(mb_cart_load_result result,
             mb_cart_layout_name(requested));
     fprintf(out, "  \"boot_mode\": \"%s\"\n",
             mb_boot_mode_name(boot_mode));
+    fprintf(out, "}\n");
+}
+
+void mb_report_boot_refusal_json(const char *reason, mb_cart_layout requested,
+                                 mb_boot_mode boot_mode,
+                                 const mb_bios_identity_detail *detail,
+                                 FILE *out)
+{
+    bool checked = false;
+    bool size_ok = false;
+    bool vector_ok = false;
+    bool nintendo_ok = false;
+    mb_bios_identity result = MB_BIOS_IDENTITY_UNKNOWN;
+
+    /*
+     * The identity booleans come from the stored detail; only a refusal that
+     * never ran the check (bios_required) reports the zeroed defaults.
+     */
+    if (detail != NULL) {
+        checked = detail->checked;
+        size_ok = detail->size_ok;
+        vector_ok = detail->vector_ok;
+        nintendo_ok = detail->nintendo_ok;
+        result = detail->result;
+    }
+
+    fprintf(out, "{\n");
+    fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
+    fprintf(out, "  \"status\": \"refused\",\n");
+    fprintf(out, "  \"reason\": \"%s\",\n", reason);
+    fprintf(out, "  \"cart_layout\": \"%s\",\n",
+            mb_cart_layout_name(requested));
+    fprintf(out, "  \"boot_mode\": \"%s\",\n", mb_boot_mode_name(boot_mode));
+    fprintf(out,
+            "  \"bios_identity\": {\"checked\": %s, \"result\": \"%s\", "
+            "\"size_ok\": %s, \"vector_ok\": %s, \"nintendo_ok\": %s}\n",
+            checked ? "true" : "false", mb_bios_identity_name(result),
+            size_ok ? "true" : "false", vector_ok ? "true" : "false",
+            nintendo_ok ? "true" : "false");
     fprintf(out, "}\n");
 }

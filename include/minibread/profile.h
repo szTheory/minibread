@@ -77,6 +77,17 @@
 #define MB_CART_MIN_SIZE 0xD0u
 
 /*
+ * Stock-BIOS structural identity (D-08). These are declared check offsets,
+ * not a copy of any firmware: the image must be exactly 4096 bytes, the
+ * little-endian word at offset 0 must be the reset entry, and the header
+ * discriminator must sit at 0x0E1A. A FreeBIOS-like image omits that
+ * discriminator and is rejected structurally; no firmware hash is used.
+ */
+#define MB_BIOS_IDENTITY_SIZE 4096u
+#define MB_BIOS_RESET_WORD 0x009Au
+#define MB_BIOS_DISCRIMINATOR_OFFSET 0x0E1Au
+
+/*
  * Phase 2 declared profile.
  *
  * Every value below is a declared profile value for the authored machine,

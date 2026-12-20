@@ -35,6 +35,12 @@ typedef struct {
     mb_eeprom eeprom;
     /* Explicit boot mode (D-08); always reported and never inferred. */
     mb_boot_mode boot_mode;
+    /*
+     * Stored stock-BIOS identity detail. Every report boolean is read from
+     * this struct; fast boot leaves it checked=false/result=unknown, so a
+     * fast run can never report a stock identity.
+     */
+    mb_bios_identity_detail bios_identity;
     /* Resolved by the loader and reported as cart_layout; never inferred. */
     mb_cart_layout cart_layout;
     /*
@@ -95,6 +101,13 @@ void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
 
 /* Set the explicit boot mode reported by the machine. */
 void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode);
+
+/*
+ * Store the stock-BIOS identity detail the report reads. A NULL detail resets
+ * it to checked=false/result=unknown.
+ */
+void mb_machine_set_bios_identity(mb_machine *m,
+                                  const mb_bios_identity_detail *detail);
 
 /*
  * Fast boot (D-08): the labelled diagnostic exception. Clear RAM, load the

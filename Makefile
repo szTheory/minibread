@@ -156,6 +156,9 @@ $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
+$(BUILD)/bios_stock_shaped_bytes.o: fixtures/bios_stock_shaped_bytes.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/bios_stock_shaped_bytes.c -o $@
+
 # --- Shared libretro core -------------------------------------------------
 # The adapter links CORE_OBJS + libretro.o + reset_witness_bytes.o only; the
 # runner's main.o, report.o and save.o are deliberately absent.
@@ -255,7 +258,7 @@ $(BUILD)/test_boot.o: tests/test_boot.c tests/test.h include/minibread/boot.h in
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_faults.c -o $@
 
-$(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/cart.h include/minibread/report.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/report.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_runner.c -o $@
 
 $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -329,6 +332,7 @@ $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/report.o \
                       $(BUILD)/reset_witness_bytes.o \
+                      $(BUILD)/bios_stock_shaped_bytes.o \
                       $(BUILD)/play_scene_bytes.o $(BUILD)/test_runner.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 

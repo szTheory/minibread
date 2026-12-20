@@ -154,9 +154,12 @@ static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr)
     ctx->fault->instr_pc = ctx->instr;
     ctx->fault->opcode[0] = ctx->opcode[0];
     ctx->fault->opcode[1] = ctx->opcode[1];
+    ctx->fault->opcode[2] = 0u;
+    ctx->fault->opcode[3] = 0u;
     ctx->fault->opcode_len = ctx->opcode_len;
     ctx->fault->address = addr;
     ctx->fault->has_address = true;
+    ctx->fault->code_bank = ctx->cpu->cb;
     return MB_STOP_ILLEGAL_ACCESS;
 }
 
@@ -167,7 +170,10 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx, uint8_t first,
     ctx->fault->instr_pc = ctx->instr;
     ctx->fault->opcode[0] = first;
     ctx->fault->opcode[1] = second;
+    ctx->fault->opcode[2] = 0u;
+    ctx->fault->opcode[3] = 0u;
     ctx->fault->opcode_len = len;
+    ctx->fault->code_bank = ctx->cpu->cb;
     return MB_STOP_UNSUPPORTED_OPCODE;
 }
 

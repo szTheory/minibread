@@ -476,7 +476,9 @@ int main(int argc, char **argv)
     bool frames_limited = false;
     bool have_cycles = false;
     bool have_rtc = false;
+    bool bios_provided = false;
     bool json_output = false;
+    mb_bios_identity_detail bios_identity;
     mb_boot_mode boot_mode = MB_BOOT_AUTHORED;
     mb_cart_layout cart_layout_request = MB_CART_LAYOUT_AUTO;
     mb_cart_layout cart_layout = MB_CART_LAYOUT_UNKNOWN;
@@ -503,6 +505,7 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             bios_path = argv[++i];
+            bios_provided = true;
         } else if (strcmp(arg, "--cart") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --cart requires a path\n");
@@ -711,11 +714,47 @@ int main(int argc, char **argv)
         }
     }
 
+    /*
+     * A stock claim needs an explicitly supplied BIOS. The authored default
+     * is never silently reused for a stock run, and a stock run is refused
+     * before any guest cycle when --bios is absent.
+     */
+    if (boot_mode == MB_BOOT_STOCK && !bios_provided) {
+        if (json_output) {
+            mb_report_boot_refusal_json("bios_required", cart_layout_request,
+                                        boot_mode, NULL, stdout);
+        } else {
+            fprintf(stderr,
+                    "error: --boot stock requires an explicit --bios\n");
+        }
+        return MB_EXIT_USAGE;
+    }
+
     memset(bios, 0, sizeof(bios));
     memset(cart_image, 0, sizeof(cart_image));
+    memset(&bios_identity, 0, sizeof(bios_identity));
 
     if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
                    &bios_len) != 0) {
+        return MB_EXIT_USAGE;
+    }
+
+    /*
+     * Stock boot runs the structural identity checks on the loaded BIOS. A
+     * non-stock result refuses before the cartridge is validated or any guest
+     * cycle runs; there is no FreeBIOS fallback.
+     */
+    if (boot_mode == MB_BOOT_STOCK &&
+        mb_bios_check_identity(bios, bios_len, &bios_identity) !=
+            MB_BIOS_IDENTITY_STOCK) {
+        if (json_output) {
+            mb_report_boot_refusal_json("bios_not_stock", cart_layout_request,
+                                        boot_mode, &bios_identity, stdout);
+        } else {
+            fprintf(stderr, "error: BIOS %s is not a stock image: %s\n",
+                    bios_path,
+                    mb_bios_identity_name(bios_identity.result));
+        }
         return MB_EXIT_USAGE;
     }
 
@@ -739,6 +778,13 @@ int main(int argc, char **argv)
             if (cart_result != MB_CART_LOAD_OK && !json_output) {
                 fprintf(stderr, "error: cartridge %s: %s\n", cart_path,
                         mb_cart_load_result_name(cart_result));
+                if (boot_mode == MB_BOOT_STOCK &&
+                    cart_result == MB_CART_LOAD_MISSING_HEADER) {
+                    fprintf(stderr,
+                            "hint: a stock run needs a full image; pass "
+                            "--cart-layout trimmed or use --boot "
+                            "authored|fast\n");
+                }
             }
         }
         if (cart_result != MB_CART_LOAD_OK) {
@@ -756,6 +802,9 @@ int main(int argc, char **argv)
         return MB_EXIT_USAGE;
     }
     mb_machine_set_boot_mode(&machine, boot_mode);
+    if (boot_mode == MB_BOOT_STOCK) {
+        mb_machine_set_bios_identity(&machine, &bios_identity);
+    }
 
     /*
      * Bind the audio buffer after construction and before reset. Reset clears

@@ -209,6 +209,12 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(strcmp(boot_mode, "authored") == 0 ||
                      strcmp(boot_mode, "stock") == 0 ||
                      strcmp(boot_mode, "fast") == 0);
+    /* Schema 3: every document carries the stored BIOS identity detail. */
+    TEST_ASSERT_TRUE(find_key(json, "bios_identity") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "checked") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "size_ok") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "vector_ok") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "nintendo_ok") != NULL);
     /* Schema 3: the cart object carries writes and the write policy. */
     TEST_ASSERT_TRUE(find_key(json, "cart") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"cart\": {\"writes\":") != NULL);
@@ -642,7 +648,65 @@ static int constructed_boot_modes(void)
         }
         fclose(file);
         TEST_ASSERT_TRUE(strstr(json, "\"boot_mode\": \"fast\"") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"checked\": false") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"result\": \"unknown\"") != NULL);
     }
+    return 0;
+}
+
+/*
+ * The bios_identity object reads every boolean from the stored detail: a
+ * stored stock result reports stock and all three checks true; a stored
+ * missing result reports the failing check false.
+ */
+static int constructed_bios_identity(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.bios_identity.checked = true;
+    m.bios_identity.size_ok = true;
+    m.bios_identity.vector_ok = true;
+    m.bios_identity.nintendo_ok = true;
+    m.bios_identity.result = MB_BIOS_IDENTITY_STOCK;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read stock identity document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"checked\": true") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"result\": \"stock\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"size_ok\": true") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"vector_ok\": true") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"nintendo_ok\": true") != NULL);
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.bios_identity.checked = true;
+    m.bios_identity.size_ok = true;
+    m.bios_identity.vector_ok = true;
+    m.bios_identity.nintendo_ok = false;
+    m.bios_identity.result = MB_BIOS_IDENTITY_MISSING_DISCRIMINATOR;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read missing identity document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"result\": \"missing_nintendo\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"nintendo_ok\": false") != NULL);
     return 0;
 }
 
@@ -692,6 +756,7 @@ int main(int argc, char **argv)
         failures += constructed_illegal();
         failures += constructed_layout();
         failures += constructed_boot_modes();
+        failures += constructed_bios_identity();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;

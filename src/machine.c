@@ -23,6 +23,19 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
     fault->regs.ep = cpu->ep;
     fault->regs.xp = cpu->xp;
     fault->regs.yp = cpu->yp;
+
+    /*
+     * A 24-bit effective address composes the fault's code bank with the
+     * 16-bit address. Stops without an address carry no effective address.
+     */
+    if (fault->has_address) {
+        fault->effective_address =
+            ((uint32_t)fault->code_bank << 16) | (uint32_t)fault->address;
+        fault->has_effective_address = true;
+    } else {
+        fault->effective_address = 0u;
+        fault->has_effective_address = false;
+    }
 }
 
 /*
@@ -281,6 +294,17 @@ void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode)
     m->boot_mode = mode;
 }
 
+void mb_machine_set_bios_identity(mb_machine *m,
+                                  const mb_bios_identity_detail *detail)
+{
+    if (detail == NULL) {
+        memset(&m->bios_identity, 0, sizeof(m->bios_identity));
+        m->bios_identity.result = MB_BIOS_IDENTITY_UNKNOWN;
+        return;
+    }
+    m->bios_identity = *detail;
+}
+
 void mb_machine_fast_boot(mb_machine *m)
 {
     /*
@@ -314,6 +338,8 @@ void mb_machine_fast_boot(mb_machine *m)
     mb_input_latch(&m->input);
 
     memset(&m->fault, 0, sizeof(m->fault));
+    /* Fast boot records no BIOS identity: checked=false, result=unknown. */
+    memset(&m->bios_identity, 0, sizeof(m->bios_identity));
     m->instr_pc = MB_CART_VECTOR_ADDR;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;

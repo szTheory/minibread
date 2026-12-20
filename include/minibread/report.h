@@ -36,6 +36,11 @@
  * Schema 3 adds the top-level "boot_mode" string ("authored", "stock" or
  * "fast") immediately after "cart_layout". The mode is always reported and
  * never used to change pass/fail.
+ *
+ * Schema 3 adds the top-level "bios_identity" object ("checked", "result",
+ * "size_ok", "vector_ok", "nintendo_ok") read from the stored detail struct,
+ * and the extended first-fault context: "code_bank", "effective_address",
+ * "effective_address_hex" and up to four opcode bytes.
  */
 #define MB_JSON_SCHEMA_VERSION 3
 
@@ -70,5 +75,18 @@ void mb_report_json(const mb_machine *m, FILE *out);
 void mb_report_refusal_json(mb_cart_load_result result,
                             mb_cart_layout requested, mb_boot_mode boot_mode,
                             FILE *out);
+
+/*
+ * Fixed-schema boot refusal for a --boot stock run that cannot proceed:
+ * reason is one of the fixed strings "bios_required" or "bios_not_stock".
+ * For bios_required detail is NULL and the identity object is
+ * checked=false/result=unknown; for bios_not_stock every boolean and the
+ * result come from the stored detail, never a hardcoded value. No path,
+ * filename or hash is emitted.
+ */
+void mb_report_boot_refusal_json(const char *reason, mb_cart_layout requested,
+                                 mb_boot_mode boot_mode,
+                                 const mb_bios_identity_detail *detail,
+                                 FILE *out);
 
 #endif /* MB_REPORT_H */
