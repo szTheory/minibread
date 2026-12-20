@@ -267,6 +267,10 @@ static int load_table(const char *path, gv_row *rows, size_t *out_count,
         if (line[0] == '\0') {
             continue;
         }
+        /* Header notes are comments, as in tools/gen-spec.c. */
+        if (line[0] == '#') {
+            continue;
+        }
         if (!header_seen) {
             if (strcmp(line, GV_HEADER) != 0) {
                 fprintf(stderr,
@@ -501,6 +505,7 @@ int main(int argc, char **argv)
     FILE *vec;
     FILE *inc;
     size_t i;
+    unsigned skipped_cells = 0u;
 
     if (argc == 3 && strcmp(argv[1], "--hash") == 0) {
         if (load_table(argv[2], rows, &count, &hash) != 0) {
@@ -569,7 +574,6 @@ int main(int argc, char **argv)
         sanitize_name(name, sizeof(name), row->cell);
         if (strcmp(row->mnemonic, "undefined") == 0) {
             char fault_name[GV_FIELD_MAX + 8u];
-
             (void)snprintf(fault_name, sizeof(fault_name), "fault_%s", name);
             if (!prefix_value(row->prefix, &prefix) ||
                 !parse_hex_byte(row->byte, &byte)) {
@@ -609,6 +613,14 @@ int main(int argc, char **argv)
                     "\"fact-table\", \"undefined cell\" },\n");
             continue;
         }
+        /*
+         * 0xCE and 0xCF are expansion-prefix cells, not standalone
+         * instructions. Their subtable rows carry the vectors.
+         */
+        if (strcmp(row->mnemonic, "EXPAND") == 0) {
+            skipped_cells++;
+            continue;
+        }
 
         if (!prefix_value(row->prefix, &prefix) ||
             !parse_hex_byte(row->byte, &byte) ||
@@ -622,6 +634,7 @@ int main(int argc, char **argv)
             uint8_t code[4] = { 0u, 0u, 0u, 0u };
             size_t code_len = (size_t)row_bytes;
             size_t case_index;
+            bool unsupported = false;
 
             if (code_len > sizeof(code)) {
                 fail("instruction is longer than four bytes", row->cell);
@@ -658,8 +671,19 @@ int main(int argc, char **argv)
                 }
                 format_state(initial, sizeof(initial), &state);
                 result = mb_ref_step(&state, code, code_len, &cycles);
-                if (result.stop != MB_REF_STOP_NONE ||
+                /*
+                 * The fact table marks every valid cell, including forms the
+                 * reference model and decoder do not implement yet. The
+                 * coverage manifest (plan 05-06) reports the gap; the vector
+                 * baseline carries exec vectors only for executed forms.
+                 */
+                if (result.stop == MB_REF_STOP_UNSUPPORTED ||
+                    result.stop == MB_REF_STOP_ILLEGAL ||
                     result.diff_overflow) {
+                    unsupported = true;
+                    break;
+                }
+                if (result.stop != MB_REF_STOP_NONE) {
                     fprintf(stderr,
                             "gen-vectors: reference model did not execute "
                             "cell %s in case %lu\n",
@@ -696,7 +720,18 @@ int main(int argc, char **argv)
                 emit_inc_string(inc, row->cell);
                 fprintf(inc, " },\n");
             }
+            if (unsupported) {
+                skipped_cells++;
+                continue;
+            }
         }
+    }
+
+    if (skipped_cells > 0u) {
+        fprintf(stderr,
+                "gen-vectors: skipped %u valid cell(s) the reference model "
+                "does not execute\n",
+                skipped_cells);
     }
 
     fprintf(inc,

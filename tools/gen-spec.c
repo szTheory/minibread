@@ -234,13 +234,15 @@ static int parse_row(char **fields, gs_row *row, size_t line_no)
     }
 
     if (!parse_prefix(row->prefix, &prefix)) {
-        fprintf(stderr, "gen-spec: line %lu has an unknown prefix '%s'\n",
-                (unsigned long)line_no, row->prefix);
+        fprintf(stderr,
+                "gen-spec: line %lu cell %s has an unknown prefix '%s'\n",
+                (unsigned long)line_no, row->cell, row->prefix);
         return 1;
     }
     if (!parse_hex_byte(row->byte, &byte)) {
-        fprintf(stderr, "gen-spec: line %lu has an invalid byte '%s'\n",
-                (unsigned long)line_no, row->byte);
+        fprintf(stderr,
+                "gen-spec: line %lu cell %s has an invalid byte '%s'\n",
+                (unsigned long)line_no, row->cell, row->byte);
         return 1;
     }
     if (strcmp(row->prefix, "0") == 0) {
@@ -271,13 +273,14 @@ static int parse_row(char **fields, gs_row *row, size_t line_no)
         return 1;
     }
     if (!mnemonic_known(row->mnemonic)) {
-        fprintf(stderr, "gen-spec: line %lu has an unknown mnemonic '%s'\n",
-                (unsigned long)line_no, row->mnemonic);
+        fprintf(stderr,
+                "gen-spec: line %lu cell %s has an unknown mnemonic '%s'\n",
+                (unsigned long)line_no, row->cell, row->mnemonic);
         return 1;
     }
     if (row->cite[0] == '\0' || strcmp(row->cite, "-") == 0) {
-        fprintf(stderr, "gen-spec: line %lu has no citation\n",
-                (unsigned long)line_no);
+        fprintf(stderr, "gen-spec: line %lu cell %s has no citation\n",
+                (unsigned long)line_no, row->cell);
         return 1;
     }
     return 0;
@@ -286,6 +289,42 @@ static int parse_row(char **fields, gs_row *row, size_t line_no)
 static bool row_is_valid(const gs_row *row)
 {
     return strcmp(row->mnemonic, "undefined") != 0;
+}
+
+/*
+ * Every cell in the first-byte, CE and CF spaces must appear exactly once.
+ * Duplicates are rejected while loading; this pass rejects a missing cell.
+ * The table is the coverage denominator, so a gap is a lint failure rather
+ * than a smaller report.
+ */
+static int check_complete(const gs_row *rows, size_t count)
+{
+    bool seen[3][256];
+    size_t i;
+    unsigned pi;
+    unsigned byte;
+
+    memset(seen, 0, sizeof(seen));
+    for (i = 0u; i < count; i++) {
+        uint8_t prefix = 0u;
+        uint8_t value = 0u;
+
+        (void)parse_prefix(rows[i].prefix, &prefix);
+        (void)parse_hex_byte(rows[i].byte, &value);
+        pi = (prefix == 0x00u) ? 0u : ((prefix == 0xCEu) ? 1u : 2u);
+        seen[pi][value] = true;
+    }
+    for (pi = 0u; pi < 3u; pi++) {
+        for (byte = 0u; byte < 256u; byte++) {
+            if (!seen[pi][byte]) {
+                fprintf(stderr, "gen-spec: missing cell %s:%02X\n",
+                        (pi == 0u) ? "0" : ((pi == 1u) ? "CE" : "CF"),
+                        (unsigned)byte);
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static int load_table(const char *path, gs_row *rows, size_t *out_count)
@@ -383,6 +422,9 @@ static int load_table(const char *path, gs_row *rows, size_t *out_count)
     }
     if (count == 0u) {
         fail("input has no rows", path);
+        return 1;
+    }
+    if (check_complete(rows, count) != 0) {
         return 1;
     }
     *out_count = count;

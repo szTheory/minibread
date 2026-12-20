@@ -13,6 +13,11 @@ cd "$ROOT"
 tools/check-private-content.sh
 sh tests/test_private_content.sh
 
+# ISA fact-table gate: regenerate the C mirror, derive the 768-cell counts and
+# prove each planted malformed table is rejected. It is independent of the
+# vector file and needs no private input.
+sh tools/check-spec.sh
+
 # Public-tree checks only make sense in a Git checkout. A release tarball has
 # no .git, so record the skip explicitly instead of failing the build.
 if git rev-parse --git-dir >/dev/null 2>&1; then

@@ -24,6 +24,12 @@
 #include "minibread/profile.h"
 #include "test.h"
 
+/*
+ * The generated fact table is included directly so this test reads the same
+ * rows the decoder compiles, without a second hand-maintained valid list.
+ */
+#include "../src/isa_spec.inc"
+
 #define MB_SYN_VECTOR_PATH "tests/vectors/s1c88_syn.vec"
 #define MB_FLAT_SIZE (16u * 1024u * 1024u)
 #define MB_FLAT_WINDOW 0x10000u
@@ -407,15 +413,84 @@ static int run_vector(const char *name, const char *kind,
     return 0;
 }
 
+/*
+ * Fact-table lookup assertions. Every one of the 768 cells resolves; every
+ * implemented cell is valid; the two documented first-byte undefined cells
+ * are classified undefined.
+ */
+static int test_lookup(void)
+{
+    static const uint8_t implemented_first[] = {
+        0x00u, 0x01u, 0x02u, 0x08u, 0x09u, 0x0Au,
+        0x10u, 0x11u, 0x12u, 0x18u, 0x19u, 0x1Au,
+        0x20u, 0x21u, 0x22u, 0x28u, 0x29u, 0x2Au,
+        0x30u, 0x31u, 0x32u, 0x38u, 0x39u, 0x3Au,
+        0x40u, 0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u,
+        0x48u, 0x49u, 0x4Au, 0x4Bu, 0x50u, 0x51u, 0x52u, 0x53u,
+        0x58u, 0x59u, 0x5Au, 0x5Bu, 0x60u, 0x68u, 0x70u, 0x78u,
+        0x80u, 0x81u, 0x82u, 0x83u, 0x88u, 0x89u, 0x8Au, 0x8Bu,
+        0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA8u, 0xA9u, 0xAAu, 0xABu,
+        0xB0u, 0xB1u, 0xB2u, 0xB3u, 0xB4u,
+        0xC4u, 0xC5u, 0xC6u, 0xC7u,
+        0xD8u, 0xD9u, 0xDAu, 0xDDu,
+        0xE4u, 0xE5u, 0xE6u, 0xE7u, 0xECu, 0xEDu, 0xEEu, 0xEFu,
+        0xF0u, 0xF1u, 0xF3u, 0xF8u, 0xFFu
+    };
+    static const uint8_t implemented_ce[] = {
+        0x40u, 0x41u, 0x44u, 0x45u, 0xC4u, 0xC5u, 0xC6u, 0xC7u
+    };
+    static const uint8_t prefixes[] = { 0x00u, 0xCEu, 0xCFu };
+    size_t i;
+    unsigned p;
+    unsigned b;
+
+    for (p = 0u; p < 3u; p++) {
+        for (b = 0u; b < 256u; b++) {
+            TEST_ASSERT_TRUE(mb_isa_lookup(prefixes[p], (uint8_t)b) != NULL);
+        }
+    }
+    for (i = 0u; i < sizeof(implemented_first); i++) {
+        const mb_isa_row *row = mb_isa_lookup(0u, implemented_first[i]);
+
+        TEST_ASSERT_TRUE(row != NULL);
+        TEST_ASSERT_TRUE(row->valid);
+    }
+    for (i = 0u; i < sizeof(implemented_ce); i++) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, implemented_ce[i]);
+
+        TEST_ASSERT_TRUE(row != NULL);
+        TEST_ASSERT_TRUE(row->valid);
+    }
+    {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, 0x6Eu);
+
+        TEST_ASSERT_TRUE(row != NULL);
+        TEST_ASSERT_TRUE(row->valid);
+    }
+    {
+        const mb_isa_row *row = mb_isa_lookup(0u, 0x7Cu);
+
+        TEST_ASSERT_TRUE(row != NULL);
+        TEST_ASSERT_TRUE(!row->valid);
+        row = mb_isa_lookup(0u, 0xFEu);
+        TEST_ASSERT_TRUE(row != NULL);
+        TEST_ASSERT_TRUE(!row->valid);
+    }
+    return 0;
+}
+
 static int run_tests(int argc, char **argv)
 {
     const char *path = (argc > 1) ? argv[1] : MB_SYN_VECTOR_PATH;
-    FILE *file;
-    char line[2048];
+    FILE *file;    char line[2048];
     unsigned long line_no = 0u;
     unsigned long vectors = 0u;
     bool header_seen = false;
     int failures = 0;
+
+    if (test_lookup() != 0) {
+        return 1;
+    }
 
     file = fopen(path, "r");
     if (file == NULL) {
