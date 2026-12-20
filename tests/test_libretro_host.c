@@ -11,6 +11,8 @@
  *   --metadata  ART               static system/AV metadata and version
  *   --lifecycle ART CART          init/load/run/unload/deinit and negatives
  *   --scenario  ART CART INPUT OUT 12 frames compared against the runner
+ *   --long-run  ART CART          run past the retired session bound, then
+ *                                 prove a button release still advances
  *
  * Paths are relative to the repository root; the Makefile and the plan's
  * verify command run it from there.
@@ -30,6 +32,8 @@
 #define MB_SCENARIO_TOTAL_SAMPLES 3675u
 #define MB_SCENARIO_PEAK 16384
 #define MB_SCRIPT_MAX_EVENTS 64u
+/* Past the retired 3600-frame per-session budget, with margin. */
+#define MB_LONG_RUN_FRAMES 3700u
 
 typedef struct {
     unsigned (*api_version)(void);
@@ -357,6 +361,19 @@ static uint16_t max_pixel(void)
         }
     }
     return maximum;
+}
+
+static size_t count_lit(void)
+{
+    size_t i;
+    size_t lit = 0u;
+
+    for (i = 0u; i < sizeof(last_frame) / sizeof(last_frame[0]); i++) {
+        if (last_frame[i] != 0u) {
+            lit++;
+        }
+    }
+    return lit;
 }
 
 static int run_smoke(const char *core_path, const char *cart_path)
@@ -714,6 +731,80 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
     g_lib = NULL;
     printf("PASS: lifecycle (negatives, SRAM lifetime, pixel-format "
            "fallback)\n");
+    return 0;
+}
+
+/*
+ * Regression for the retired 3600-frame session budget. The adapter used to
+ * arm a cycle budget equal to 3600 frames; once reached, retro_run latched a
+ * cycle-budget stop and stopped stepping, so video and input froze while the
+ * last frame kept being re-delivered. Run past that old bound with A held,
+ * release it, and require the next frame to change.
+ */
+static int run_long_run(const char *core_path, const char *cart_path)
+{
+    uint8_t cart[MB_CART_MAX_SIZE];
+    size_t cart_len = 0u;
+    struct retro_game_info game;
+    uint32_t frame;
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr, "FAIL: %s is too short for a cartridge\n", cart_path);
+        return 1;
+    }
+
+    install_callbacks();
+    g_core.init();
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: retro_load_game rejected %s\n", cart_path);
+        return 1;
+    }
+
+    current_mask = (uint8_t)(1u << MB_BTN_A);
+    for (frame = 0u; frame < MB_LONG_RUN_FRAMES; frame++) {
+        g_core.run();
+    }
+    if (video_calls != (int)MB_LONG_RUN_FRAMES) {
+        fprintf(stderr, "FAIL: expected %u video callbacks, got %d\n",
+                (unsigned)MB_LONG_RUN_FRAMES, video_calls);
+        return 1;
+    }
+    if (count_lit() != 4u) {
+        fprintf(stderr,
+                "FAIL: the held-A frame has %lu lit pixels, expected 4\n",
+                (unsigned long)count_lit());
+        return 1;
+    }
+
+    current_mask = 0u;
+    g_core.run();
+    if (count_lit() != 2u) {
+        fprintf(stderr,
+                "FAIL: the core stopped advancing after %u frames: a button "
+                "release left %lu lit pixels, expected 2\n",
+                (unsigned)MB_LONG_RUN_FRAMES, (unsigned long)count_lit());
+        return 1;
+    }
+
+    g_core.unload_game();
+    g_core.deinit();
+    dlclose(g_lib);
+    g_lib = NULL;
+
+    printf("PASS: long run (%u frames, button release still advances)\n",
+           (unsigned)MB_LONG_RUN_FRAMES);
     return 0;
 }
 
@@ -1159,8 +1250,9 @@ static void usage(const char *program)
             "Usage: %s --smoke ART CART\n"
             "       %s --metadata ART\n"
             "       %s --lifecycle ART CART\n"
-            "       %s --scenario ART CART INPUT OUTDIR\n",
-            program, program, program, program);
+            "       %s --scenario ART CART INPUT OUTDIR\n"
+            "       %s --long-run ART CART\n",
+            program, program, program, program, program);
 }
 
 int main(int argc, char **argv)
@@ -1176,6 +1268,9 @@ int main(int argc, char **argv)
     }
     if (argc >= 6 && strcmp(argv[1], "--scenario") == 0) {
         return run_scenario(argv[2], argv[3], argv[4], argv[5]);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--long-run") == 0) {
+        return run_long_run(argv[2], argv[3]);
     }
     usage(argv[0]);
     return 2;

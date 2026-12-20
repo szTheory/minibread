@@ -61,6 +61,10 @@ sh tests/libretro_artifact.sh "$ART"
 # R2: init/load/run/unload/deinit and the lifecycle negatives.
 build/test_libretro_host --lifecycle "$ART" fixtures/play_scene.min
 
+# R2b: a session longer than the retired 3600-frame budget keeps advancing,
+# so a button release still changes the rendered frame (CR-01 regression).
+build/test_libretro_host --long-run "$ART" fixtures/play_scene.min
+
 # R3: the artifact's 12-frame PPM, WAV and raw EEPROM payload must match the
 # headless runner byte for byte. The runner writes an MBSV container; its
 # 14-byte header is stripped to compare the raw 8 KiB EEPROM payload.

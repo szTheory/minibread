@@ -34,8 +34,12 @@ extern uint8_t mb_fixture_bios_reset_witness[4096];
 /* One declared frame emits 306 or 307 mono samples, never more. */
 #define MB_LIBRETRO_MAX_SAMPLES 307u
 
-/* A generous per-session cycle bound; a real fault still stops the run. */
-#define MB_LIBRETRO_FRAME_BUDGET 3600u
+/*
+ * The adapter does not impose a per-session cycle budget. The frontend owns
+ * how long a session runs; a guest fault still stops it. An exhausted bound
+ * would otherwise latch in retro_run and freeze video and input forever after
+ * the bound (previously 3600 frames, about 50 seconds at 72 fps).
+ */
 
 /*
  * One core instance. Static storage keeps the adapter allocation-free; the
@@ -278,7 +282,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 
     /* Reset clears the run-boundary fields; arm them for the first frame. */
     g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
-    g.m.budget = (uint64_t)MB_CYCLES_PER_FRAME * MB_LIBRETRO_FRAME_BUDGET;
+    g.m.budget = UINT64_MAX;  /* a session is not bounded by the preview length */
 
     g.fault = MB_STOP_NONE;
     g.loaded = true;
@@ -308,7 +312,7 @@ RETRO_API void retro_reset(void)
     /* mb_machine_reset preserves the 8 KiB EEPROM array by contract. */
     mb_machine_reset(&g.m);
     g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
-    g.m.budget = (uint64_t)MB_CYCLES_PER_FRAME * MB_LIBRETRO_FRAME_BUDGET;
+    g.m.budget = UINT64_MAX;  /* a session is not bounded by the preview length */
     g.fault = MB_STOP_NONE;
 }
 
