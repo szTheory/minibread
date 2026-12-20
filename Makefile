@@ -358,6 +358,13 @@ planted-fault-check: test-unit $(BUILD)/minibread $(BUILD)/minibread-mutant
 play-scenario: test-integration $(BUILD)/minibread $(BUILD)/test_report
 	sh tests/play_scenario.sh
 
+# Fast hygiene lane: the unit subset plus one clean runner witness, measured
+# under five seconds by tools/check-fast.sh. It never runs the integration
+# suite, the libretro artifact or the shell scenarios.
+check-fast: $(BUILD)/test_tracer $(BUILD)/test_bus $(BUILD)/test_loader \
+            $(BUILD)/test_report $(BUILD)/minibread
+	./tools/check-fast.sh
+
 # Also compile and link the shipped runner so the host boundary (file-size and
 # CLI validation in src/main.c) is covered by the advertised check target.
 check: test-unit test-integration $(BUILD)/minibread
@@ -526,5 +533,5 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
-        play-scenario check libretro test-libretro lib install install-core \
-        uninstall dist dist-check repro-check release clean
+        play-scenario check check-fast libretro test-libretro lib install \
+        install-core uninstall dist dist-check repro-check release clean

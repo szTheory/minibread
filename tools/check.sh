@@ -57,6 +57,7 @@ fi
 tools/check-core-purity.sh src/bus.c src/cart.c src/cpu.c src/machine.c \
     src/display.c src/input.c src/audio.c src/eeprom.c src/libretro.c
 sh tests/test_core_purity.sh
+tools/check-fast.sh
 make check
 make planted-fault-check
 sh tests/play_scenario.sh
