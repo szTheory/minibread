@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "minibread/bus.h"
+#include "minibread/cart.h"
 #include "minibread/machine.h"
 #include "minibread/profile.h"
 #include "minibread/report.h"
@@ -314,6 +315,34 @@ static int test_trimmed_layout_report(void)
     return 0;
 }
 
+/*
+ * A refused image emits a fixed-schema document even though no machine ran.
+ * The runner-level exit-2 path is exercised by the plan's automated verify;
+ * this pins the document shape at the formatter boundary.
+ */
+static int test_refusal_document(void)
+{
+    FILE *file;
+    char json[1024];
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_refusal_json(MB_CART_LOAD_TOO_SMALL, MB_CART_LAYOUT_AUTO, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read refusal document\n");
+        return 1;
+    }
+    fclose(file);
+
+    TEST_ASSERT_TRUE(strstr(json, "\"schema\": 3") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"status\": \"refused\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"reason\": \"too_small\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"cart_layout\": \"auto\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"boot_mode\": \"authored\"") != NULL);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -323,6 +352,7 @@ static int run_tests(void)
     failures += test_witness_outcome();
     failures += test_independent_instances();
     failures += test_trimmed_layout_report();
+    failures += test_refusal_document();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",

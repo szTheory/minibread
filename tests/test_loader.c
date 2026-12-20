@@ -50,6 +50,165 @@ static mb_cart_layout detect(const uint8_t *data, size_t len,
     return resolved;
 }
 
+static mb_cart_load_result validate(const uint8_t *data, size_t len,
+                                    mb_cart_layout requested,
+                                    mb_cart_layout *resolved)
+{
+    *resolved = MB_CART_LAYOUT_UNKNOWN;
+    return mb_cart_validate(data, len, requested, resolved);
+}
+
+static int test_load_result_names(void)
+{
+    TEST_ASSERT_TRUE(strcmp(mb_cart_load_result_name(MB_CART_LOAD_OK),
+                            "ok") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_cart_load_result_name(MB_CART_LOAD_TOO_SMALL),
+                            "too_small") == 0);
+    TEST_ASSERT_TRUE(
+        strcmp(mb_cart_load_result_name(MB_CART_LOAD_MISSING_HEADER),
+               "missing_header") == 0);
+    TEST_ASSERT_TRUE(
+        strcmp(mb_cart_load_result_name(
+                   MB_CART_LOAD_MISSING_DISCRIMINATOR),
+               "missing_nintendo") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_cart_load_result_name(MB_CART_LOAD_BAD_SIZE),
+                            "bad_size") == 0);
+    TEST_ASSERT_TRUE(
+        strcmp(mb_cart_load_result_name(MB_CART_LOAD_AMBIGUOUS_LAYOUT),
+               "ambiguous_layout") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_cart_load_result_name(MB_CART_LOAD_UNREADABLE),
+                            "unreadable") == 0);
+    /* An out-of-range value is still a fixed string, never NULL. */
+    TEST_ASSERT_TRUE(mb_cart_load_result_name((mb_cart_load_result)99) !=
+                     NULL);
+    return 0;
+}
+
+/* Every accepted layout resolves through the validating entry point. */
+static int test_validate_ok(void)
+{
+    mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
+
+    reset_images();
+    plant_header(full_image, (size_t)MB_CART_HEADER_OFFSET);
+    TEST_ASSERT_EQ(MB_CART_LOAD_OK,
+                   validate(full_image, sizeof(full_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_FULL, resolved);
+
+    reset_images();
+    plant_header(trimmed_image, 0u);
+    TEST_ASSERT_EQ(MB_CART_LOAD_OK,
+                   validate(trimmed_image, sizeof(trimmed_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_TRIMMED, resolved);
+    return 0;
+}
+
+/* A file below the declared minimum is too_small for every request. */
+static int test_validate_too_small(void)
+{
+    uint8_t tiny[MB_CART_MIN_SIZE - 1u];
+    mb_cart_layout resolved = MB_CART_LAYOUT_FULL;
+
+    memset(tiny, 0, sizeof(tiny));
+    TEST_ASSERT_EQ(MB_CART_LOAD_TOO_SMALL,
+                   validate(tiny, sizeof(tiny), MB_CART_LAYOUT_AUTO,
+                            &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+    TEST_ASSERT_EQ(MB_CART_LOAD_TOO_SMALL,
+                   validate(tiny, sizeof(tiny), MB_CART_LAYOUT_FULL,
+                            &resolved));
+    TEST_ASSERT_EQ(MB_CART_LOAD_TOO_SMALL,
+                   validate(tiny, sizeof(tiny), MB_CART_LAYOUT_TRIMMED,
+                            &resolved));
+    TEST_ASSERT_EQ(MB_CART_LOAD_TOO_SMALL,
+                   validate(NULL, 0u, MB_CART_LAYOUT_AUTO, &resolved));
+    return 0;
+}
+
+/*
+ * A 256-byte image with an explicit full layout is bad_size, not too_small:
+ * it clears the minimum but is not the exact retail size. Any layout above
+ * MB_CART_MAX_SIZE is also bad_size.
+ */
+static int test_validate_bad_size(void)
+{
+    mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
+
+    reset_images();
+    plant_header(trimmed_image, 0u);
+    TEST_ASSERT_TRUE(sizeof(trimmed_image) > (size_t)MB_CART_MIN_SIZE);
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(trimmed_image, sizeof(trimmed_image),
+                            MB_CART_LAYOUT_FULL, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+
+    reset_images();
+    plant_header(oversize_image, (size_t)MB_CART_HEADER_OFFSET);
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(oversize_image, sizeof(oversize_image),
+                            MB_CART_LAYOUT_FULL, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(oversize_image, sizeof(oversize_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LOAD_BAD_SIZE,
+                   validate(oversize_image, sizeof(oversize_image),
+                            MB_CART_LAYOUT_TRIMMED, &resolved));
+    return 0;
+}
+
+/* Auto with no plausible header at either position is missing_header. */
+static int test_validate_missing_header(void)
+{
+    mb_cart_layout resolved = MB_CART_LAYOUT_FULL;
+
+    reset_images();
+    TEST_ASSERT_EQ(MB_CART_LOAD_MISSING_HEADER,
+                   validate(full_image, sizeof(full_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+    TEST_ASSERT_EQ(MB_CART_LOAD_MISSING_HEADER,
+                   validate(trimmed_image, sizeof(trimmed_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    return 0;
+}
+
+/* Auto with a plausible header at both positions is ambiguous_layout. */
+static int test_validate_ambiguous_layout(void)
+{
+    mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
+
+    reset_images();
+    plant_header(full_image, 0u);
+    plant_header(full_image, (size_t)MB_CART_HEADER_OFFSET);
+
+    TEST_ASSERT_EQ(MB_CART_LOAD_AMBIGUOUS_LAYOUT,
+                   validate(full_image, sizeof(full_image),
+                            MB_CART_LAYOUT_AUTO, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+    return 0;
+}
+
+/*
+ * An explicit layout whose fixed header position lacks the discriminator is
+ * missing_nintendo. The exact-mode size checks still run first.
+ */
+static int test_validate_missing_nintendo(void)
+{
+    mb_cart_layout resolved = MB_CART_LAYOUT_UNKNOWN;
+
+    reset_images();
+    TEST_ASSERT_EQ(MB_CART_LOAD_MISSING_DISCRIMINATOR,
+                   validate(full_image, sizeof(full_image),
+                            MB_CART_LAYOUT_FULL, &resolved));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN, resolved);
+    TEST_ASSERT_EQ(MB_CART_LOAD_MISSING_DISCRIMINATOR,
+                   validate(trimmed_image, sizeof(trimmed_image),
+                            MB_CART_LAYOUT_TRIMMED, &resolved));
+    return 0;
+}
+
 static int test_layout_names(void)
 {
     TEST_ASSERT_TRUE(strcmp(mb_cart_layout_name(MB_CART_LAYOUT_AUTO),
@@ -194,6 +353,13 @@ static int run_tests(void)
     int failures = 0;
 
     failures += test_layout_names();
+    failures += test_load_result_names();
+    failures += test_validate_ok();
+    failures += test_validate_too_small();
+    failures += test_validate_bad_size();
+    failures += test_validate_missing_header();
+    failures += test_validate_ambiguous_layout();
+    failures += test_validate_missing_nintendo();
     failures += test_full_detection();
     failures += test_trimmed_detection();
     failures += test_missing_header_unknown();
@@ -208,8 +374,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: cartridge layout detection (full, trimmed, unknown, "
-           "ambiguous and size rules)\n");
+    printf("PASS: cartridge layout detection and the closed refusal set "
+           "(full, trimmed, too_small, bad_size, ambiguous, missing)\n");
     return 0;
 }
 

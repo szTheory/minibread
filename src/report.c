@@ -200,3 +200,22 @@ void mb_report_json(const mb_machine *m, FILE *out)
 
     fprintf(out, "\n}\n");
 }
+
+void mb_report_refusal_json(mb_cart_load_result result,
+                            mb_cart_layout requested, FILE *out)
+{
+    /*
+     * Every value is a fixed string. The requested layout name is reported
+     * because no detection ran; the boot_mode placeholder stays "authored"
+     * until plan 04-04 adds the real field.
+     */
+    fprintf(out, "{\n");
+    fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
+    fprintf(out, "  \"status\": \"refused\",\n");
+    fprintf(out, "  \"reason\": \"%s\",\n",
+            mb_cart_load_result_name(result));
+    fprintf(out, "  \"cart_layout\": \"%s\",\n",
+            mb_cart_layout_name(requested));
+    fprintf(out, "  \"boot_mode\": \"authored\"\n");
+    fprintf(out, "}\n");
+}

@@ -25,6 +25,13 @@
  * Schema 3 adds the top-level "cart_layout" string ("auto", "unknown",
  * "full" or "trimmed"). A full retail image reports "full"; a trimmed image
  * reports "trimmed". The field is reported, never used to change pass/fail.
+ *
+ * Schema 3 also adds the top-level "cart" object ("writes", "write_policy"),
+ * the top-level "unmodeled_reads" counter, and a refusal document for a
+ * cartridge the loader rejects before any guest cycle: a fixed "status" of
+ * refused, a fixed "reason" from the closed loader set, the requested layout
+ * and a "boot_mode" placeholder. The refusal document carries no path,
+ * filename or input-derived string.
  */
 #define MB_JSON_SCHEMA_VERSION 3
 
@@ -49,5 +56,14 @@ void mb_report_human(const mb_machine *m, FILE *out);
 
 /* Fixed-schema JSON document; no user-controlled strings are emitted. */
 void mb_report_json(const mb_machine *m, FILE *out);
+
+/*
+ * Fixed-schema refusal document for an image refused before any guest cycle.
+ * It carries schema 3, "status": "refused", the fixed reason string, the
+ * requested layout name and a "boot_mode" placeholder of "authored" until
+ * plan 04-04 adds the real field. It emits no path, filename or hash.
+ */
+void mb_report_refusal_json(mb_cart_load_result result,
+                            mb_cart_layout requested, FILE *out);
 
 #endif /* MB_REPORT_H */

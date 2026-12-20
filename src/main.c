@@ -129,6 +129,70 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
 }
 
 /*
+ * Load a cartridge image into the fixed buffer and return the closed loader
+ * result. The open/seek/length/read sequence mirrors load_image, but the
+ * result is a named refusal rather than a bare failure, so a file below
+ * MB_CART_MIN_SIZE still produces a machine-readable refusal document before
+ * mb_cart_validate ever runs. The path is always passed as a %s argument.
+ */
+static mb_cart_load_result load_cart_image(const char *path, uint8_t *buffer,
+                                           size_t capacity, size_t *out_len)
+{
+    FILE *file;
+    long end;
+    size_t length;
+    size_t count;
+
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open cartridge %s\n", path);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    if (fseek(file, 0L, SEEK_END) != 0) {
+        fprintf(stderr, "error: cannot size cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    end = ftell(file);
+    if (end < 0) {
+        fprintf(stderr, "error: cannot size cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    length = (size_t)end;
+    if (length < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr,
+                "error: cartridge %s is %lu bytes; minimum is %lu bytes\n",
+                path, (unsigned long)length,
+                (unsigned long)MB_CART_MIN_SIZE);
+        fclose(file);
+        return MB_CART_LOAD_TOO_SMALL;
+    }
+    if (length > capacity) {
+        fprintf(stderr,
+                "error: cartridge %s is %lu bytes; maximum is %lu bytes\n",
+                path, (unsigned long)length, (unsigned long)capacity);
+        fclose(file);
+        return MB_CART_LOAD_BAD_SIZE;
+    }
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        fprintf(stderr, "error: cannot read cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    count = fread(buffer, 1u, length, file);
+    if (count != length || ferror(file) != 0) {
+        fprintf(stderr, "error: cannot read cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    fclose(file);
+
+    *out_len = count;
+    return MB_CART_LOAD_OK;
+}
+
+/*
  * Declarative input script: each non-blank, non-comment line is
  * "<frame> <BUTTON> <down|up>". The frame is base-10 0..1000000, BUTTON is an
  * exact uppercase name and the state is exactly down or up. The first
@@ -633,19 +697,36 @@ int main(int argc, char **argv)
                    &bios_len) != 0) {
         return MB_EXIT_USAGE;
     }
-    if (load_image("cartridge", cart_path, cart_image, MB_CART_MAX_SIZE,
-                   MB_CART_MIN_SIZE, &cart_len) != 0) {
-        return MB_EXIT_USAGE;
-    }
 
     /*
-     * Resolve the layout after the length-first load and before construction.
-     * An UNKNOWN result is reported as "unknown"; plan 04-03 turns it into the
-     * closed refusal set. Until then the machine still constructs with the
-     * trimmed window so the failure is observable rather than silent.
+     * Load and validate the cartridge before construction. The size-first
+     * host path refuses a file below MB_CART_MIN_SIZE (TOO_SMALL) or above the
+     * buffer (BAD_SIZE); mb_cart_validate then applies the closed refusal set
+     * to the in-memory image. Every refusal is machine-readable with --json
+     * and stops before mb_machine_init_cart and mb_machine_reset, so no guest
+     * cycle runs.
      */
-    (void)mb_cart_detect_layout(cart_image, cart_len, cart_layout_request,
-                                &cart_layout);
+    {
+        mb_cart_load_result cart_result =
+            load_cart_image(cart_path, cart_image, MB_CART_MAX_SIZE,
+                            &cart_len);
+
+        if (cart_result == MB_CART_LOAD_OK) {
+            cart_result = mb_cart_validate(cart_image, cart_len,
+                                           cart_layout_request, &cart_layout);
+            if (cart_result != MB_CART_LOAD_OK && !json_output) {
+                fprintf(stderr, "error: cartridge %s: %s\n", cart_path,
+                        mb_cart_load_result_name(cart_result));
+            }
+        }
+        if (cart_result != MB_CART_LOAD_OK) {
+            if (json_output) {
+                mb_report_refusal_json(cart_result, cart_layout_request,
+                                       stdout);
+            }
+            return MB_EXIT_USAGE;
+        }
+    }
 
     if (!mb_machine_init_cart(&machine, bios, bios_len, cart_image, cart_len,
                               cart_layout)) {
