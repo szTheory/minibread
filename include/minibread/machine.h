@@ -32,7 +32,7 @@ typedef struct {
     mb_audio audio;
     mb_eeprom eeprom;
     uint32_t frame_index;
-    uint64_t next_frame_cycle;
+    uint64_t next_frame_cycle;  /* zero after reset; the next run arms it */
     uint32_t frame_limit;
     bool frames_limited;
     uint32_t rtc_seconds;
@@ -75,7 +75,13 @@ void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
  */
 void mb_machine_reset(mb_machine *m);
 
-/* Run until the marker latches, the budget is spent, or the first fault. */
+/*
+ * Run until the marker latches, the budget is spent, the declared frame limit
+ * is reached, or the first fault. When frames_limited is set and
+ * next_frame_cycle is zero (the state mb_machine_reset leaves), the run arms
+ * the boundary to MB_CYCLES_PER_FRAME, so a caller only sets frames_limited
+ * and frame_limit.
+ */
 mb_stop_reason mb_machine_run(mb_machine *m);
 
 /*

@@ -119,6 +119,32 @@ static int test_frame_limit(void)
     return 0;
 }
 
+/*
+ * A caller that sets only the public frame fields gets the declared frame
+ * boundary: mb_machine_run arms next_frame_cycle instead of ticking a frame
+ * after every instruction (WR-02).
+ */
+static int test_frame_limit_arms_itself(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+
+    if (build_scene(&m) != 0) {
+        return 1;
+    }
+
+    m.frames_limited = true;
+    m.frame_limit = 1u;
+    /* next_frame_cycle stays zero, exactly as mb_machine_reset leaves it. */
+
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1u, m.frame_index);
+    TEST_ASSERT_TRUE(m.cpu.cycles >= (uint64_t)MB_CYCLES_PER_FRAME);
+    TEST_ASSERT_EQ(1u, m.display.frames_rendered);
+    return 0;
+}
+
 static int test_two_frames(void)
 {
     mb_machine m;
@@ -370,6 +396,7 @@ static int run_tests(void)
 
     failures += test_direct_copy();
     failures += test_frame_limit();
+    failures += test_frame_limit_arms_itself();
     failures += test_two_frames();
     failures += test_budget_precedence();
     failures += test_rtc_injection();

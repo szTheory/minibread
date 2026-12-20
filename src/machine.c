@@ -374,6 +374,17 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         return m->fault.reason;
     }
 
+    /*
+     * A consumer may set frames_limited and frame_limit directly after reset,
+     * which leaves next_frame_cycle at zero. Arm the boundary here, exactly as
+     * mb_machine_step_frame does, so the frame limit does not tick after every
+     * instruction. The public fields stay usable without an undocumented
+     * second step.
+     */
+    if (m->frames_limited && m->next_frame_cycle == 0u) {
+        m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    }
+
     for (;;) {
         mb_fault fault;
         uint32_t cost = 0u;
