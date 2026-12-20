@@ -197,10 +197,11 @@ $(LIBRETRO_INFO): libretro/minibread_libretro.info.in VERSION | $(BUILD)
 libretro: $(LIBRETRO_ARTIFACT) $(LIBRETRO_INFO)
 
 # Generated from the tracked template; never hand-edit the output. This is the
-# default-prefix copy for local validation; install regenerates it with the
-# requested PREFIX.
+# default-layout copy for local validation; install regenerates it with the
+# requested PREFIX, LIBDIR and INCLUDEDIR.
 $(BUILD)/minibread.pc: minibread.pc.in VERSION | $(BUILD)
-	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' \
+	    -e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' -e 's|@VERSION@|$(VERSION)|g' \
 	    minibread.pc.in > $@
 
 $(BUILD)/test_libretro_host: tests/test_libretro_host.c vendor/libretro/libretro.h \
@@ -356,7 +357,8 @@ $(BUILD)/libminibread.a: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/save.o \
 	$(AR_CMD) $@ $^
 
 # Stage the complete binary tree under DESTDIR/PREFIX. The pkg-config file is
-# regenerated here so the staged prefix always matches the install prefix.
+# regenerated here so its prefix, libdir and includedir always match the
+# overridden install locations.
 install: $(BUILD)/minibread lib $(BUILD)/minibread.pc
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(BINDIR)"
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(LIBDIR)"
@@ -368,7 +370,8 @@ install: $(BUILD)/minibread lib $(BUILD)/minibread.pc
 	$(INSTALL) -m 644 include/minibread/*.h "$(DESTDIR)$(INCLUDEDIR)/minibread/"
 	$(INSTALL) -m 644 LICENSE "$(DESTDIR)$(LICENSEDIR)/LICENSE"
 	$(INSTALL) -m 644 PROVENANCE.md "$(DESTDIR)$(LICENSEDIR)/PROVENANCE.md"
-	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' \
+	    -e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' -e 's|@VERSION@|$(VERSION)|g' \
 	    minibread.pc.in > "$(DESTDIR)$(PKGCONFIGDIR)/minibread.pc"
 
 # Stage the shared core and its matching generated .info.
