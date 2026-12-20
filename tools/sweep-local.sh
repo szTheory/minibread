@@ -109,14 +109,11 @@ for path in "$corpus"/*.min; do
     json="$json_dir/$label.json"
 
     # Fast boot is the diagnostic exception: it may load a full cartridge
-    # without a BIOS. The guarded form keeps set -e from aborting on the
-    # expected non-zero exits; classification reads the JSON document first.
-    if build/minibread --boot fast --cart-layout auto --cart "$path" \
-            --json > "$json" 2>/dev/null; then
-        actual=0
-    else
-        actual=$?
-    fi
+    # without a BIOS. The trailing `|| :` keeps set -e from aborting on the
+    # expected non-zero exits; classification reads the JSON document first,
+    # never the exit code.
+    build/minibread --boot fast --cart-layout auto --cart "$path" \
+        --json > "$json" 2>/dev/null || :
 
     status=""
     reason=""
