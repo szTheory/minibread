@@ -40,6 +40,25 @@ else
     fail "clean core sources rejected"
 fi
 
+# --- Direction 1b: the host-I/O module is excluded by the scan list only. ---
+# src/bios_io.c is the adapter's host-I/O boundary and is linked only into the
+# artifact. The purity predicate itself still rejects it, so its absence must
+# come from the scan list, not from a clean file. src/cart.c and src/boot.c
+# are pure and must stay in the scanned set. Extract just the gate invocation
+# so a comment that names src/bios_io.c cannot satisfy or break the check.
+scan_block=$(awk '
+    /^tools\/check-core-purity\.sh/ { inside = 1 }
+    inside { print }
+    inside && $0 !~ /\\$/ { exit }
+' tools/check.sh)
+if printf '%s\n' "$scan_block" | grep -q 'src/cart.c' &&
+        printf '%s\n' "$scan_block" | grep -q 'src/boot.c' &&
+        ! printf '%s\n' "$scan_block" | grep -q 'src/bios_io.c'; then
+    pass "scan list keeps src/cart.c and src/boot.c and excludes src/bios_io.c"
+else
+    fail "scan list does not match the intended purity set"
+fi
+
 # --- Direction 2: a planted forbidden host call must be rejected. ---
 # tools/check.sh may run this on a fresh checkout before any build, so create
 # build/ explicitly and clean the copies up with a trap.
@@ -157,6 +176,15 @@ if tools/check-core-purity.sh "$negative_adapter"; then
     fail "adapter-shaped planted file-I/O call was accepted"
 else
     pass "adapter-shaped planted file-I/O call rejected"
+fi
+
+# src/bios_io.c is the real host-I/O module. The predicate rejects it, which
+# proves the exclusion above is the scan list's deliberate choice and not a
+# file that would pass the gate anyway.
+if tools/check-core-purity.sh src/bios_io.c; then
+    fail "src/bios_io.c was accepted by the purity predicate"
+else
+    pass "src/bios_io.c rejected by the purity predicate (excluded by list only)"
 fi
 
 if [ "$failures" -ne 0 ]; then

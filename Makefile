@@ -86,7 +86,8 @@ CORE_OBJS = $(BUILD)/bus.o $(BUILD)/boot.o $(BUILD)/cart.o $(BUILD)/cpu.o \
 # and the embedded synthetic BIOS. Never main.o, report.o or save.o.
 PIC_BUILD = $(BUILD)/pic
 PIC_OBJS = $(CORE_OBJS:$(BUILD)/%.o=$(PIC_BUILD)/%.o) \
-           $(PIC_BUILD)/libretro.o $(PIC_BUILD)/reset_witness_bytes.o
+           $(PIC_BUILD)/libretro.o $(PIC_BUILD)/bios_io.o \
+           $(PIC_BUILD)/reset_witness_bytes.o
 
 ifeq ($(UNAME_S),Darwin)
 LIBRETRO_ARTIFACT = $(BUILD)/minibread_libretro.dylib
@@ -143,7 +144,9 @@ $(BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/pro
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/eeprom.c -o $@
 
 # save.c owns host file I/O, so it is linked into the runner and its test but
-# is never part of CORE_OBJS or the core-purity scan.
+# is never part of CORE_OBJS or the core-purity scan. src/bios_io.c is the
+# adapter's only host-I/O module: it is linked only into the libretro artifact
+# and is likewise absent from CORE_OBJS and the core-purity scan.
 $(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/save.c -o $@
 
@@ -196,9 +199,15 @@ $(PIC_BUILD)/audio.o: src/audio.c include/minibread/audio.h include/minibread/pr
 $(PIC_BUILD)/eeprom.o: src/eeprom.c include/minibread/eeprom.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/eeprom.c -o $@
 
+$(PIC_BUILD)/bios_io.o: src/bios_io.c include/minibread/bios_io.h \
+                        include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/bios_io.c -o $@
+
 $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
                          include/minibread/machine.h include/minibread/audio.h \
                          include/minibread/input.h include/minibread/profile.h \
+                         include/minibread/bios_io.h include/minibread/boot.h \
+                         include/minibread/cart.h \
                          | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) -fPIC -c src/libretro.c -o $@
 

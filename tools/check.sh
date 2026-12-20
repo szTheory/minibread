@@ -54,6 +54,10 @@ if ! grep -q 'c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9' 
     exit 1
 fi
 
+# src/bios_io.c is the adapter's only host-I/O module: it is linked only into
+# the libretro artifact and is deliberately absent from this scan list, just
+# as src/save.c owns the runner's host I/O. src/cart.c and src/boot.c are pure
+# and stay in the scanned set.
 tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
     src/machine.c src/display.c src/input.c src/audio.c src/eeprom.c \
     src/libretro.c
