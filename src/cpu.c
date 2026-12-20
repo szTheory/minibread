@@ -42,6 +42,7 @@
  *   CE C5 nn       LD EP,#nn         3       3
  *   CE C6 nn       LD XP,#nn         3       3
  *   CE C7 nn       LD YP,#nn         3       3
+ *   CF 6E nn mm    LD SP,#mmnn       4       4
  *   A0             PUSH BA           1       4        4.3.3 stack control
  *   A1             PUSH HL           1       4
  *   A2             PUSH IX           1       4
@@ -91,9 +92,10 @@
  *   EF rr qq       JRL NZ,qqrr       3       3
  *
  * Not implemented: every other first byte, and every CE/CF second byte not
- * listed above, including CE D8 (MLT) and the 16-bit ALU forms such as
- * CF 00. They are reported as unsupported_opcode with their bytes rather
- * than guessed or executed as a NOP.
+ * listed above. CF 6E (LD SP,#mmnn) is the only implemented CF form; CE D8
+ * (MLT) and the 16-bit ALU forms such as CF 00 stay unsupported. They are
+ * reported as unsupported_opcode with their bytes rather than guessed or
+ * executed as a NOP.
  */
 
 #include "minibread/cpu.h"

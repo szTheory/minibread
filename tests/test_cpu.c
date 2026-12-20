@@ -328,6 +328,8 @@ static const opcode_case opcode_cases[] = {
     { "LD HL,#mmnn", { 0xC5u, 0x78u, 0x56u }, 3u, 3u },
     { "LD IX,#mmnn", { 0xC6u, 0x00u, 0x30u }, 3u, 3u },
     { "LD IY,#mmnn", { 0xC7u, 0xFFu, 0x3Fu }, 3u, 3u },
+    /* CF 6E is the only implemented CF form (stack pointer). */
+    { "LD SP,#mmnn", { 0xCFu, 0x6Eu, 0x34u, 0x12u }, 4u, 4u },
     /* Page and bank loads (section 4.3.3, pp.43-44). */
     { "LD BR,#nn", { 0xB4u, 0x21u }, 2u, 2u },
     { "LD NB,#nn", { 0xCEu, 0xC4u, 0x03u }, 3u, 4u },
