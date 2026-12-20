@@ -322,11 +322,15 @@ play-scenario: test-integration $(BUILD)/minibread $(BUILD)/test_report
 check: test-unit test-integration $(BUILD)/minibread
 
 # --- Static library, staged install and the source tarball ----------------
-# The archive holds the non-PIC core objects (never the runner's main.o,
-# report.o or save.o), so a consumer links the same core the tests exercise.
+# The archive holds the non-PIC core objects plus the report and save families.
+# The runner's main.o is never included. report.o and save.o are host-boundary
+# code, but every header installed under include/minibread/ must be backed by
+# a symbol in the archive, so they ship together. The libretro adapter still
+# links only CORE_OBJS and never report.o or save.o.
 lib: $(BUILD)/libminibread.a
 
-$(BUILD)/libminibread.a: $(CORE_OBJS) | $(BUILD)
+$(BUILD)/libminibread.a: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/save.o \
+                         | $(BUILD)
 	$(AR_CMD) $@ $^
 
 # Stage the complete binary tree under DESTDIR/PREFIX. The pkg-config file is

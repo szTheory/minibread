@@ -81,5 +81,9 @@ cmp build/ref.wav build/libretro/audio.wav
 cmp build/ref.srm build/libretro/save.srm
 printf '%s\n' "PASS: R3 scenario (PPM, WAV and EEPROM match the runner)"
 
+# Installed-consumer contract: the staged headers and static archive agree,
+# so every installed header's public symbols resolve at link time.
+sh tests/install_link_probe.sh
+
 # The published claims matrix must stay machine-checkable.
 sh tools/check-claims.sh

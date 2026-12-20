@@ -399,6 +399,29 @@ else
     pass "core archive carries only the shared core and its .info"
 fi
 
+# The published binary bundle must satisfy the installed-header contract: a
+# consumer that includes the bundled headers and links the bundled archive
+# resolves every public family (CR-02).
+bundle_dir=build/rehearsal-bundle
+rm -rf "$bundle_dir"
+mkdir -p "$bundle_dir"
+if ! tar -xzf "$BIN_TAR" -C "$bundle_dir"; then
+    fail "cannot unpack $BIN_TAR for the link probe"
+else
+    bundle="$bundle_dir/minibread-$VERSION"
+    if [ ! -f "$bundle/lib/libminibread.a" ]; then
+        fail "binary bundle is missing lib/libminibread.a"
+    elif ! ${CC:-cc} -std=c99 -Wall -Wextra -pedantic \
+            -I"$bundle/include" tests/link_probe.c \
+            "$bundle/lib/libminibread.a" -o "$bundle_dir/link_probe" \
+            > build/rehearsal-link-probe.log 2>&1; then
+        fail "binary bundle headers and archive do not link (see build/rehearsal-link-probe.log)"
+        tail -n 20 build/rehearsal-link-probe.log >&2 || true
+    else
+        pass "binary bundle headers and archive link"
+    fi
+fi
+
 run_linux_rehearsal
 
 if [ "$failures" -ne 0 ]; then
