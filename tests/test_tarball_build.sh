@@ -380,13 +380,13 @@ if tar -tzf "$BIN_TAR" |
         grep -Eq '(^|/)(bios|BIOS)|(^|/)(fixtures|roms|saves)(/|$)|\.(min|sav|srm)$'; then
     fail "binary bundle contains a fixture, BIOS, ROM or save"
 else
-    pass "binary bundle carries only the CLI, static library, headers and .pc"
+    pass "binary bundle carries only the CLI, static library, headers, .pc, LICENSE and PROVENANCE.md"
 fi
 if unzip -l "$CORE_ZIP" |
         grep -Eq '(^|/)(bios|BIOS)|\.(min|sav|srm)$'; then
     fail "core archive contains a fixture, BIOS, ROM or save"
 else
-    pass "core archive carries only the shared core and its .info"
+    pass "core archive carries only the shared core, its .info, LICENSE and PROVENANCE.md"
 fi
 
 # Both published binary artifacts are copies of the software, so the MIT
@@ -412,6 +412,32 @@ if unzip -p "$CORE_ZIP" LICENSE 2>/dev/null |
     pass "core archive LICENSE carries the MIT grant"
 else
     fail "core archive LICENSE is missing the MIT grant"
+fi
+
+# The vendored-header provenance document is the only record of the
+# libretro.h origin and copyright notice, so it must travel with the same
+# copies that carry LICENSE (WR-02).
+if tar -tzf "$BIN_TAR" | grep -Eq '(^|/)PROVENANCE\.md$'; then
+    pass "binary bundle carries PROVENANCE.md"
+else
+    fail "binary bundle is missing PROVENANCE.md"
+fi
+if tar -xzOf "$BIN_TAR" "minibread-$VERSION/PROVENANCE.md" 2>/dev/null |
+        grep -q '0dba3604873f41c37cd166dfb700a335743cc343'; then
+    pass "binary bundle PROVENANCE.md records the vendored libretro.h commit"
+else
+    fail "binary bundle PROVENANCE.md is missing the vendored libretro.h commit"
+fi
+if unzip -l "$CORE_ZIP" | grep -Eq '(^| )PROVENANCE\.md$'; then
+    pass "core archive carries PROVENANCE.md"
+else
+    fail "core archive is missing PROVENANCE.md"
+fi
+if unzip -p "$CORE_ZIP" PROVENANCE.md 2>/dev/null |
+        grep -q '0dba3604873f41c37cd166dfb700a335743cc343'; then
+    pass "core archive PROVENANCE.md records the vendored libretro.h commit"
+else
+    fail "core archive PROVENANCE.md is missing the vendored libretro.h commit"
 fi
 
 # The published binary bundle must satisfy the installed-header contract: a

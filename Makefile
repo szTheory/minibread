@@ -420,8 +420,8 @@ dist:
 # tagged Makefile against it in a dedicated REPRO=1 build tree, so an
 # uncommitted working tree cannot leak into the shipped bytes. A bundle
 # carries only the CLI, the static library, the headers, the .pc file, the
-# shared core and its matching .info: never fixtures, BIOS, ROMs, saves or
-# anything named bios*.
+# shared core, its matching .info, and the LICENSE and PROVENANCE.md notices:
+# never fixtures, BIOS, ROMs, saves or anything named bios*.
 DIST = dist
 UNAME_M := $(shell uname -m)
 ifeq ($(UNAME_S),Darwin)
@@ -471,15 +471,18 @@ release: dist
 	        "$$stage/minibread-$(VERSION)/lib/pkgconfig/minibread.pc"; \
 	    $(INSTALL) -m 644 "$$src/LICENSE" \
 	        "$$stage/minibread-$(VERSION)/LICENSE"; \
+	    $(INSTALL) -m 644 "$$src/PROVENANCE.md" \
+	        "$$stage/minibread-$(VERSION)/PROVENANCE.md"; \
 	    COPYFILE_DISABLE=1 tar -czf "$(DIST)/minibread-$(VERSION)-bin.tar.gz" \
 	        -C "$$stage" "minibread-$(VERSION)"; \
 	    rm -rf "$$stage"; \
 	    $(INSTALL) -m 644 "$$src/LICENSE" "$(RELEASE_BUILD)/LICENSE"; \
+	    $(INSTALL) -m 644 "$$src/PROVENANCE.md" "$(RELEASE_BUILD)/PROVENANCE.md"; \
 	    rm -f "$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip"; \
 	    ( cd "$(RELEASE_BUILD)" && zip -X -q \
 	        "$(CURDIR)/$(DIST)/minibread_libretro-$(VERSION)-$(RELEASE_PLATFORM).zip" \
 	        "$(notdir $(LIBRETRO_ARTIFACT))" "$(notdir $(LIBRETRO_INFO))" \
-	        LICENSE ); \
+	        LICENSE PROVENANCE.md ); \
 	    cp "$(RELEASE_BUILD)/minibread_libretro.info" \
 	        "$(DIST)/minibread_libretro.info"; \
 	    if command -v sha256sum >/dev/null 2>&1; then hash=sha256sum; \
