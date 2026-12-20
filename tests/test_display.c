@@ -140,7 +140,13 @@ static int test_frame_limit_arms_itself(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1u, m.frame_index);
+    /*
+     * One declared frame is one bus-cycle unit, not half or twice it. The run
+     * must stop after at least MB_BUS_CYCLES_PER_FRAME and before two frames'
+     * worth, so a future half-rate regression is caught at the unit level.
+     */
     TEST_ASSERT_TRUE(m.cpu.cycles >= (uint64_t)MB_BUS_CYCLES_PER_FRAME);
+    TEST_ASSERT_TRUE(m.cpu.cycles < 2u * (uint64_t)MB_BUS_CYCLES_PER_FRAME);
     TEST_ASSERT_EQ(1u, m.display.frames_rendered);
     return 0;
 }
