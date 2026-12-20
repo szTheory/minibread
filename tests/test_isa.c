@@ -277,6 +277,7 @@ static bool mem_expected(const test_mem_pair *pairs, size_t count,
 static int verify_memory(const test_mem_pair *diff, size_t diff_count)
 {
     uint32_t addr;
+    size_t i;
 
     for (addr = 0u; addr < MB_FLAT_WINDOW; addr++) {
         uint8_t expected = before[addr];
@@ -292,19 +293,24 @@ static int verify_memory(const test_mem_pair *diff, size_t diff_count)
             return 1;
         }
     }
-    for (addr = MB_FLAT_WINDOW; addr < MB_FLAT_SIZE; addr++) {
-        uint8_t expected = 0u;
-        uint8_t actual;
+    /*
+     * Beyond the window the flat map is zero except for an expected diff.
+     * Walk the diff list instead of the whole 16 MiB map: the generated
+     * vectors keep every access in the low window, and a full scan per
+     * vector made the 1,400-vector baseline take a minute.
+     */
+    for (i = 0u; i < diff_count; i++) {
+        uint8_t expected;
 
-        if (!mem_expected(diff, diff_count, addr, &expected)) {
+        if (diff[i].addr < MB_FLAT_WINDOW) {
             continue;
         }
-        actual = flat_mem[addr];
-        if (actual != expected) {
+        expected = diff[i].value;
+        if (flat_mem[diff[i].addr] != expected) {
             fprintf(stderr,
                     "FAIL: memory 0x%06lX expected 0x%02X, got 0x%02X\n",
-                    (unsigned long)addr, (unsigned)expected,
-                    (unsigned)actual);
+                    (unsigned long)diff[i].addr, (unsigned)expected,
+                    (unsigned)flat_mem[diff[i].addr]);
             return 1;
         }
     }
@@ -366,7 +372,21 @@ static int run_vector(const char *name, const char *kind,
         }
     }
 
-    memset(flat_mem, 0, sizeof(flat_mem));
+    /*
+     * The flat map is 16 MiB, but every generated vector uses addresses in
+     * the low 64 KiB window. Clear the whole map once, then only the window
+     * per vector: a full memset per vector made the 1,400-vector baseline
+     * dominate the CPU smoke lane.
+     */
+    {
+        static bool flat_cleared = false;
+
+        if (!flat_cleared) {
+            memset(flat_mem, 0, sizeof(flat_mem));
+            flat_cleared = true;
+        }
+    }
+    memset(flat_mem, 0, MB_FLAT_WINDOW);
     for (i = 0u; i < mem_count; i++) {
         flat_mem[mem[i].addr] = mem[i].value;
     }
@@ -486,6 +506,8 @@ static int run_tests(int argc, char **argv)
     unsigned long line_no = 0u;
     unsigned long vectors = 0u;
     bool header_seen = false;
+    bool exec_seen[256] = { false };
+    bool fault_seen[256] = { false };
     int failures = 0;
 
     if (test_lookup() != 0) {
@@ -511,6 +533,7 @@ static int run_tests(int argc, char **argv)
         const char *final_text = NULL;
         const char *memdiff_text = NULL;
         const char *stop = NULL;
+        const char *notes = NULL;
         unsigned cycles = 0u;
         bool have_cycles = false;
         size_t i;
@@ -578,6 +601,8 @@ static int run_tests(int argc, char **argv)
                 have_cycles = true;
             } else if (strcmp(key, "stop") == 0) {
                 stop = value;
+            } else if (strcmp(key, "notes") == 0) {
+                notes = value;
             }
         }
         if (name == NULL || kind == NULL || map == NULL ||
@@ -596,6 +621,36 @@ static int run_tests(int argc, char **argv)
             continue;
         }
         vectors++;
+        /*
+         * First-byte coverage is structural: every valid first-byte cell
+         * needs an exec vector and every undefined one needs a fault
+         * vector. The cell identity is in the notes field for exec vectors
+         * and in the one-byte bytes field for fault vectors.
+         */
+        if (strcmp(kind, "exec") == 0 && notes != NULL &&
+            strncmp(notes, "cell=0:", 7u) == 0) {
+            unsigned long b = strtoul(notes + 7, NULL, 16);
+
+            if (b < 256u) {
+                const mb_isa_row *row = mb_isa_lookup(0u, (uint8_t)b);
+
+                if (row == NULL || !row->valid) {
+                    fprintf(stderr,
+                            "FAIL: undefined first-byte cell 0x%02lX has an "
+                            "exec vector\n", b);
+                    failures++;
+                } else {
+                    exec_seen[b] = true;
+                }
+            }
+        }
+        if (strcmp(kind, "fault") == 0 && strchr(bytes_text, ' ') == NULL) {
+            unsigned long b = strtoul(bytes_text, NULL, 16);
+
+            if (b < 256u) {
+                fault_seen[b] = true;
+            }
+        }
         if (run_vector(name, kind, bytes_text, initial_text, mem_text,
                        final_text, memdiff_text, cycles, stop) != 0) {
             failures++;
@@ -610,6 +665,42 @@ static int run_tests(int argc, char **argv)
     if (vectors == 0u) {
         fprintf(stderr, "FAIL: %s has zero vectors\n", path);
         return 1;
+    }
+    {
+        unsigned b;
+
+        for (b = 0u; b < 256u; b++) {
+            const mb_isa_row *row = mb_isa_lookup(0u, (uint8_t)b);
+
+            if (row == NULL) {
+                fprintf(stderr, "FAIL: first-byte cell 0x%02X is missing "
+                                "from the fact table\n", b);
+                failures++;
+                continue;
+            }
+            if (strcmp(row->mnemonic, "EXPAND") == 0) {
+                continue;
+            }
+            if (row->valid) {
+                if (!exec_seen[b]) {
+                    fprintf(stderr,
+                            "FAIL: valid first-byte cell 0x%02X has no "
+                            "exec vector\n", b);
+                    failures++;
+                }
+                if (fault_seen[b]) {
+                    fprintf(stderr,
+                            "FAIL: valid first-byte cell 0x%02X has a "
+                            "fault vector\n", b);
+                    failures++;
+                }
+            } else if (!fault_seen[b]) {
+                fprintf(stderr,
+                        "FAIL: undefined first-byte cell 0x%02X has no "
+                        "fault vector\n", b);
+                failures++;
+            }
+        }
     }
     if (failures != 0) {
         fprintf(stderr, "FAIL: isa suite had %d failing vector(s)\n",

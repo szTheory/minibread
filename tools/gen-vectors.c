@@ -76,6 +76,28 @@ static const gv_case gv_cases[] = {
         0x02u, 0xC3u, 0x00u, 0x03u, 0x02u, 0x00u, 0x00u, 0x00u,
         "000200:0F,002080:80,002100:90,002300:A0,"
         "004000:33,004001:44,004002:06"
+    },
+    /*
+     * D-mode case: the decimal flag exercises the BCD correction on the
+     * 8-bit arithmetic families. Operands are valid BCD where they are read
+     * as bytes; the differential also checks that every non-ALU family
+     * preserves D.
+     */
+    {
+        0x18u, 0x24u, 0x34u, 0x12u, 0x2000u, 0x2200u, 0x3000u, 0x1000u,
+        0x01u, 0x13u, 0x00u, 0x02u, 0x01u, 0x00u, 0x00u, 0x00u,
+        "000100:5A,001234:3C,002000:77,002200:88,"
+        "003000:11,003001:22,003002:05"
+    },
+    /*
+     * U-mode case: one-digit base-10 arithmetic on the low nibble with the
+     * high nibble zeroed. The same initial state isolates the mode.
+     */
+    {
+        0x18u, 0x24u, 0x34u, 0x12u, 0x2000u, 0x2200u, 0x3000u, 0x1000u,
+        0x01u, 0x23u, 0x00u, 0x02u, 0x01u, 0x00u, 0x00u, 0x00u,
+        "000100:5A,001234:3C,002000:77,002200:88,"
+        "003000:11,003001:22,003002:05"
     }
 };
 
