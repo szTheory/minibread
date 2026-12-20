@@ -136,12 +136,14 @@ check_linked_libraries() {
                 LIBS_REASON="otool -L failed on $artifact"
                 return 1
             fi
-            deps=$(printf '%s\n' "$listing" | tail -n +2 | awk '{ print $1 }')
+            # otool -L prints a header line naming the file, then the dylib's
+            # own install name, then the real dependencies. Drop the first two
+            # lines so the self entry is never mistaken for a non-system
+            # library, whatever form the artifact path took on the command
+            # line (relative, absolute or "./"-prefixed).
+            deps=$(printf '%s\n' "$listing" | tail -n +3 | awk '{ print $1 }')
             while IFS= read -r lib; do
                 if [ -z "$lib" ]; then
-                    continue
-                fi
-                if [ "$lib" = "$artifact" ]; then
                     continue
                 fi
                 case "$lib" in
@@ -318,9 +320,20 @@ EOF
             ;;
     esac
 
+    # WR-10: an absolute artifact path must not be mistaken for a non-system
+    # dependency. The check drops the dylib's own install name by position,
+    # not by string equality with the argument, so it passes for any path
+    # spelling.
+    abs_good=$(CDPATH= cd -- "$(dirname -- "$good")" && pwd)/$(basename "$good")
+    if ! check_linked_libraries "$abs_good"; then
+        printf '%s\n' \
+            "FAIL: self-test rejected an absolute artifact path: $LIBS_REASON" >&2
+        exit 1
+    fi
+
     printf '%s\n' "REJECT: $EXPORT_REASON"
     printf '%s\n' \
-        "PASS: artifact export self-test (retro_* only accepted; not_a_retro_export rejected)"
+        "PASS: artifact export self-test (retro_* only accepted; not_a_retro_export rejected; absolute path accepted)"
 }
 
 if [ "$#" -eq 0 ]; then
