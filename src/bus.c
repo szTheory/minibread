@@ -140,12 +140,16 @@ mb_bus_result mb_bus_read8(const mb_bus *bus, uint32_t addr, uint8_t *out)
     }
 
     /*
-     * The full-layout cartridge mirror. The address is masked only after the
-     * region loop, so the BIOS, RAM and register regions always win at
-     * 0x0000-0x20FF. A masked address at or beyond the image length is open
-     * bus, never a read of the next byte.
+     * The full-layout cartridge mirror. The address must be at or beyond
+     * MB_CART_MIRROR_BASE, matching the write classifier: a low address is
+     * never served from the image even if a future region change leaves a
+     * gap there, so the hidden header bytes stay mirror-only. The address is
+     * masked only after the region loop, so the BIOS, RAM and register
+     * regions always win at 0x0000-0x20FF. A masked address at or beyond the
+     * image length is open bus, never a read of the next byte.
      */
-    if (bus->cart_mirror_enabled && bus->cart != NULL) {
+    if (bus->cart_mirror_enabled && bus->cart != NULL &&
+        addr >= (uint32_t)MB_CART_MIRROR_BASE) {
         uint32_t cart_addr = addr & MB_BUS_ADDR_MASK;
 
         if (cart_addr < bus->cart_len) {

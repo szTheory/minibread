@@ -480,6 +480,35 @@ static int test_bus_table_capacity(void)
     return 0;
 }
 
+/*
+ * The read mirror requires MB_CART_MIRROR_BASE, matching the write
+ * classifier. A low address whose 21-bit mask is below cart_len must not
+ * serve hidden header bytes even when no region shadows it.
+ */
+static int test_mirror_requires_mirror_base(void)
+{
+    mb_bus bus;
+    uint8_t image[MB_CART_SIZE];
+    uint8_t value = 0xABu;
+
+    memset(image, 0, sizeof(image));
+    image[0x10] = 0x5Au;
+    mb_bus_init(&bus);
+    mb_bus_set_cart_image(&bus, image, sizeof(image));
+    bus.cart_mirror_enabled = true;
+    bus.open_bus_zero = true;  /* retail read policy */
+
+    /* No regions mapped: 0x0010 is below the mirror base and unshadowed. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&bus, 0x0010u, &value));
+    TEST_ASSERT_EQ(0x00u, value);
+
+    /* The same byte is still served through the mirror. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_read8(&bus, MB_CART_MIRROR_BASE + 0x10u, &value));
+    TEST_ASSERT_EQ(0x5Au, value);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -495,6 +524,7 @@ static int run_tests(void)
     failures += test_overlapping_map_rejected();
     failures += test_full_layout_mirror();
     failures += test_full_layout_boundaries();
+    failures += test_mirror_requires_mirror_base();
     failures += test_retail_write_policy();
     failures += test_authored_write_policy();
     failures += test_unmodeled_reads();
