@@ -36,6 +36,7 @@
 #define MB_STOCK_BIOS_FIXTURE "fixtures/bios_stock_shaped.bin"
 #define MB_FREEBIOS_FIXTURE "fixtures/freebios_like.bin"
 #define MB_BUDGET_BIOS_FIXTURE "fixtures/bios_budget_loop.bin"
+#define MB_DD_PATH_BIOS_FIXTURE "fixtures/bios_dd_path.bin"
 #define MB_ILLEGAL_CART_FIXTURE "fixtures/planted_illegal_access.min"
 
 /* The full-layout image is file-scope so no test builds a 512 KiB frame. */
@@ -498,6 +499,46 @@ static int test_stock_first_fault(void)
     return 0;
 }
 
+/*
+ * The authored BIOS-path fixture executes the D0-DF family and moves the
+ * first fault off $DD at $009F to $9F at $00AB. The tracked fixture is the
+ * CI signal; the real BIOS stays local-only.
+ */
+static int test_bios_dd_path_first_fault(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    mb_bios_identity_detail detail;
+    size_t bios_len = 0u;
+
+    if (load_file(MB_DD_PATH_BIOS_FIXTURE, bios, sizeof(bios), &bios_len) !=
+        0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ((size_t)MB_BIOS_SIZE, bios_len);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_STOCK,
+                   mb_bios_check_identity(bios, bios_len, &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(detail.size_ok);
+    TEST_ASSERT_TRUE(detail.vector_ok);
+    TEST_ASSERT_TRUE(detail.nintendo_ok);
+    /* A regression that removes the D0-DF family fails at the expected cell. */
+    TEST_ASSERT_EQ(0xDDu, bios[0x009Fu]);
+
+    memset(cart, 0, sizeof(cart));
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, bios_len, cart,
+                                           sizeof(cart)));
+    mb_machine_reset(&m);
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
+    TEST_ASSERT_EQ(0x00ABu, m.fault.instr_pc);
+    TEST_ASSERT_EQ(1u, m.fault.opcode_len);
+    TEST_ASSERT_EQ(0x9Fu, m.fault.opcode[0]);
+    TEST_ASSERT_EQ(0x01u, m.fault.code_bank);
+    return 0;
+}
+
 /* The budget-loop BIOS reaches cycle_budget_exhausted under a small budget. */
 static int test_stock_budget_loop(void)
 {
@@ -830,6 +871,7 @@ static int run_tests(void)
     failures += test_bios_stock_mirror();
     failures += test_bios_identity_fixtures();
     failures += test_stock_first_fault();
+    failures += test_bios_dd_path_first_fault();
     failures += test_stock_budget_loop();
     failures += test_fast_full_cart();
     failures += test_boot_refusal_documents();
