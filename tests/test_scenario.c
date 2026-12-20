@@ -95,7 +95,7 @@ static void arm_frames(mb_machine *m)
 {
     m->frames_limited = true;
     m->frame_limit = MB_SCENARIO_FRAMES;
-    m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m->next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 }
 
 /* Build, reset and arm a machine over the shared BIOS and one cartridge. */

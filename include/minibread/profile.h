@@ -52,11 +52,10 @@
 #define MB_CART_MARKER_ADDR 0x21FFu
 #define MB_CART_MARKER_VALUE 0xA5u
 
-/*
- * Declared stack page and default run bound. The stack page extends the
- * 16-bit SP to the full bus address; zero is the declared profile value.
- */
+/* Declared stack page: extends the 16-bit SP to the full bus address. */
 #define MB_STACK_PAGE 0x00u
+
+/* Default run bound: 1,000,000 bus cycles (declared profile). */
 #define MB_DEFAULT_CYCLE_BUDGET 1000000u
 
 /* Minimum cartridge header length accepted by the loader (Plan 01-03). */
@@ -115,18 +114,26 @@
 #define MB_PRC_MODE_LCD_ENABLE 0x08u
 
 /*
- * Declared cadence. The CPU is treated as 4 MHz and the panel as 72 frames
- * per second; 55556 cycles per frame is a declared profile value (the
- * community figure is about 55,634), so no hardware timing accuracy is
- * claimed.
+ * Declared cadence. The canonical unit is the bus cycle: 1 bus cycle = 4
+ * states = 2 clocks. The CPU is treated as 4 MHz and the panel as 72 frames
+ * per second; 27,778 bus cycles per frame is the declared profile value (the
+ * community figure is about 27,817 bus cycles, or about 55,634 clocks, per
+ * frame), so no hardware timing accuracy is claimed. The retired 55,556 value
+ * counted clocks, not bus cycles, and gave the guest twice the intended
+ * instruction budget.
  */
+/* MB_FPS: frames per second (declared profile). */
 #define MB_FPS 72u
-#define MB_CYCLES_PER_FRAME 55556u
-#define MB_CYCLES_PER_SECOND (MB_CYCLES_PER_FRAME * MB_FPS)
+/* MB_BUS_CYCLES_PER_FRAME: bus cycles per frame (declared profile). */
+#define MB_BUS_CYCLES_PER_FRAME 27778u
+/* MB_CYCLES_PER_SECOND: bus cycles per second, derived from the frame unit. */
+#define MB_CYCLES_PER_SECOND (MB_BUS_CYCLES_PER_FRAME * MB_FPS)
 
 /* Declared audio output: signed 16-bit mono with headroom below full scale. */
+/* MB_AUDIO_RATE: samples per second (declared profile). */
 #define MB_AUDIO_RATE 22050u
 #define MB_AUDIO_AMP 16384
+/* MB_AUDIO_MAX_FRAMES: frames of output bound (declared profile). */
 #define MB_AUDIO_MAX_FRAMES 3600u
 
 /*
@@ -135,6 +142,8 @@
  * declared rate over the declared frame bound plus one sample per frame is a
  * hard upper bound. The runner's --audio-out path caps --frames at
  * MB_AUDIO_MAX_FRAMES, so this buffer can never overflow.
+ *
+ * Unit: samples.
  */
 #define MB_AUDIO_MAX_SAMPLES \
     (MB_AUDIO_RATE * MB_AUDIO_MAX_FRAMES / MB_FPS + MB_AUDIO_MAX_FRAMES)
@@ -160,10 +169,12 @@
 #define MB_TMR3_PRESET_HI_ADDR 0x204Bu
 #define MB_TMR3_PIVOT_LO_ADDR 0x204Cu
 #define MB_TMR3_PIVOT_HI_ADDR 0x204Du
+/* MB_TIMER3_CLOCK_HZ: clocks per second (declared profile, not bus cycles). */
 #define MB_TIMER3_CLOCK_HZ 2000000u
 
 /* Declared RTC: control byte then a 24-bit little-endian seconds counter. */
 #define MB_RTC_CTRL_ADDR 0x2008u
+/* MB_RTC_SECONDS_ADDR: seconds, advanced from bus cycles (declared profile). */
 #define MB_RTC_SECONDS_ADDR 0x2009u
 
 /* Declared project save-container format (not a hardware format). */

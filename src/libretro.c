@@ -281,7 +281,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     mb_machine_reset(&g.m);
 
     /* Reset clears the run-boundary fields; arm them for the first frame. */
-    g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    g.m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     g.m.budget = UINT64_MAX;  /* a session is not bounded by the preview length */
 
     g.fault = MB_STOP_NONE;
@@ -311,7 +311,7 @@ RETRO_API void retro_reset(void)
 
     /* mb_machine_reset preserves the 8 KiB EEPROM array by contract. */
     mb_machine_reset(&g.m);
-    g.m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    g.m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     g.m.budget = UINT64_MAX;  /* a session is not bounded by the preview length */
     g.fault = MB_STOP_NONE;
 }

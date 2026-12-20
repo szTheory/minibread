@@ -243,7 +243,7 @@ static int run_scene(uint32_t limit, size_t *lit_out)
     m.budget = 5000000u;
     m.frames_limited = true;
     m.frame_limit = limit;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);

@@ -107,7 +107,7 @@ static int test_frame_limit(void)
     /* Reset clears the run-boundary fields, so arm them afterwards. */
     m.frames_limited = true;
     m.frame_limit = 1u;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
@@ -140,7 +140,7 @@ static int test_frame_limit_arms_itself(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1u, m.frame_index);
-    TEST_ASSERT_TRUE(m.cpu.cycles >= (uint64_t)MB_CYCLES_PER_FRAME);
+    TEST_ASSERT_TRUE(m.cpu.cycles >= (uint64_t)MB_BUS_CYCLES_PER_FRAME);
     TEST_ASSERT_EQ(1u, m.display.frames_rendered);
     return 0;
 }
@@ -156,7 +156,7 @@ static int test_two_frames(void)
 
     m.frames_limited = true;
     m.frame_limit = 2u;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
@@ -181,12 +181,13 @@ static int test_budget_precedence(void)
 
     /*
      * The budget (1000 cycles) expires long before the first declared frame
-     * (55556 cycles), so the cycle budget must win and no frame is rendered.
+     * (27778 bus cycles), so the cycle budget must win and no frame is
+     * rendered.
      */
     m.budget = 1000u;
     m.frames_limited = true;
     m.frame_limit = 80u;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, reason);
@@ -212,7 +213,7 @@ static int test_rtc_injection(void)
     m.budget = 5000000u;
     m.frames_limited = true;
     m.frame_limit = 80u;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
@@ -227,7 +228,7 @@ static int test_rtc_injection(void)
     m.budget = 5000000u;
     m.frames_limited = true;
     m.frame_limit = 80u;
-    m.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);

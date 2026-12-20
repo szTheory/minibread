@@ -95,7 +95,7 @@ void mb_machine_reset(mb_machine *m);
  * Run until the marker latches, the budget is spent, the declared frame limit
  * is reached, or the first fault. When frames_limited is set and
  * next_frame_cycle is zero (the state mb_machine_reset leaves), the run arms
- * the boundary to MB_CYCLES_PER_FRAME, so a caller only sets frames_limited
+ * the boundary to MB_BUS_CYCLES_PER_FRAME, so a caller only sets frames_limited
  * and frame_limit.
  */
 mb_stop_reason mb_machine_run(mb_machine *m);
@@ -108,7 +108,7 @@ mb_stop_reason mb_machine_run(mb_machine *m);
  * MB_STOP_UNSUPPORTED_OPCODE and MB_STOP_ILLEGAL_ACCESS remain sticky and are
  * returned unchanged on every call. The run-level frame_limit guard does not
  * apply here. When next_frame_cycle is zero (the state mb_machine_reset
- * leaves), the first call arms it to MB_CYCLES_PER_FRAME.
+ * leaves), the first call arms it to MB_BUS_CYCLES_PER_FRAME.
  */
 mb_stop_reason mb_machine_step_frame(mb_machine *m);
 

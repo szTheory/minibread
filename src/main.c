@@ -618,8 +618,8 @@ int main(int argc, char **argv)
      */
     if (frames_limited && !have_cycles) {
         uint64_t needed = (uint64_t)frame_limit *
-                              (uint64_t)MB_CYCLES_PER_FRAME +
-                          (uint64_t)MB_CYCLES_PER_FRAME;
+                              (uint64_t)MB_BUS_CYCLES_PER_FRAME +
+                          (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
         if (needed > budget) {
             budget = needed;
@@ -712,7 +712,7 @@ int main(int argc, char **argv)
     if (frames_limited) {
         machine.frames_limited = true;
         machine.frame_limit = frame_limit;
-        machine.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+        machine.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     }
 
     (void)mb_machine_run(&machine);

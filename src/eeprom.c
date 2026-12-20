@@ -109,7 +109,12 @@ static void on_start(mb_eeprom *e)
 static void on_stop(mb_eeprom *e)
 {
     if (e->wrote) {
-        e->busy_cycles = MB_CYCLES_PER_FRAME;
+        /*
+         * The declared busy window is one frame. The unit correction from the
+         * retired clock count to 27,778 bus cycles halves this window; that is
+         * the intended frame-unit value, not a timing regression.
+         */
+        e->busy_cycles = MB_BUS_CYCLES_PER_FRAME;
     }
     e->state = MB_I2C_IDLE;
     e->bits = 0u;

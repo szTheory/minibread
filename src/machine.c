@@ -378,10 +378,10 @@ static void frame_tick(mb_machine *m)
      * Advance the EEPROM's self-timed write window by the same frame of
      * cycles, so a busy device becomes ready for the next poll.
      */
-    mb_eeprom_tick(&m->eeprom, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&m->eeprom, MB_BUS_CYCLES_PER_FRAME);
 
     m->frame_index++;
-    m->next_frame_cycle += (uint64_t)MB_CYCLES_PER_FRAME;
+    m->next_frame_cycle += (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     advance_frame_counter(m->regs);
 
     /*
@@ -422,7 +422,7 @@ mb_stop_reason mb_machine_run(mb_machine *m)
      * second step.
      */
     if (m->frames_limited && m->next_frame_cycle == 0u) {
-        m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+        m->next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     }
 
     for (;;) {
@@ -503,7 +503,7 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
 
     /* mb_machine_reset leaves the boundary unarmed; arm it on first use. */
     if (m->next_frame_cycle == 0u) {
-        m->next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+        m->next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     }
 
     for (;;) {

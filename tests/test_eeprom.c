@@ -134,7 +134,7 @@ static int test_write_read(void)
     TEST_ASSERT_EQ(0xA5u, e.data[0x0000u]);
     TEST_ASSERT_EQ(1u, e.writes);
 
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     raw = drv_read_at(&e, 0x0000u);
     drv_stop(&e);
 
@@ -184,7 +184,7 @@ static int test_busy_nack(void)
     TEST_ASSERT_TRUE(!drv_write_byte(&e, 0xA0u));
     drv_stop(&e);
 
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     TEST_ASSERT_EQ(0u, e.busy_cycles);
 
     drv_start(&e);
@@ -206,7 +206,7 @@ static int test_address_mask(void)
     TEST_ASSERT_EQ(1u, e.writes);
 
     /* A masked in-range address round-trips through the same window. */
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     raw = drv_read_at(&e, 0xFFFFu);
     drv_stop(&e);
     TEST_ASSERT_EQ(0x42u, (uint8_t)(~raw)); /* guest complements the wire byte */
@@ -413,7 +413,7 @@ static int test_mapped_register(void)
     TEST_ASSERT_TRUE(bus_write_byte(&m, 0x00u));
     TEST_ASSERT_TRUE(bus_write_byte(&m, 0xA5u));
     bus_stop(&m);
-    mb_eeprom_tick(&m.eeprom, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&m.eeprom, MB_BUS_CYCLES_PER_FRAME);
 
     /* Select 0x0000 and read it back; ACK and data come through 0x2061. */
     bus_start(&m);
