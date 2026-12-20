@@ -83,6 +83,23 @@ if run_expect "auto full bad_size" 2 build/planted_auto_bad_size.json \
     fi
 fi
 
+# --- A wrong-size BIOS is a boot refusal with a JSON document. ---
+printf 'x' > build/wrong_size_bios.bin
+if run_expect "wrong-size BIOS" 2 build/planted_bios_bad_size.json \
+        build/minibread --boot stock --bios build/wrong_size_bios.bin \
+        --cart fixtures/cart_layout_full.min --json; then
+    if grep -q '"status": "refused"' build/planted_bios_bad_size.json &&
+            grep -q '"reason": "bios_not_stock"' \
+                build/planted_bios_bad_size.json &&
+            grep -q '"result": "bad_size"' \
+                build/planted_bios_bad_size.json &&
+            grep -q '"size_ok": false' build/planted_bios_bad_size.json; then
+        pass "wrong-size BIOS refused (exit 2, bad_size document)"
+    else
+        fail "wrong-size BIOS: document is not a bad_size refusal"
+    fi
+fi
+
 # --- Unsupported opcode: exit 3, fault with both opcode bytes. ---
 if run_expect "planted_unsupported" 3 build/planted_unsupported.json \
         build/minibread --json --cart fixtures/planted_unsupported.min; then

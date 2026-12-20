@@ -73,13 +73,17 @@ static void usage(FILE *out, const char *program)
  * passed as a %s argument, never as a format string.
  */
 static int load_image(const char *label, const char *path, uint8_t *buffer,
-                      size_t capacity, size_t min_size, size_t *out_len)
+                      size_t capacity, size_t min_size, size_t *out_len,
+                      bool *size_mismatch)
 {
     FILE *file;
     long end;
     size_t length;
     size_t count;
 
+    if (size_mismatch != NULL) {
+        *size_mismatch = false;
+    }
     file = fopen(path, "rb");
     if (file == NULL) {
         fprintf(stderr, "error: cannot open %s %s\n", label, path);
@@ -98,6 +102,9 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
     }
     length = (size_t)end;
     if (length < min_size) {
+        if (size_mismatch != NULL) {
+            *size_mismatch = true;
+        }
         fprintf(stderr,
                 "error: %s %s is %lu bytes; minimum is %lu bytes\n",
                 label, path, (unsigned long)length,
@@ -106,6 +113,9 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
         return -1;
     }
     if (length > capacity) {
+        if (size_mismatch != NULL) {
+            *size_mismatch = true;
+        }
         fprintf(stderr,
                 "error: %s %s is %lu bytes; maximum is %lu bytes\n",
                 label, path, (unsigned long)length,
@@ -734,9 +744,30 @@ int main(int argc, char **argv)
     memset(cart_image, 0, sizeof(cart_image));
     memset(&bios_identity, 0, sizeof(bios_identity));
 
-    if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
-                   &bios_len) != 0) {
-        return MB_EXIT_USAGE;
+    {
+        bool bios_size_mismatch = false;
+
+        if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
+                       &bios_len, &bios_size_mismatch) != 0) {
+            /*
+             * A wrong-size BIOS is a boot refusal, not only a usage error.
+             * Emit the fixed document so --json never bypasses the refusal
+             * contract; the identity detail records the size failure and the
+             * later checks did not run.
+             */
+            if (json_output && bios_size_mismatch) {
+                mb_bios_identity_detail detail;
+
+                memset(&detail, 0, sizeof(detail));
+                detail.checked = true;
+                detail.size_ok = false;
+                detail.result = MB_BIOS_IDENTITY_BAD_SIZE;
+                mb_report_boot_refusal_json("bios_not_stock",
+                                            cart_layout_request, boot_mode,
+                                            &detail, stdout);
+            }
+            return MB_EXIT_USAGE;
+        }
     }
 
     /*
