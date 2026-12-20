@@ -140,13 +140,16 @@ static mb_dev_result io_write(void *ctx, uint32_t addr, uint8_t value)
     return MB_DEV_PASS;
 }
 
-bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
-                           uint8_t *cart, size_t cart_len)
+bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
+                          uint8_t *cart, size_t cart_len,
+                          mb_cart_layout layout)
 {
     mb_device rtc;
     mb_device keypad;
     mb_device io;
     size_t cart_region;
+    uint8_t *cart_base;
+    bool full_layout = layout == MB_CART_LAYOUT_FULL;
 
     memset(m, 0, sizeof(*m));
     mb_bus_init(&m->bus);
@@ -158,9 +161,25 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
         cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
         return false;
     }
+    /* The full layout is defined only for the exact retail image size. */
+    if (full_layout && cart_len != (size_t)MB_RETAIL_CART_SIZE) {
+        return false;
+    }
 
-    /* Map the loaded cartridge length, never below the Phase 1 window. */
-    cart_region = cart_len < MB_CART_SIZE ? (size_t)MB_CART_SIZE : cart_len;
+    if (full_layout) {
+        /*
+         * File offset == cartridge address: the linear window starts at the
+         * header offset and the image is indexed from there. The first
+         * MB_CART_HEADER_OFFSET bytes stay reachable only through the mirror.
+         */
+        cart_region = cart_len - (size_t)MB_CART_HEADER_OFFSET;
+        cart_base = cart + (size_t)MB_CART_HEADER_OFFSET;
+    } else {
+        /* Map the loaded cartridge length, never below the Phase 1 window. */
+        cart_region =
+            cart_len < MB_CART_SIZE ? (size_t)MB_CART_SIZE : cart_len;
+        cart_base = cart;
+    }
 
     if (mb_bus_map(&m->bus, MB_BIOS_BASE, MB_BIOS_SIZE, bios, false) !=
             MB_BUS_OK ||
@@ -168,10 +187,15 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
             MB_BUS_OK ||
         mb_bus_map(&m->bus, MB_REG_BASE, MB_REG_SIZE, m->regs, true) !=
             MB_BUS_OK ||
-        mb_bus_map(&m->bus, MB_CART_BASE, (uint32_t)cart_region, cart,
+        mb_bus_map(&m->bus, MB_CART_BASE, (uint32_t)cart_region, cart_base,
                    false) != MB_BUS_OK) {
         memset(m, 0, sizeof(*m));
         return false;
+    }
+
+    if (full_layout) {
+        mb_bus_set_cart_image(&m->bus, cart, (uint32_t)cart_len);
+        m->bus.cart_mirror_enabled = true;
     }
 
     /*
@@ -221,7 +245,15 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
 
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
+    m->cart_layout = layout;
     return true;
+}
+
+bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
+                           uint8_t *cart, size_t cart_len)
+{
+    return mb_machine_init_cart(m, bios, bios_len, cart, cart_len,
+                                MB_CART_LAYOUT_TRIMMED);
 }
 
 bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)

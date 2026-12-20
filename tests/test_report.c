@@ -138,6 +138,7 @@ static int read_path(const char *path, char *buffer, size_t capacity)
 static int assert_common(const char *json, const char *expect_status)
 {
     char status[32];
+    char cart_layout[32];
     char opcode_hex[64];
     long long schema = -1;
     long long cycles = -1;
@@ -162,6 +163,10 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key(json, "frames") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "display") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "lit_pixels") != NULL);
+    /* Schema 3: every document states the resolved cartridge layout. */
+    TEST_ASSERT_EQ(0, json_string(json, "cart_layout", cart_layout,
+                                  sizeof(cart_layout)));
+    TEST_ASSERT_TRUE(cart_layout[0] != '\0');
     /* The eeprom object is always present; writes and reads are numbers. */
     TEST_ASSERT_TRUE(find_key(json, "eeprom") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "writes") != NULL);

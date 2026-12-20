@@ -21,8 +21,12 @@
  * (writes, reads, readback). readback is the decoded stored value (for
  * example 0xA5), never the raw wire complement, and is null when no byte was
  * read.
+ *
+ * Schema 3 adds the top-level "cart_layout" string ("auto", "unknown",
+ * "full" or "trimmed"). A full retail image reports "full"; a trimmed image
+ * reports "trimmed". The field is reported, never used to change pass/fail.
  */
-#define MB_JSON_SCHEMA_VERSION 2
+#define MB_JSON_SCHEMA_VERSION 3
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1

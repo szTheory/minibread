@@ -6,6 +6,7 @@
 
 #include "minibread/machine.h"
 #include "minibread/audio.h"
+#include "minibread/cart.h"
 #include "minibread/input.h"
 #include "minibread/profile.h"
 #include "minibread/report.h"
@@ -28,15 +29,23 @@
  */
 static int16_t audio_samples[MB_AUDIO_MAX_SAMPLES];
 
+/*
+ * Caller-owned cartridge storage. It is file-scope so the 512 KiB full-layout
+ * buffer never sits on the stack; the loader reads into it and hands the
+ * resolved layout to the machine.
+ */
+static uint8_t cart_image[MB_CART_MAX_SIZE];
+
 static void usage(FILE *out, const char *program)
 {
-    fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
-                 "[--frames N] [--input PATH] [--frame-out PATH] "
+    fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
+                 "[--cycles N] [--frames N] [--input PATH] [--frame-out PATH] "
                  "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
                  "[--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
+    fprintf(out, "  --cart-layout MODE  auto (default), full or trimmed\n");
     fprintf(out, "  --cycles N      cycle budget (default %u, or derived "
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
@@ -402,8 +411,9 @@ int main(int argc, char **argv)
     bool have_cycles = false;
     bool have_rtc = false;
     bool json_output = false;
+    mb_cart_layout cart_layout_request = MB_CART_LAYOUT_AUTO;
+    mb_cart_layout cart_layout = MB_CART_LAYOUT_UNKNOWN;
     uint8_t bios[MB_BIOS_SIZE];
-    uint8_t cart[MB_CART_MAX_SIZE];
     size_t bios_len = 0u;
     size_t cart_len = 0u;
     mb_machine machine;
@@ -432,6 +442,25 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             cart_path = argv[++i];
+        } else if (strcmp(arg, "--cart-layout") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --cart-layout requires a mode\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "auto") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_AUTO;
+            } else if (strcmp(text, "full") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_FULL;
+            } else if (strcmp(text, "trimmed") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_TRIMMED;
+            } else {
+                fprintf(stderr, "error: invalid --cart-layout value %s\n",
+                        text);
+                return MB_EXIT_USAGE;
+            }
         } else if (strcmp(arg, "--cycles") == 0) {
             const char *text;
             char *end = NULL;
@@ -598,18 +627,28 @@ int main(int argc, char **argv)
     }
 
     memset(bios, 0, sizeof(bios));
-    memset(cart, 0, sizeof(cart));
+    memset(cart_image, 0, sizeof(cart_image));
 
     if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
                    &bios_len) != 0) {
         return MB_EXIT_USAGE;
     }
-    if (load_image("cartridge", cart_path, cart, MB_CART_MAX_SIZE,
+    if (load_image("cartridge", cart_path, cart_image, MB_CART_MAX_SIZE,
                    MB_CART_MIN_SIZE, &cart_len) != 0) {
         return MB_EXIT_USAGE;
     }
 
-    if (!mb_machine_init_sized(&machine, bios, bios_len, cart, cart_len)) {
+    /*
+     * Resolve the layout after the length-first load and before construction.
+     * An UNKNOWN result is reported as "unknown"; plan 04-03 turns it into the
+     * closed refusal set. Until then the machine still constructs with the
+     * trimmed window so the failure is observable rather than silent.
+     */
+    (void)mb_cart_detect_layout(cart_image, cart_len, cart_layout_request,
+                                &cart_layout);
+
+    if (!mb_machine_init_cart(&machine, bios, bios_len, cart_image, cart_len,
+                              cart_layout)) {
         fprintf(stderr, "error: cannot construct the machine\n");
         return MB_EXIT_USAGE;
     }

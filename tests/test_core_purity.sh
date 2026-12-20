@@ -32,7 +32,7 @@ fail() {
 # --- Direction 1: the full clean core sources must be accepted. ---
 # The adapter is host-boundary code: it may malloc, memset and memcpy, but it
 # must not print or touch host files, so it belongs in the scanned set.
-if tools/check-core-purity.sh src/bus.c src/cpu.c src/machine.c \
+if tools/check-core-purity.sh src/bus.c src/cart.c src/cpu.c src/machine.c \
         src/display.c src/input.c src/audio.c src/eeprom.c src/libretro.c; then
     pass "clean core sources accepted (including src/libretro.c)"
 else

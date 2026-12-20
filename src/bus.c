@@ -19,7 +19,7 @@ mb_bus_result mb_bus_map(mb_bus *bus, uint32_t base, uint32_t size,
     if (data == NULL || size == 0u) {
         return MB_BUS_FAULT;
     }
-    if (bus->region_count >= 4u) {
+    if (bus->region_count >= MB_BUS_MAX_REGIONS) {
         return MB_BUS_FAULT;
     }
     /* Reject any mapping whose end would wrap the 32-bit address space. */
@@ -63,6 +63,18 @@ mb_bus_result mb_bus_add_device(mb_bus *bus, const mb_device *dev)
     return MB_BUS_OK;
 }
 
+void mb_bus_set_cart_image(mb_bus *bus, uint8_t *image, uint32_t length)
+{
+    if (image == NULL || length == 0u) {
+        bus->cart = NULL;
+        bus->cart_len = 0u;
+        bus->cart_mirror_enabled = false;
+        return;
+    }
+    bus->cart = image;
+    bus->cart_len = length;
+}
+
 mb_bus_result mb_bus_read8(const mb_bus *bus, uint32_t addr, uint8_t *out)
 {
     size_t i;
@@ -90,6 +102,21 @@ mb_bus_result mb_bus_read8(const mb_bus *bus, uint32_t addr, uint8_t *out)
         const mb_region *r = &bus->regions[i];
         if (addr >= r->base && (addr - r->base) < r->size) {
             *out = r->data[addr - r->base];
+            return MB_BUS_OK;
+        }
+    }
+
+    /*
+     * The full-layout cartridge mirror. The address is masked only after the
+     * region loop, so the BIOS, RAM and register regions always win at
+     * 0x0000-0x20FF. A masked address at or beyond the image length is open
+     * bus, never a read of the next byte.
+     */
+    if (bus->cart_mirror_enabled && bus->cart != NULL) {
+        uint32_t cart_addr = addr & MB_BUS_ADDR_MASK;
+
+        if (cart_addr < bus->cart_len) {
+            *out = bus->cart[cart_addr];
             return MB_BUS_OK;
         }
     }

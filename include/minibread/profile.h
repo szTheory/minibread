@@ -26,6 +26,21 @@
 #define MB_CART_SIZE 256u
 
 /*
+ * Declared full-address-space cartridge seam (D-07). These are declared
+ * profile values describing the documented layout: a retail image is indexed
+ * by cartridge address (file offset == cartridge address, header at
+ * 0x2100), the internal 24-bit address is masked to 21 external bits for
+ * cartridge decode, and the first 0x2100 bytes are reachable only through
+ * mirrors at 0x200000 and above. They are not a hardware-verified
+ * description of any retail system.
+ */
+#define MB_BUS_ADDR_MASK 0x1FFFFFu
+#define MB_CART_MIRROR_BASE 0x200000u
+#define MB_CART_HEADER_OFFSET 0x2100u
+#define MB_RETAIL_CART_SIZE 524288u
+#define MB_CART_HEADER_NINTENDO_OFFSET 0xA4u
+
+/*
  * Reset and authored entry points. The authored BIOS jumps to
  * MB_CART_VECTOR_ADDR, the executable handoff just past the cartridge magic.
  */
@@ -61,8 +76,12 @@
  * the disagreement cannot silently change what the authored scene renders.
  */
 
-/* Cartridge window. The loaded image is mapped from MB_CART_BASE upward. */
-#define MB_CART_MAX_SIZE 65536u
+/*
+ * Cartridge buffer capacity. The full retail layout is 512 KiB; a trimmed
+ * image is still mapped from MB_CART_BASE upward with the Phase 1 minimum
+ * window.
+ */
+#define MB_CART_MAX_SIZE 524288u
 
 /* Display: one 96x64 1-bit panel and its guest-visible frame buffer. */
 #define MB_DISPLAY_WIDTH 96u

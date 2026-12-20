@@ -1,10 +1,12 @@
 /*
  * Bus boundary, permission and marker-latch assertions.
  *
- * The declared map is contiguous: BIOS 0x0000-0x0FFF (read-only), RAM
- * 0x1000-0x1FFF (read-write), registers 0x2000-0x20FF (read-write) and
- * cartridge 0x2100-0x21FF (read-only, with the declared marker exception at
- * 0x21FF). Every address above the cartridge window is unmapped.
+ * The declared authored/trimmed map is contiguous: BIOS 0x0000-0x0FFF
+ * (read-only), RAM 0x1000-0x1FFF (read-write), registers 0x2000-0x20FF
+ * (read-write) and cartridge 0x2100-0x21FF (read-only, with the declared
+ * marker exception at 0x21FF). Every address above the cartridge window is
+ * unmapped in those layouts. The full layout additionally maps the image
+ * linearly from 0x2100 and decodes the 21-bit mirror at 0x200000.
  */
 
 #include <stddef.h>
@@ -18,6 +20,7 @@
 
 static uint8_t bios[MB_BIOS_SIZE];
 static uint8_t cart[MB_CART_SIZE];
+static uint8_t full_cart[MB_RETAIL_CART_SIZE];
 static mb_machine machine;
 
 static void setup(void)
@@ -25,6 +28,17 @@ static void setup(void)
     memset(bios, 0, sizeof(bios));
     memset(cart, 0, sizeof(cart));
     mb_machine_init(&machine, bios, cart);
+}
+
+static int setup_full(void)
+{
+    memset(bios, 0, sizeof(bios));
+    memset(full_cart, 0, sizeof(full_cart));
+    if (!mb_machine_init_cart(&machine, bios, MB_BIOS_SIZE, full_cart,
+                              MB_RETAIL_CART_SIZE, MB_CART_LAYOUT_FULL)) {
+        return 1;
+    }
+    return 0;
 }
 
 static int read8(uint32_t addr, uint8_t *out)
@@ -240,6 +254,54 @@ static int test_overlapping_map_rejected(void)
     return 0;
 }
 
+/*
+ * The full layout indexes the image by cartridge address and exposes the
+ * first 0x2100 bytes through the 21-bit mirror. The mask aliases 0x202100 to
+ * the same byte as the linear 0x2100.
+ */
+static int test_full_layout_mirror(void)
+{
+    uint8_t value = 0u;
+    uint8_t linear = 0u;
+
+    TEST_ASSERT_EQ(0, setup_full());
+    full_cart[0] = 0x11u;
+    full_cart[MB_CART_HEADER_OFFSET - 1u] = 0x22u;
+    full_cart[MB_CART_HEADER_OFFSET] = 0x33u;
+    full_cart[MB_RETAIL_CART_SIZE - 1u] = 0x44u;
+
+    /* First cartridge byte at 0x200000. */
+    TEST_ASSERT_EQ(0, read8(MB_CART_MIRROR_BASE, &value));
+    TEST_ASSERT_EQ(0x11u, value);
+
+    /* Last byte of the first-0x2100 mirror window. */
+    TEST_ASSERT_EQ(0, read8(MB_CART_MIRROR_BASE + MB_CART_HEADER_OFFSET - 1u,
+                            &value));
+    TEST_ASSERT_EQ(0x22u, value);
+
+    /* The linear window starts at 0x2100. */
+    TEST_ASSERT_EQ(0, read8(MB_CART_BASE, &value));
+    TEST_ASSERT_EQ(0x33u, value);
+
+    /* The last linear cartridge byte. */
+    TEST_ASSERT_EQ(0,
+                   read8(MB_CART_BASE +
+                             (MB_RETAIL_CART_SIZE - MB_CART_HEADER_OFFSET) -
+                             1u,
+                         &value));
+    TEST_ASSERT_EQ(0x44u, value);
+
+    /* The mask aliases 0x202100 to the same byte as 0x2100. */
+    TEST_ASSERT_EQ(0, read8(MB_CART_MIRROR_BASE + MB_CART_HEADER_OFFSET,
+                            &value));
+    TEST_ASSERT_EQ(0x33u, value);
+    TEST_ASSERT_EQ(0, read8(MB_CART_BASE, &linear));
+    TEST_ASSERT_EQ(linear, value);
+
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_FULL, machine.cart_layout);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -253,6 +315,7 @@ static int run_tests(void)
     failures += test_init_rejects_null_buffers();
     failures += test_device_hook();
     failures += test_overlapping_map_rejected();
+    failures += test_full_layout_mirror();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: bus suite had %d failing case(s)\n", failures);

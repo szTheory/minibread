@@ -54,6 +54,7 @@ void mb_report_human(const mb_machine *m, FILE *out)
 
     fprintf(out, "status: %s\n", mb_report_status_name(m));
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
+    fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
     fprintf(out, "pc: 0x%04X\n", (unsigned)f->instr_pc);
     fprintf(out, "cycles: %" PRIu64 "\n", f->cycles);
     fprintf(out, "frames: %u\n", (unsigned)m->frame_index);
@@ -123,6 +124,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "  \"status\": \"%s\",\n", mb_report_status_name(m));
     fprintf(out, "  \"reason\": \"%s\",\n",
             mb_report_reason_name(f->reason));
+    fprintf(out, "  \"cart_layout\": \"%s\",\n",
+            mb_cart_layout_name(m->cart_layout));
     fprintf(out, "  \"instr_pc\": %u,\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"instr_pc_hex\": \"0x%04X\",\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);

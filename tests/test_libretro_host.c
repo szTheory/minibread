@@ -378,7 +378,7 @@ static size_t count_lit(void)
 
 static int run_smoke(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
 
@@ -537,7 +537,7 @@ static int run_metadata(const char *core_path)
 
 static int run_lifecycle(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     uint8_t short_cart[16];
     uint8_t *oversized;
     size_t cart_len = 0u;
@@ -743,7 +743,7 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
  */
 static int run_long_run(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
     uint32_t frame;
@@ -1116,7 +1116,7 @@ static int write_save(const char *out_dir)
 static int run_scenario(const char *core_path, const char *cart_path,
                         const char *input_path, const char *out_dir)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
     script_event events[MB_SCRIPT_MAX_EVENTS];

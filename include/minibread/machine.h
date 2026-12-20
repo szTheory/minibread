@@ -6,6 +6,7 @@
 
 #include "profile.h"
 #include "bus.h"
+#include "cart.h"
 #include "cpu.h"
 #include "display.h"
 #include "input.h"
@@ -31,6 +32,8 @@ typedef struct {
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;
+    /* Resolved by the loader and reported as cart_layout; never inferred. */
+    mb_cart_layout cart_layout;
     uint32_t frame_index;
     uint64_t next_frame_cycle;  /* zero after reset; the next run arms it */
     uint32_t frame_limit;
@@ -44,14 +47,27 @@ typedef struct {
 } mb_machine;
 
 /*
+ * Layout-aware construction. FULL requires exactly MB_RETAIL_CART_SIZE bytes:
+ * the image is indexed by cartridge address (file offset == cartridge
+ * address), the linear window starts at MB_CART_BASE with the header at
+ * MB_CART_HEADER_OFFSET, and the masked 21-bit mirror is enabled. TRIMMED and
+ * every other value keep the Phase 1 window mapping with no mirror, so the
+ * authored witness path is byte-identical.
+ *
  * Bind caller-owned BIOS and cartridge buffers and map the per-instance RAM
  * and register arrays. bios must point to at least bios_len bytes (and at
  * least MB_BIOS_SIZE); cart must point to at least max(cart_len, MB_CART_SIZE)
  * bytes so the declared minimum cartridge window is always addressable.
- * Callers zero-fill the backing buffers. The cartridge region maps the
- * loaded length with the MB_CART_SIZE minimum window, so a short Phase 1
- * fixture still leaves 0x2200 unmapped. On any failure the machine is
+ * Callers zero-fill the backing buffers. On any failure the machine is
  * cleared and false is returned, so no partial mapping survives.
+ */
+bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
+                          uint8_t *cart, size_t cart_len,
+                          mb_cart_layout layout);
+
+/*
+ * Phase 1-3 wrapper: layout-aware construction with MB_CART_LAYOUT_TRIMMED,
+ * so every existing call site and the 44-cycle witness are unchanged.
  */
 bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
                            uint8_t *cart, size_t cart_len);
