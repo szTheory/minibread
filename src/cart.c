@@ -77,7 +77,8 @@ mb_cart_layout mb_cart_detect_layout(const uint8_t *data, size_t len,
         }
         break;
     case MB_CART_LAYOUT_TRIMMED:
-        if (header_at_zero != 0) {
+        /* A trimmed image is a header-at-zero image no larger than retail. */
+        if (len <= (size_t)MB_RETAIL_CART_SIZE && header_at_zero != 0) {
             resolved = MB_CART_LAYOUT_TRIMMED;
         }
         break;

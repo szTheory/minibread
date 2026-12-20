@@ -18,6 +18,7 @@
 #include "test.h"
 
 static uint8_t full_image[MB_RETAIL_CART_SIZE];
+static uint8_t oversize_image[MB_RETAIL_CART_SIZE + 1u];
 static uint8_t trimmed_image[MB_CART_SIZE];
 
 static const uint8_t nintendo[8] = {
@@ -34,6 +35,7 @@ static void plant_header(uint8_t *image, size_t header_offset)
 static void reset_images(void)
 {
     memset(full_image, 0, sizeof(full_image));
+    memset(oversize_image, 0, sizeof(oversize_image));
     memset(trimmed_image, 0, sizeof(trimmed_image));
 }
 
@@ -153,6 +155,20 @@ static int test_full_size_requirement(void)
     return 0;
 }
 
+/* Explicit trimmed also requires a length at or below the retail size. */
+static int test_trimmed_size_requirement(void)
+{
+    reset_images();
+    plant_header(oversize_image, 0u);
+
+    TEST_ASSERT_TRUE(sizeof(oversize_image) >
+                     (size_t)MB_RETAIL_CART_SIZE);
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_UNKNOWN,
+                   detect(oversize_image, sizeof(oversize_image),
+                          MB_CART_LAYOUT_TRIMMED));
+    return 0;
+}
+
 /* NULL inputs are refused without dereferencing. */
 static int test_null_inputs(void)
 {
@@ -181,6 +197,7 @@ static int run_tests(void)
     failures += test_missing_header_unknown();
     failures += test_ambiguous_layout_unknown();
     failures += test_full_size_requirement();
+    failures += test_trimmed_size_requirement();
     failures += test_null_inputs();
 
     if (failures != 0) {

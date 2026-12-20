@@ -25,6 +25,7 @@
 #include "minibread/bus.h"
 #include "minibread/machine.h"
 #include "minibread/profile.h"
+#include "minibread/report.h"
 #include "test.h"
 
 #define MB_BIOS_FIXTURE "fixtures/bios_reset_witness.bin"
@@ -96,6 +97,22 @@ static int compare_bytes(const char *label, const uint8_t *expected,
             return 1;
         }
     }
+    return 0;
+}
+
+/* Read a tmpfile back into a fixed buffer. */
+static int read_document(FILE *file, char *buffer, size_t capacity)
+{
+    size_t count;
+
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        return -1;
+    }
+    count = fread(buffer, 1u, capacity - 1u, file);
+    if (ferror(file) != 0) {
+        return -1;
+    }
+    buffer[count] = '\0';
     return 0;
 }
 
@@ -251,6 +268,52 @@ static int test_independent_instances(void)
     return 0;
 }
 
+/*
+ * The explicit trimmed layout keeps the v0.1 authored witness byte-identical
+ * and reports cart_layout trimmed in the JSON document.
+ */
+static int test_trimmed_layout_report(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    size_t bios_len = 0u;
+    size_t cart_len = 0u;
+
+    if (load_file(MB_BIOS_FIXTURE, bios, sizeof(bios), &bios_len) != 0) {
+        return 1;
+    }
+    if (load_file(MB_WITNESS_FIXTURE, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BIOS_SIZE, bios_len);
+    TEST_ASSERT_EQ(MB_CART_SIZE, cart_len);
+
+    TEST_ASSERT_TRUE(mb_machine_init_cart(&m, bios, bios_len, cart, cart_len,
+                                          MB_CART_LAYOUT_TRIMMED));
+    TEST_ASSERT_EQ(MB_CART_LAYOUT_TRIMMED, m.cart_layout);
+
+    mb_machine_reset(&m);
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_MARKER_REACHED, m.fault.reason);
+    TEST_ASSERT_EQ(MB_CART_MARKER_VALUE, m.bus.marker_value);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read trimmed layout document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"cart_layout\": \"trimmed\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"status\": \"pass\"") != NULL);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -259,6 +322,7 @@ static int run_tests(void)
     failures += test_play_scene_mirror();
     failures += test_witness_outcome();
     failures += test_independent_instances();
+    failures += test_trimmed_layout_report();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: runner suite had %d failing case(s)\n",

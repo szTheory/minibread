@@ -302,6 +302,66 @@ static int test_full_layout_mirror(void)
     return 0;
 }
 
+/*
+ * The 21-bit mask boundaries: the last mirrored bytes resolve, and an
+ * address whose masked value equals cart_len is open bus rather than a read
+ * of the next byte.
+ */
+static int test_full_layout_boundaries(void)
+{
+    uint8_t value = 0xABu;
+
+    TEST_ASSERT_EQ(0, setup_full());
+    full_cart[MB_CART_HEADER_OFFSET - 1u] = 0x22u;
+    full_cart[MB_RETAIL_CART_SIZE - 1u] = 0x44u;
+
+    /* Last byte of the first-0x2100 mirror window. */
+    TEST_ASSERT_EQ(0, read8(MB_CART_MIRROR_BASE + MB_CART_HEADER_OFFSET - 1u,
+                            &value));
+    TEST_ASSERT_EQ(0x22u, value);
+
+    /* Last byte of the whole image through the mirror. */
+    TEST_ASSERT_EQ(0,
+                   read8(MB_CART_MIRROR_BASE + (MB_RETAIL_CART_SIZE - 1u),
+                         &value));
+    TEST_ASSERT_EQ(0x44u, value);
+
+    /* Masked address == cart_len: open bus, not the next byte. */
+    value = 0xABu;
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_read8(&machine.bus,
+                                MB_CART_MIRROR_BASE + MB_RETAIL_CART_SIZE,
+                                &value));
+    TEST_ASSERT_EQ(0xABu, value);
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_read8(&machine.bus, MB_RETAIL_CART_SIZE, &value));
+    TEST_ASSERT_EQ(0xABu, value);
+    return 0;
+}
+
+/* The region table accepts exactly MB_BUS_MAX_REGIONS maps, then faults. */
+static int test_bus_table_capacity(void)
+{
+    uint8_t bytes[MB_BUS_MAX_REGIONS];
+    mb_bus bus;
+    size_t i;
+
+    memset(bytes, 0, sizeof(bytes));
+    mb_bus_init(&bus);
+
+    for (i = 0u; i < (size_t)MB_BUS_MAX_REGIONS; i++) {
+        TEST_ASSERT_EQ(MB_BUS_OK,
+                       mb_bus_map(&bus, (uint32_t)(i * 2u), 1u, &bytes[i],
+                                  true));
+    }
+    TEST_ASSERT_EQ(MB_BUS_MAX_REGIONS, bus.region_count);
+
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_map(&bus, 0x1000u, 1u, &bytes[0], true));
+    TEST_ASSERT_EQ(MB_BUS_MAX_REGIONS, bus.region_count);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -316,6 +376,8 @@ static int run_tests(void)
     failures += test_device_hook();
     failures += test_overlapping_map_rejected();
     failures += test_full_layout_mirror();
+    failures += test_full_layout_boundaries();
+    failures += test_bus_table_capacity();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: bus suite had %d failing case(s)\n", failures);

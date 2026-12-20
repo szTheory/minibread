@@ -492,6 +492,52 @@ static int constructed_illegal(void)
     return 0;
 }
 
+/*
+ * The cart_layout field is reported, not classified: a resolved trimmed
+ * machine reports "trimmed" and an unset (UNKNOWN) layout reports "unknown"
+ * while the status stays frames_elapsed/pass.
+ */
+static int constructed_layout(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    char name[32];
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.cart_layout = MB_CART_LAYOUT_TRIMMED;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed trimmed document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_string(json, "cart_layout", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "trimmed") == 0);
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.cart_layout = MB_CART_LAYOUT_UNKNOWN;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed unknown document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_string(json, "cart_layout", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "unknown") == 0);
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -536,6 +582,7 @@ int main(int argc, char **argv)
         failures += constructed_wide_audio();
         failures += constructed_unsupported();
         failures += constructed_illegal();
+        failures += constructed_layout();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;
