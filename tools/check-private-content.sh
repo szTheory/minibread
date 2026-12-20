@@ -39,7 +39,7 @@ marker_prefix='-----BEGIN '
 marker_suffix='PRIVATE KEY-----'
 private_key_marker="${marker_prefix}${marker_suffix}"
 
-tmp=${TMPDIR:-/tmp}/mb-private-content.$$
+tmp=$(mktemp "${TMPDIR:-/tmp}/mb-private-content.XXXXXX")
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 
 if [ "$#" -gt 0 ]; then
@@ -66,7 +66,7 @@ while IFS= read -r path; do
     fi
 
     if matches=$(grep -nF -e '/Users/' -e '/home/' -e 'C:\Users\' \
-            "$path" 2>/dev/null); then
+            -- "$path" 2>/dev/null); then
         printf '%s\n' \
             "FAIL: private-content gate found a private path in $path:" >&2
         printf '%s\n' "$matches" >&2
@@ -79,7 +79,7 @@ while IFS= read -r path; do
             # discriminator; the manifest is the hash and license control.
             ;;
         *)
-            if od -An -v -tx1 "$path" | tr -d ' \011\012' |
+            if od -An -v -tx1 -- "$path" | tr -d ' \011\012' |
                     grep -qE "($bios_signature|$rom_signature)"; then
                 printf '%s\n' \
                     "FAIL: private-content gate found a ROM/BIOS signature in $path" >&2
@@ -89,7 +89,7 @@ while IFS= read -r path; do
     esac
 
     if matches=$(grep -nF -e 'ghp_' -e 'github_pat_' -e 'AKIA' \
-            -e "$private_key_marker" "$path" 2>/dev/null); then
+            -e "$private_key_marker" -- "$path" 2>/dev/null); then
         printf '%s\n' \
             "FAIL: private-content gate found a secret prefix in $path:" >&2
         printf '%s\n' "$matches" >&2
