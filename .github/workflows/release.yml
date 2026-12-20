@@ -96,6 +96,45 @@ jobs:
       - name: Verify checksums
         working-directory: dist
         run: sha256sum -c SHA256SUMS
+      - name: Generate release receipt
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const dir = 'dist';
+          const tag = process.env.TAG;
+          const version = fs.readFileSync('VERSION', 'utf8').trim();
+          const artifacts = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8')
+            .trim().split('\n').map((line) => {
+              const m = line.match(/^([0-9a-f]{64})\s+(.+)$/);
+              if (!m) throw new Error('malformed SHA256SUMS line: ' + line);
+              return { name: m[2], sha256: m[1], size: fs.statSync(path.join(dir, m[2])).size };
+            });
+          const manifest = {};
+          for (const line of fs.readFileSync(path.join(dir, 'MANIFEST'), 'utf8').split('\n')) {
+            const i = line.indexOf(': ');
+            if (i > 0) manifest[line.slice(0, i)] = line.slice(i + 2);
+          }
+          const receipt = {
+            version,
+            tag,
+            source_commit: process.env.GITHUB_SHA,
+            source_date_epoch: manifest.SOURCE_DATE_EPOCH || null,
+            workflow_run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+            host: 'ubuntu-24.04 (GitHub Actions)',
+            toolchain: {
+              host: manifest.HOST || null,
+              cc: manifest.CC || null,
+              make: manifest.MAKE || null,
+              ld: manifest.LD || null
+            },
+            artifacts
+          };
+          fs.writeFileSync(path.join(dir, 'release-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+          console.log('wrote dist/release-receipt.json');
+          NODE
       - name: Create draft release from curated notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,7 +157,7 @@ jobs:
             --title "MiniBread $TAG" \
             --notes-file "$notes" \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/MANIFEST \
-            dist/minibread_libretro.info
+            dist/minibread_libretro.info dist/release-receipt.json
       - name: Publish (undraft)
         env:
           GH_TOKEN: ${{ github.token }}

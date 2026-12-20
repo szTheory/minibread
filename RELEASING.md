@@ -37,9 +37,26 @@ Pushing the `vX.Y.Z` tag triggers `.github/workflows/release.yml`:
 2. **Package** — runs `tests/test_tarball_build.sh`: `make REPRO=1 release`, two
    differently named unpack/build/`cmp` trees, the unpacked-tree gate, and the
    Linux `ubuntu:24.04` rehearsal when Docker is available. Uploads `dist/`.
-3. **Publish** — downloads the assets, runs `sha256sum -c SHA256SUMS`, creates a
+3. **Publish** — downloads the assets, runs `sha256sum -c SHA256SUMS`, writes a
+   machine-readable `release-receipt.json` (version, tag, source commit,
+   workflow run, host, toolchain, every artifact's SHA-256 and size), creates a
    **draft** release from `docs/releases/<tag>.md`, uploads the assets, then
    undrafts it. A pre-existing release for the tag is refused.
+
+## Update the claims matrix
+
+The release receipt is the machine-readable input for `CLAIMS.md`. After a
+release, download it and generate the mechanical fields of the R5 rows:
+
+```sh
+gh release download vX.Y.Z -R szTheory/minibread -p release-receipt.json --dir /tmp
+tools/claims-from-receipt.sh /tmp/release-receipt.json
+```
+
+Review the printed rows, adjust the claim and does-not-show prose if the
+release changed something, and append them to `CLAIMS.md` in a PR. The rows are
+tied to the exact published artifact hashes, so a stale hash is visible in
+review.
 
 ## Recovery
 
