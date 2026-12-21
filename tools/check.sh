@@ -18,6 +18,10 @@ sh tests/test_private_content.sh
 # vector file and needs no private input.
 sh tools/check-spec.sh
 
+# SYN coverage gate: the committed vector baseline must cover every valid cell,
+# reject zero execution and reject planted missing/extra/empty files.
+sh tests/test_syn_coverage.sh
+
 # Public-tree checks only make sense in a Git checkout. A release tarball has
 # no .git, so record the skip explicitly instead of failing the build.
 if git rev-parse --git-dir >/dev/null 2>&1; then

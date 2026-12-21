@@ -85,7 +85,7 @@ ran=$(./"$BUILD/test_isa" "$VEC" |
 
 printf '%s\n' "PASS: coverage manifest (cells $cells_valid valid + $cells_undefined undefined, $vectors_run/$vectors_expected vectors)"
 
-# --- Direction 2: a removed valid cell fails both the manifest and the comparator. ---
+# --- Direction 2: a removed valid cell fails the manifest. ---
 awk '$0 !~ /notes=cell=0:00$/' "$VEC" > "$WORK/missing-cell.vec"
 if "$BUILD/gen-vectors" --coverage "$SPEC" "$WORK/missing-cell.vec" \
         > "$WORK/missing.out" 2> "$WORK/missing.err"; then
@@ -93,10 +93,15 @@ if "$BUILD/gen-vectors" --coverage "$SPEC" "$WORK/missing-cell.vec" \
 fi
 grep -q '0:00' "$WORK/missing.err" ||
     fail "the missing-cell failure does not name cell 0:00"
-if ./"$BUILD/test_isa" "$WORK/missing-cell.vec" >/dev/null 2>&1; then
-    fail "the comparator accepted a vector file missing a valid cell"
-fi
-printf '%s\n' "PASS: a missing valid cell fails the manifest and the comparator"
+# The comparator's explicit-path mode runs exactly the file it is given; the
+# full-table coverage assertion is gen-vectors' job (above). It must still run
+# the remaining vectors and report a nonzero count, so a subset cannot pass
+# silently by running nothing.
+subset_ran=$(./"$BUILD/test_isa" "$WORK/missing-cell.vec" 2>/dev/null |
+    sed -n 's/.*ran \([0-9][0-9]*\) vector.*/\1/p')
+[ -n "$subset_ran" ] || fail "the comparator reported no count for the subset"
+[ "$subset_ran" -gt 0 ] || fail "the comparator ran zero vectors for the subset"
+printf '%s\n' "PASS: a missing valid cell fails the manifest; the comparator runs the subset"
 
 # --- Direction 3: an exec vector for an undefined cell fails. ---
 awk '
