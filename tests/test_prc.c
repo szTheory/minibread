@@ -1229,9 +1229,14 @@ static int test_authored_scene(void)
     m.frames_limited = true;
     m.frame_limit = 1u;
     m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    /* Reset clears the factor latch; the frame tick sets it after a copy. */
+    TEST_ASSERT_EQ(0u, (unsigned)(m.irq.active[0] & 0x80u));
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    /* Vector 0x06 is the LCD copy-complete factor: $2027 bit 7. The retail
+     * title polls this bit before it draws. */
+    TEST_ASSERT_TRUE((m.irq.active[0] & 0x80u) != 0u);
     TEST_ASSERT_EQ(1u, m.frame_index);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));

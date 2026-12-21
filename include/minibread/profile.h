@@ -287,6 +287,15 @@
 #define MB_TIMER256_VECTOR_32HZ 0x1Cu
 
 /*
+ * LCD copy-complete vector (0x06). The frame tick raises it once per declared
+ * frame after a copy runs, so the active bit $2027 bit 7 latches. The retail
+ * title polls that bit before it draws; the frame-accurate model does not
+ * model the frame divider, so one raise per declared frame is the declared
+ * boundary. The vector is not raised while PRC_MODE bit 3 gates the copy off.
+ */
+#define MB_PRC_VECTOR_COPY 0x06u
+
+/*
  * Declared PM interrupt-controller profile ($2020-$202A).
  *
  * Every value below is a declared profile value for the authored machine, not

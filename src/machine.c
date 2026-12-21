@@ -703,6 +703,19 @@ static void frame_tick(mb_machine *m)
     mb_machine_render_now(m);
 
     /*
+     * Raise the LCD copy-complete factor (vector 0x06, active bit $2027 bit 7)
+     * when a copy ran this frame. The retail title polls this bit before it
+     * draws; without the factor it spins forever. The frame-accurate model
+     * raises it once per declared frame, and never while PRC_MODE bit 3 gates
+     * the copy off, so the BIOS boot window does not see a spurious factor.
+     */
+    if (m->prc.regs != NULL &&
+        (m->prc.regs[MB_PRC_MODE_ADDR - MB_REG_BASE] &
+         MB_PRC_MODE_LCD_ENABLE) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_PRC_VECTOR_COPY);
+    }
+
+    /*
      * Store the finished frame's CRC32 in the bounded ring. The ring is the
      * only per-frame hash authority; the report and the runner both read it.
      */
