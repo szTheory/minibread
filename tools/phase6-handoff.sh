@@ -1,23 +1,35 @@
 #!/bin/sh
 # Phase 6 handoff gate: local-only, CI-refusing and counts-only.
 #
-# This tool proves the stock-BIOS IRQ dispatch stub (IRQ-02) against the
-# owner-supplied BIOS and an authored full cartridge. It never prints a BIOS
-# or ROM hash, a path, a filename or a title: only counts and opaque img-NN
-# IDs leave the tool. The private root defaults to .local, the same root the
-# Phase 4 private-input tool uses.
+# This tool proves the stock-BIOS handoff and the IRQ-02 dispatch stub against
+# the owner-supplied BIOS and cartridges. It never prints a BIOS or ROM hash, a
+# path, a filename or a title: only counts and opaque img-NN IDs leave the
+# tool. The private root defaults to .local, the same root the Phase 4
+# private-input tool uses.
 #
 # Modes:
+#   (default)    run the primary and both controls through the stock-BIOS
+#                handoff and then to the declared first-game-code bound:
+#                --cycles 5000000 with a frame limit of at least 180. Print
+#                per-image handoff counts and the first game-code fault class,
+#                then the success-criterion-6 outcome.
 #   --check      delegate to tools/phase4-private-inputs.sh --check; print
 #                only the fixed presence counts
 #   --irq        run the stock BIOS with fixtures/cart_irq_stub.min and print
 #                the IRQ-02 counts (or a fixed NOT RUN line)
+#   --record-check  validate the counts-only record (default
+#                docs/phase6-handoff-record.md): reject private paths, private
+#                file extensions, the firmware identity, an unlabeled 64-hex
+#                hash, a title-like string and non-ASCII bytes; accept a
+#                labeled core_sha256=<hex> line.
 #   --self-test  CI-safe: run the authored clean and planted fixtures through
-#                the runner and prove the pass/fail direction without any
-#                private input
+#                the runner, prove the pass/fail direction, and prove the
+#                record-check in both directions without any private input
 #
 # Environment:
 #   MINIBREAD_LOCAL_ROOT  private root (default .local)
+#   MINIBREAD_RECORD      record for --record-check
+#                         (default docs/phase6-handoff-record.md)
 #
 # Exit codes:
 #   0  pass or NOT RUN
@@ -25,9 +37,9 @@
 #   4  gate failure
 #
 # The runner's own exit codes stay 0 (pass) / 1 (check failure) / 2 (usage) /
-# 3 (fault or stopped). A stock run that waits in the authored cart stops with
-# a budget exhaustion, which is the expected outcome, not a gate failure. A
-# runner fault or check failure maps to the tool's 4 with a fixed FAIL line.
+# 3 (fault or stopped). A budget or frame stop after the handoff is the
+# expected bound, not a gate failure and never a game-code fault. A runner
+# fault or check failure maps to the tool's 4 with a fixed FAIL line.
 set -eu
 
 # Resolve the repository root without git so the tool also runs from an
@@ -42,6 +54,12 @@ cart_path=fixtures/cart_irq_stub.min
 runner=build/minibread
 phase4=tools/phase4-private-inputs.sh
 budget=3000000
+# Declared first-game-code bound (success criterion 6): 5,000,000 bus cycles
+# with a frame limit of at least 180. The budget stops first, so a bound stop
+# is a budget stop, never a fault.
+handoff_budget=5000000
+handoff_frames=180
+record=${MINIBREAD_RECORD:-docs/phase6-handoff-record.md}
 
 # The authored BIOS init writes $2024 at 0x00AB; its operand byte is at
 # 0x00AD. The fixture test asserts the layout, so this producer cannot drift
@@ -49,13 +67,17 @@ budget=3000000
 vectors_enabled_offset=173
 
 usage() {
-    printf 'Usage: %s --check | --irq | --self-test | --help\n' "${0##*/}"
-    printf 'Counts-only stock-BIOS IRQ dispatch proof.\n'
+    printf 'Usage: %s [--check | --irq | --record-check | --self-test | --help]\n' \
+        "${0##*/}"
+    printf 'Counts-only stock-BIOS handoff and IRQ dispatch proof.\n'
+    printf '  (no mode)  handoff and first-game-code bound for img-01..img-03\n'
     printf '  MINIBREAD_LOCAL_ROOT  private root (default .local)\n'
+    printf '  MINIBREAD_RECORD      record for --record-check\n'
 }
 
 # CI refusal first: a fixed line, exit 2, before any input read. The
-# --self-test mode is exempt because it uses authored fixtures only.
+# --self-test and --record-check modes are exempt because they use authored
+# fixtures or the tracked record only.
 refuse_ci() {
     if [ -n "${CI:-}" ]; then
         printf '%s\n' "phase6-handoff: refusing to run in CI" >&2
@@ -76,6 +98,27 @@ build_runner() {
 # no JSON library and no jq.
 field() {
     printf '%s\n' "$1" | sed -n "s/.*\"$2\": \"\([^\"]*\)\".*/\1/p" |
+        head -n 1
+}
+
+# First numeric value for a key. The handoff object is read through its own
+# line so a nested key cannot shadow the top-level stop context.
+number_field() {
+    printf '%s\n' "$1" | sed -n "s/.*\"$2\": \([0-9][0-9]*\).*/\1/p" |
+        head -n 1
+}
+
+handoff_line() {
+    printf '%s\n' "$1" | sed -n '/"handoff": {/p' | head -n 1
+}
+
+handoff_bool() {
+    handoff_line "$1" | sed -E -n "s/.*\"$2\": (true|false).*/\1/p" |
+        head -n 1
+}
+
+handoff_int() {
+    handoff_line "$1" | sed -n "s/.*\"$2\": \([0-9][0-9]*\).*/\1/p" |
         head -n 1
 }
 
@@ -138,6 +181,65 @@ print_irq_counts() {
     if [ -n "$not_run" ]; then
         printf 'stock_stub: NOT RUN (%s)\n' "$not_run"
     fi
+}
+
+# Validate a counts-only record. A 64-hex value is accepted only when it is
+# labeled core_sha256=; an unlabeled 64-hex string is a hash leak. A title key
+# or a quoted string is title-like private content. The record is ASCII-only.
+record_check() {
+    record_file=$1
+
+    if [ ! -f "$record_file" ] || [ ! -r "$record_file" ]; then
+        printf '%s\n' "record: FAIL (missing)" >&2
+        return 1
+    fi
+
+    users_prefix=$(printf '/%s/' 'Users')
+    home_prefix=$(printf '/%s/' 'home')
+    win_prefix=$(printf 'C:\\%s\\' 'Users')
+    fw_string=$(printf '\116\111\116\124\105\116\104\117')
+    fw_hex=4e494e54454e444f
+
+    if grep -F -q -e "$users_prefix" -e "$home_prefix" -e "$win_prefix" \
+            "$record_file"; then
+        printf '%s\n' "record: FAIL (private absolute path)" >&2
+        return 1
+    fi
+    if grep -F -q '.local/' "$record_file"; then
+        printf '%s\n' "record: FAIL (private root)" >&2
+        return 1
+    fi
+    if grep -Eq '\.(min|bin|rom|bios|sav|srm|eep)([^[:alnum:]_]|$)' \
+            "$record_file"; then
+        printf '%s\n' "record: FAIL (private file extension)" >&2
+        return 1
+    fi
+    if grep -F -i -q -e "$fw_string" -e "$fw_hex" "$record_file"; then
+        printf '%s\n' "record: FAIL (firmware identity)" >&2
+        return 1
+    fi
+    # Remove a labeled hash, then reject any remaining 64-hex run.
+    if sed -E 's/core_sha256=[0-9a-fA-F]{64}//g' "$record_file" |
+            grep -Eq '[0-9a-fA-F]{64}'; then
+        printf '%s\n' "record: FAIL (unlabeled hash)" >&2
+        return 1
+    fi
+    if grep -Eq '^[[:space:]]*[Tt]itle[[:space:]]*[:=]' "$record_file"; then
+        printf '%s\n' "record: FAIL (title-like string)" >&2
+        return 1
+    fi
+    if grep -F -q '"' "$record_file"; then
+        printf '%s\n' "record: FAIL (title-like string)" >&2
+        return 1
+    fi
+    if od -An -v -tx1 "$record_file" | tr ' ' '\n' |
+            grep -Eq '^(8[0-9a-f]|9[0-9a-f]|[a-f][0-9a-f])$'; then
+        printf '%s\n' "record: FAIL (non-ASCII byte)" >&2
+        return 1
+    fi
+
+    printf '%s\n' "record: ok"
+    return 0
 }
 
 mode_check() {
@@ -207,6 +309,159 @@ mode_irq() {
     exit 0
 }
 
+# Run one opaque image through the stock BIOS to the declared game bound. The
+# tool prints one opaque-ID line; a gate failure exits 4. faults and
+# fault_class are the mode_handoff accumulators.
+run_handoff_image() {
+    image_path=$1
+    label=$2
+
+    if json=$("$runner" --boot stock --bios "$bios_path" --cart "$image_path" \
+        --cart-layout auto --cycles "$handoff_budget" \
+        --frames "$handoff_frames" --json 2>/dev/null); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    status=$(field "$json" status)
+    reason=$(field "$json" reason)
+
+    # A full image with a header at zero is retried once as trimmed.
+    if [ "$status" = "refused" ] && [ "$reason" = "missing_header" ]; then
+        if json=$("$runner" --boot stock --bios "$bios_path" \
+            --cart "$image_path" --cart-layout trimmed \
+            --cycles "$handoff_budget" --frames "$handoff_frames" \
+            --json 2>/dev/null); then
+            rc=0
+        else
+            rc=$?
+        fi
+        status=$(field "$json" status)
+    fi
+
+    if [ "$rc" -eq 2 ]; then
+        printf 'gate: FAIL (runner usage for %s)\n' "$label" >&2
+        exit 4
+    fi
+    if [ -z "$status" ]; then
+        printf 'gate: FAIL (unreadable report for %s)\n' "$label" >&2
+        exit 4
+    fi
+    if [ "$status" = "refused" ]; then
+        printf 'gate: FAIL (stock run refused for %s)\n' "$label" >&2
+        exit 4
+    fi
+    if [ "$(identity_result "$json")" != "stock" ]; then
+        printf 'gate: FAIL (BIOS identity is not stock for %s)\n' "$label" >&2
+        exit 4
+    fi
+
+    reached=$(handoff_bool "$json" reached)
+    cycles=$(handoff_int "$json" cycles)
+    state_ok=$(handoff_bool "$json" state_ok)
+    cart_type=$(handoff_int "$json" cart_type)
+    phase=$(field "$json" fault_phase)
+
+    if [ "$reached" != "true" ]; then
+        printf 'gate: FAIL (%s did not reach the handoff)\n' "$label" >&2
+        exit 4
+    fi
+    if [ "$state_ok" != "true" ]; then
+        printf 'gate: FAIL (%s handoff state is not stock)\n' "$label" >&2
+        exit 4
+    fi
+
+    fault=none_within_bound
+    case "$status" in
+    fault)
+        if [ "$phase" != "game" ]; then
+            printf 'gate: FAIL (%s faulted before the handoff)\n' "$label" >&2
+            exit 4
+        fi
+        fault_reason=$(field "$json" reason)
+        fault_pc=$(number_field "$json" instr_pc)
+        fault_bank=$(number_field "$json" code_bank)
+        fault_opcode=$(field "$json" opcode_hex)
+        fault_ea=$(number_field "$json" effective_address)
+        [ -n "$fault_pc" ] || fault_pc=0
+        [ -n "$fault_bank" ] || fault_bank=0
+        [ -n "$fault_opcode" ] || fault_opcode=none
+        if [ -n "$fault_ea" ]; then
+            fault_ea=$(printf '0x%06X' "$fault_ea")
+        else
+            fault_ea=none
+        fi
+        fault=$(printf '%s pc=0x%04X code_bank=0x%02X opcode=%s effective_address=%s' \
+            "$fault_reason" "$fault_pc" "$fault_bank" "$fault_opcode" \
+            "$fault_ea")
+        faults=$((faults + 1))
+        fault_class=$fault_reason
+        ;;
+    stopped | pass)
+        # A budget or frame stop after the handoff is the expected bound.
+        fault=none_within_bound
+        ;;
+    check_failure)
+        printf 'gate: FAIL (%s report is a check failure)\n' "$label" >&2
+        exit 4
+        ;;
+    *)
+        printf 'gate: FAIL (%s unexpected status=%s)\n' "$label" "$status" >&2
+        exit 4
+        ;;
+    esac
+
+    printf '%s: handoff_reached=1 cycles=%s state_ok=1 cart_type=%s first_game_fault=%s\n' \
+        "$label" "$cycles" "$cart_type" "$fault"
+}
+
+mode_handoff() {
+    refuse_ci
+    build_runner
+
+    if ! sh "$phase4" --check >/dev/null 2>&1; then
+        printf '%s\n' "handoff: NOT RUN (private inputs absent or not stock)"
+        printf '%s\n' "criterion_6: not_met"
+        printf '%s\n' "criterion_6_reason: no_game_code_fault_within_bound"
+        printf '%s\n' "criterion_6_deferred_to: Phase 7"
+        exit 0
+    fi
+
+    images=0
+    faults=0
+    fault_class=none_within_bound
+    for path in "$local_root"/carts/*.min; do
+        [ -f "$path" ] || continue
+        images=$((images + 1))
+        label=$(printf 'img-%02d' "$images")
+        run_handoff_image "$path" "$label"
+    done
+
+    if [ "$images" -ne 3 ]; then
+        printf 'gate: FAIL (expected exactly 3 cartridges, found %d)\n' \
+            "$images" >&2
+        exit 4
+    fi
+
+    if [ "$faults" -gt 0 ]; then
+        printf '%s\n' "criterion_6: met"
+        printf 'criterion_6_fault_class: %s\n' "$fault_class"
+    else
+        printf '%s\n' "criterion_6: not_met"
+        printf '%s\n' "criterion_6_reason: no_game_code_fault_within_bound"
+        printf '%s\n' "criterion_6_deferred_to: Phase 7"
+    fi
+    exit 0
+}
+
+mode_record_check() {
+    if record_check "$record"; then
+        exit 0
+    fi
+    exit 4
+}
+
 # A clean authored run must show the handler's pass values; a planted
 # missing-restore run must not.
 classify_authored() {
@@ -240,7 +495,13 @@ mode_self_test() {
     clean=$(classify_authored "$authored_bios")
 
     planted=$(mktemp "${TMPDIR:-/tmp}/mb-bios-planted.XXXXXX")
-    trap 'rm -f "$planted"' EXIT HUP INT TERM
+    record_dir=$(mktemp -d "${TMPDIR:-/tmp}/mb-phase6-record.XXXXXX")
+    cleanup_self_test() {
+        rm -f "$planted"
+        rm -rf "$record_dir"
+    }
+    trap cleanup_self_test EXIT HUP INT TERM
+
     cp "$authored_bios" "$planted"
     # Patch the stub's POP BR/POP EP (image offsets 0x020F/0x0210) to NOP.
     printf '\377' | dd of="$planted" bs=1 seek=$((0x020F)) conv=notrunc \
@@ -249,19 +510,56 @@ mode_self_test() {
         2>/dev/null
     planted_result=$(classify_authored "$planted")
 
-    if [ "$clean" = "pass" ] && [ "$planted_result" = "fail" ]; then
+    # Record-check directions: the tracked record and a labeled hash pass; a
+    # planted private path, unlabeled 64-hex string and title-like string fail.
+    record_ok=0
+    if record_check "$record" >/dev/null 2>&1; then record_ok=1; fi
+
+    hex64=$(printf '0123456789abcdef%.0s' 1 2 3 4)
+    private_record=$record_dir/private.txt
+    private_users=$(printf '/%s/' 'Users')
+    printf 'owner home: %sexample/private\n' "$private_users" > \
+        "$private_record"
+    unlabeled_record=$record_dir/unlabeled.txt
+    printf 'hash: %s\n' "$hex64" > "$unlabeled_record"
+    labeled_record=$record_dir/labeled.txt
+    printf 'core_sha256=%s\n' "$hex64" > "$labeled_record"
+    title_record=$record_dir/title.txt
+    printf 'title: Example Game\n' > "$title_record"
+
+    private_rejected=0
+    if ! record_check "$private_record" >/dev/null 2>&1; then
+        private_rejected=1
+    fi
+    unlabeled_rejected=0
+    if ! record_check "$unlabeled_record" >/dev/null 2>&1; then
+        unlabeled_rejected=1
+    fi
+    labeled_accepted=0
+    if record_check "$labeled_record" >/dev/null 2>&1; then
+        labeled_accepted=1
+    fi
+    title_rejected=0
+    if ! record_check "$title_record" >/dev/null 2>&1; then
+        title_rejected=1
+    fi
+
+    if [ "$clean" = "pass" ] && [ "$planted_result" = "fail" ] &&
+            [ "$record_ok" = "1" ] && [ "$private_rejected" = "1" ] &&
+            [ "$unlabeled_rejected" = "1" ] && [ "$labeled_accepted" = "1" ] &&
+            [ "$title_rejected" = "1" ]; then
         printf '%s\n' "self-test: ok"
         exit 0
     fi
-    printf 'self-test: FAIL (clean=%s planted=%s)\n' "$clean" \
-        "$planted_result" >&2
+    printf 'self-test: FAIL (clean=%s planted=%s record=%s private=%s unlabeled=%s labeled=%s title=%s)\n' \
+        "$clean" "$planted_result" "$record_ok" "$private_rejected" \
+        "$unlabeled_rejected" "$labeled_accepted" "$title_rejected" >&2
     exit 4
 }
 
 case "${1:-}" in
 "")
-    usage >&2
-    exit 2
+    mode_handoff
     ;;
 --check)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
@@ -270,6 +568,10 @@ case "${1:-}" in
 --irq)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
     mode_irq
+    ;;
+--record-check)
+    [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+    mode_record_check
     ;;
 --self-test)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }

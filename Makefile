@@ -543,6 +543,14 @@ cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
 cpu-mutant-check:
 	sh tests/mutant_check.sh
 
+# Phase 6 local handoff gate: the CI-safe self-test, the private-content gate
+# and its self-test. The default handoff mode is local-only and refuses in CI,
+# so it is never part of this target.
+phase6-handoff-check: $(BUILD)/minibread $(BUILD)/test_handoff $(BUILD)/test_report
+	sh tools/phase6-handoff.sh --self-test
+	sh tools/check-private-content.sh
+	sh tests/test_private_content.sh
+
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario
 	./tests/run_tests.sh
@@ -741,5 +749,6 @@ clean:
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
         cpu-smoke cpu-coverage cpu-vectors cpu-vectors-check cpu-mutant-check \
+        phase6-handoff-check \
         lib install \
         install-core uninstall dist dist-check repro-check release clean

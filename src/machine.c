@@ -690,7 +690,17 @@ static void frame_tick(mb_machine *m)
 
     m->frame_index++;
     m->next_frame_cycle += (uint64_t)MB_BUS_CYCLES_PER_FRAME;
-    advance_frame_counter(m->regs);
+    /*
+     * In stock mode the BIOS owns the PRC registers until the handoff. The
+     * declared handoff snapshot is the BIOS-written $2081=$07; advancing the
+     * host-frame counter before the handoff would make that snapshot depend on
+     * the arbitrary frame phase and would fail a correct BIOS. After the
+     * handoff the game code sees the counter advance as before, and authored
+     * and fast runs are unchanged.
+     */
+    if (m->boot_mode != MB_BOOT_STOCK || m->handoff.reached) {
+        advance_frame_counter(m->regs);
+    }
 
     /*
      * Apply the events for the next frame and latch before the guest runs it.
