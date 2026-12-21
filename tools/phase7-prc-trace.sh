@@ -51,6 +51,13 @@ local_root=${MINIBREAD_LOCAL_ROOT:-.local}
 provenance=${MINIBREAD_PROVENANCE:-docs/prc-provenance.md}
 record=${MINIBREAD_RECORD:-docs/phase7-prc-record.md}
 runner=build/minibread
+phase4=tools/phase4-private-inputs.sh
+bios_path=$local_root/bios/bios.min
+carts_dir=$local_root/carts
+map_file=$local_root/nomination-map.txt
+evidence_dir=$local_root/evidence
+primary_label=img-02
+boot_frames=12
 bios_fixture=fixtures/bios_handoff.bin
 boot_fixture=fixtures/prc_boot_scene.min
 probe_fixture=fixtures/prc_probe.min
@@ -293,6 +300,61 @@ distinct_after() {
         done | sort -u | wc -l | tr -d ' '
 }
 
+# Count distinct hashes over every frame in the stream.
+distinct_all() {
+    hashes_file=$1
+
+    sed -n 's/^frame [0-9][0-9]* \([0-9a-f][0-9a-f]*\)$/\1/p' "$hashes_file" |
+        sort -u | wc -l | tr -d ' '
+}
+
+# Count the hashes in the stream that differ from one reference hash.
+hashes_differ_from() {
+    hashes_file=$1
+    reference=$2
+
+    sed -n 's/^frame [0-9][0-9]* \([0-9a-f][0-9a-f]*\)$/\1/p' "$hashes_file" |
+        awk -v reference="$reference" '
+            $1 != reference { found = 1 }
+            END { print found + 0 }'
+}
+
+# The hash of one frame index (0-based line number), or empty.
+hash_at() {
+    hashes_file=$1
+    index=$2
+
+    sed -n "$((index + 1))s/^frame [0-9][0-9]* //p" "$hashes_file"
+}
+
+# Resolve an opaque img-NN label to its private filename. The mapping is read
+# here and never printed; only the filename is passed to the runner, whose
+# stderr is discarded.
+resolve_image() {
+    label=$1
+
+    awk -F '\t' -v want="$label" '$1 == want { print $2; exit }' "$map_file"
+}
+
+# The 16-bucket OAM flag histogram from the one-line prc object.
+oam_histogram() {
+    printf '%s\n' "$1" |
+        sed -n 's/.*"oam_flag_histogram": \[\([^]]*\)\].*/\1/p' |
+        tr -d ' ' | head -n 1
+}
+
+# Refuse to run a local mode without the owner inputs. The fixed NOT RUN line
+# is the Phase 6 contract; no private path or value is printed.
+require_private_inputs() {
+    mode_name=$1
+
+    if ! sh "$phase4" --check >/dev/null 2>&1; then
+        printf '%s: NOT RUN (private inputs absent or not stock)\n' "$mode_name"
+        printf '%s\n' "evidence_class: LOCAL"
+        exit 0
+    fi
+}
+
 # Title gate: a cart passes when it reaches the handoff, the last frame is
 # non-blank and at least 8 distinct hashes occur after the handoff frame. The
 # static, header-only and blank controls must fail. Prints one fixed line.
@@ -429,26 +491,212 @@ mode_self_test_fixtures() {
     exit 4
 }
 
-# The private trace modes land in plan 07-06. They refuse in CI before any
-# input read and print a fixed NOT RUN line otherwise.
+# Local boot-window trace. The 12-frame stock-BIOS run stops before the BIOS
+# clears the PRC at $014A and RAM at $0161-$0169, so the pre-handoff window is
+# frames 0-11. The window is never sliced by handoff.cycles: a run that stops
+# before the handoff reports cycles = 0 and would otherwise leave only frame 0
+# in the window. The blank-frame hash is derived from the authored blank
+# control, never hardcoded. Prints counts and fixed labels only.
 mode_boot() {
     refuse_ci
-    printf '%s\n' "boot: NOT RUN (private inputs land in plan 07-06)"
-    printf '%s\n' "evidence_class: LOCAL"
-    exit 0
+    build_runner
+    require_private_inputs boot
+
+    file=$(resolve_image "$primary_label")
+    if [ -z "$file" ]; then
+        printf 'gate: FAIL (missing nomination for %s)\n' "$primary_label" >&2
+        exit 4
+    fi
+
+    mkdir -p "$evidence_dir"
+    tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/mb-phase7-boot.XXXXXX")
+    cleanup_boot() {
+        rm -rf "$tmpdir"
+    }
+    trap cleanup_boot EXIT HUP INT TERM
+
+    # Derive the blank-frame hash from the authored blank control.
+    blank_hashes=$tmpdir/blank.hashes
+    if ! "$runner" --bios "$bios_fixture" --cart "$blank_fixture" \
+            --cart-layout trimmed --frames 1 \
+            --frame-hashes "$blank_hashes" --json >/dev/null 2>/dev/null; then
+        printf '%s\n' "boot_gate: fail (blank_control)" >&2
+        exit 4
+    fi
+    blank_hash=$(hash_at "$blank_hashes" 0)
+    if [ -z "$blank_hash" ]; then
+        printf '%s\n' "boot_gate: fail (blank_control)" >&2
+        exit 4
+    fi
+
+    hashes=$evidence_dir/phase7-boot.hashes
+    json=$evidence_dir/phase7-boot.json
+    rm -f "$hashes"
+    if "$runner" --bios "$bios_path" --cart "$carts_dir/$file" \
+            --boot stock --cart-layout full --frames "$boot_frames" \
+            --frame-hashes "$hashes" --json > "$json" 2>/dev/null; then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        printf 'boot_gate: fail (runner_exit_%s)\n' "$rc"
+        exit 4
+    fi
+
+    body=$(cat "$json")
+    status=$(field "$body" status)
+    phase=$(field "$body" fault_phase)
+    frames=$(number_field "$body" frames)
+    reached=$(handoff_bool "$body" reached)
+    cycles=$(handoff_int "$body" cycles)
+    lit=$(number_field "$body" lit_pixels)
+    mode_writes=$(number_field "$body" mode_writes)
+    mode_last=$(number_field "$body" mode_last)
+    rate_last=$(number_field "$body" rate_last)
+    map_base=$(number_field "$body" map_base_last)
+    sprite_base=$(number_field "$body" sprite_base_last)
+    oam_bit6=$(number_field "$body" oam_bit6_set)
+    histogram=$(oam_histogram "$body")
+    [ -n "$cycles" ] || cycles=0
+
+    distinct=$(distinct_all "$hashes")
+    differs=$(hashes_differ_from "$hashes" "$blank_hash")
+
+    mode_ok=0
+    if [ "${mode_last:-0}" -eq 10 ] && [ "${mode_writes:-0}" -ge 2 ]; then
+        mode_ok=1
+    fi
+    map_ok=0
+    if [ "${map_base:-0}" -ne 0 ]; then
+        map_ok=1
+    fi
+    nonblank=0
+    if [ "${lit:-0}" -gt 0 ]; then
+        nonblank=1
+    fi
+    distinct_ok=0
+    if [ "$distinct" -ge 2 ]; then
+        distinct_ok=1
+    fi
+
+    printf 'boot: status=%s handoff_reached=%s handoff_cycles=%s frames=%s fault_phase=%s\n' \
+        "${status:-missing}" "${reached:-false}" "$cycles" "${frames:-0}" \
+        "${phase:-none}"
+    printf 'boot: distinct_pre_handoff=%s last_lit_pixels=%s hashes_differ_from_blank=%s\n' \
+        "$distinct" "${lit:-0}" "$differs"
+    printf 'boot: prc mode_writes=%s mode_last=%s rate_last=%s map_base_last=%s sprite_base_last=%s oam_bit6_set=%s\n' \
+        "${mode_writes:-0}" "${mode_last:-0}" "${rate_last:-0}" \
+        "${map_base:-0}" "${sprite_base:-0}" "${oam_bit6:-0}"
+    printf 'boot: oam_flag_histogram=%s\n' \
+        "${histogram:-0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0}"
+    printf 'boot: handoff_fields_source=title_run\n'
+
+    if [ "$nonblank" = "1" ] && [ "$distinct_ok" = "1" ] &&
+            [ "$differs" = "1" ] && [ "$mode_ok" = "1" ] &&
+            [ "$map_ok" = "1" ]; then
+        printf 'boot_gate: pass (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
+        exit 0
+    fi
+    printf 'boot_gate: fail (distinct_%s lit_%s differs_%s mode_%s map_%s)\n' \
+        "$distinct" "${lit:-0}" "$differs" "$mode_ok" "$map_ok"
+    exit 4
 }
 
 mode_libretro() {
     refuse_ci
-    printf '%s\n' "libretro: NOT RUN (private inputs land in plan 07-06)"
+    printf '%s\n' "libretro: NOT RUN (shipped-core mode lands in Task 3)"
     printf '%s\n' "evidence_class: LOCAL"
     exit 0
 }
 
+# Local title-window trace. Each image runs the stock BIOS for 120 declared
+# frames with a per-frame hash stream under the private root. The handoff
+# frame is handoff.cycles / 27778; the title window is every frame strictly
+# after it, so the boot window can never satisfy the 8-distinct gate. Prints
+# counts, fixed labels and opaque img-NN IDs only.
 mode_title() {
     refuse_ci
-    printf '%s\n' "title: NOT RUN (private inputs land in plan 07-06)"
+    build_runner
+    require_private_inputs title
+
+    mkdir -p "$evidence_dir"
+
+    primary_ok=0
+    primary_distinct=0
+    primary_lit=0
+    for label in img-01 img-02 img-03; do
+        file=$(resolve_image "$label")
+        if [ -z "$file" ]; then
+            printf 'gate: FAIL (missing nomination for %s)\n' "$label" >&2
+            exit 4
+        fi
+
+        hashes=$evidence_dir/phase7-$label.hashes
+        json=$evidence_dir/phase7-$label.json
+        rm -f "$hashes"
+        if "$runner" --bios "$bios_path" --cart "$carts_dir/$file" \
+                --boot stock --cart-layout full --frames "$frame_bound" \
+                --frame-hashes "$hashes" --json > "$json" 2>/dev/null; then
+            rc=0
+        else
+            rc=$?
+        fi
+        if [ "$rc" -ne 0 ]; then
+            printf 'gate: FAIL (%s runner_exit_%s)\n' "$label" "$rc" >&2
+            exit 4
+        fi
+
+        body=$(cat "$json")
+        status=$(field "$body" status)
+        reason=$(field "$body" reason)
+        phase=$(field "$body" fault_phase)
+        frames=$(number_field "$body" frames)
+        reached=$(handoff_bool "$body" reached)
+        cycles=$(handoff_int "$body" cycles)
+        lit=$(number_field "$body" lit_pixels)
+        mode_writes=$(number_field "$body" mode_writes)
+        mode_last=$(number_field "$body" mode_last)
+        rate_last=$(number_field "$body" rate_last)
+        map_base=$(number_field "$body" map_base_last)
+        sprite_base=$(number_field "$body" sprite_base_last)
+        oam_bit6=$(number_field "$body" oam_bit6_set)
+        histogram=$(oam_histogram "$body")
+        [ -n "$cycles" ] || cycles=0
+        handoff_frame=$((cycles / frame_cycles))
+        distinct=$(distinct_after "$hashes" "$handoff_frame")
+
+        printf '%s: status=%s reason=%s handoff_reached=%s handoff_cycles=%s frames=%s fault_phase=%s distinct_post_handoff=%s last_lit_pixels=%s\n' \
+            "$label" "${status:-missing}" "${reason:-none}" \
+            "${reached:-false}" "$cycles" "${frames:-0}" "${phase:-none}" \
+            "$distinct" "${lit:-0}"
+        printf '%s: prc mode_writes=%s mode_last=%s rate_last=%s map_base_last=%s sprite_base_last=%s oam_bit6_set=%s\n' \
+            "$label" "${mode_writes:-0}" "${mode_last:-0}" "${rate_last:-0}" \
+            "${map_base:-0}" "${sprite_base:-0}" "${oam_bit6:-0}"
+        printf '%s: oam_flag_histogram=%s\n' "$label" \
+            "${histogram:-0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0}"
+
+        if [ "$label" = "$primary_label" ]; then
+            primary_distinct=$distinct
+            primary_lit=${lit:-0}
+            if [ "$reached" = "true" ] && [ "$phase" = "game" ] &&
+                    [ "$distinct" -ge 8 ] && [ "${lit:-0}" -gt 0 ]; then
+                primary_ok=1
+            fi
+        fi
+    done
+
+    if [ "$primary_ok" = "1" ]; then
+        printf 'title_gate: pass (distinct_%s lit_%s)\n' "$primary_distinct" \
+            "$primary_lit"
+    else
+        printf 'title_gate: fail (distinct_%s lit_%s)\n' "$primary_distinct" \
+            "$primary_lit"
+    fi
     printf '%s\n' "evidence_class: LOCAL"
+    if [ "$primary_ok" != "1" ]; then
+        exit 4
+    fi
     exit 0
 }
 
