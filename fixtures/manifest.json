@@ -15,7 +15,7 @@
 {"path": "fixtures/bios_stock_shaped_bytes.c", "sha256": "34b8f6cf5c42d2ae07927452ca8261b4904e61e2d38d48563b4ea85217273add", "license": "CC0-1.0"},
 {"path": "fixtures/cart_boot_clean.asm", "sha256": "bf4ce77e06e61006752b3436c4868cb5e7e8f823f5cc2f39536a890049ecd882", "license": "CC0-1.0"},
 {"path": "fixtures/cart_boot_clean.min", "sha256": "18d4839bdade3405de5cdfe164ad560f80cbe940f980316c5ddd340572621a6c", "license": "CC0-1.0"},
-{"path": "fixtures/cart_irq_stub.asm", "sha256": "06966f129a4c9bfefbea3ff81f74084d15e22247ddb223a023a403fb8ac992fa", "license": "CC0-1.0"},
+{"path": "fixtures/cart_irq_stub.asm", "sha256": "d161d71dc4f38704de21846d54d71878301fbe6f6b07dfab4f3f4dc63469e262", "license": "CC0-1.0"},
 {"path": "fixtures/cart_irq_stub.min", "sha256": "6db8867e90f76165a0e9aaf6f384cca5577545ddc0b617aaac5d8c98b3a65247", "license": "CC0-1.0"},
 {"path": "fixtures/cart_layout_full.asm", "sha256": "bcaca9b7e6a8be43515122420e1ad33ad89c5c921a26eff98246cd22f494dbad", "license": "CC0-1.0"},
 {"path": "fixtures/cart_layout_full.min", "sha256": "61b28532004a23230b4addc6a2ded92ec909992d0b4c9a1df7b41a659fb50f51", "license": "CC0-1.0"},
