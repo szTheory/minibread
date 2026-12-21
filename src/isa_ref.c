@@ -1173,19 +1173,29 @@ static void ref_exec_ce(mb_ref_result *result, mb_ref_state *s,
     }
 
     if (sub >= 0xD0u && sub <= 0xD7u) {
-        uint8_t value = 0u;
+        uint32_t addr = ref_addr_hhll(s, (uint16_t)((uint16_t)code[2] |
+                                                   ((uint16_t)code[3] << 8)));
 
-        if (len < 4u ||
-            !ref_read8(result, s,
-                       ref_addr_hhll(s, (uint16_t)((uint16_t)code[2] |
-                                                   ((uint16_t)code[3] << 8))),
-                       &value)) {
-            if (result->stop == MB_REF_STOP_NONE) {
-                result->stop = MB_REF_STOP_ILLEGAL;
+        if (sub <= 0xD3u) {
+            uint8_t value = 0u;
+
+            if (len < 4u || !ref_read8(result, s, addr, &value)) {
+                if (result->stop == MB_REF_STOP_NONE) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                }
+                return;
             }
-            return;
+            write_reg8(s, (uint8_t)(sub - 0xD0u), value);
+        } else {
+            if (len < 4u ||
+                !ref_write8(result, s, addr,
+                            read_reg8(s, (uint8_t)(sub - 0xD4u)))) {
+                if (result->stop == MB_REF_STOP_NONE) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                }
+                return;
+            }
         }
-        write_reg8(s, (uint8_t)(sub - 0xD0u), value);
         finish(result, s, start, 4u, 5u);
         return;
     }

@@ -1588,11 +1588,13 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
         return MB_STOP_NONE;
     }
 
-    /* D0-D7: LD reg,[hhll]. */
+    /*
+     * D0-D3: LD A/B/L/H,[hhll] (a load). D4-D7: LD [hhll],A/B/L/H (a store).
+     * The fact table is explicit about the direction (manual 4.3.3 p.127-118).
+     */
     if (sub >= 0xD0u && sub <= 0xD7u) {
         const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
         uint16_t hhll = 0u;
-        uint8_t value = 0u;
 
         if (row == NULL || !row->valid) {
             return record_unsupported(ctx);
@@ -1600,10 +1602,19 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
         if (!fetch16(ctx, &hhll)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        if (!read8(ctx, addr_hhll(cpu, hhll), &value)) {
-            return MB_STOP_ILLEGAL_ACCESS;
+        if (sub <= 0xD3u) {
+            uint8_t value = 0u;
+
+            if (!read8(ctx, addr_hhll(cpu, hhll), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            write_reg8(cpu, (uint8_t)(sub - 0xD0u), value);
+        } else {
+            if (!write8(ctx, addr_hhll(cpu, hhll),
+                        read_reg8(cpu, (uint8_t)(sub - 0xD4u)))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
         }
-        write_reg8(cpu, (uint8_t)(sub - 0xD0u), value);
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }

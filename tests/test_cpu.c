@@ -1470,6 +1470,87 @@ static int test_cf_subtable(void)
     return 0;
 }
 
+/*
+ * Hand-computed KAT for CE D0-D7, derived from the manual's operand
+ * direction, not from the reference model: D0-D3 load a register from
+ * [hhll], D4-D7 store a register to [hhll]. The store case is the one the
+ * shared decoder/reference bug turned into a load, so it must fail if the
+ * direction regresses.
+ */
+static int test_ce_hhll_load_store_direction(void)
+{
+    static const uint8_t load_a[] = { 0xCEu, 0xD0u, 0x10u, 0x10u };
+    static const uint8_t store_a[] = { 0xCEu, 0xD4u, 0x10u, 0x10u };
+    static const uint8_t store_b[] = { 0xCEu, 0xD5u, 0x10u, 0x10u };
+    static const uint8_t store_l[] = { 0xCEu, 0xD6u, 0x10u, 0x10u };
+    static const uint8_t store_h[] = { 0xCEu, 0xD7u, 0x10u, 0x10u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* D0: A <- [0x1010]; the store direction would leave A untouched. */
+    prepare(&m);
+    poke(&m, 0x1000u, load_a, sizeof(load_a));
+    poke(&m, 0x1010u, (const uint8_t[]){ 0x5Au }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x00u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0x1004u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x5Au, m.cpu.a);
+    TEST_ASSERT_EQ(0x5Au, peek(&m, 0x1010u));
+
+    /* D4: [0x1010] <- A. The old load direction read zero and wrote H. */
+    prepare(&m);
+    poke(&m, 0x1000u, store_a, sizeof(store_a));
+    poke(&m, 0x1010u, (const uint8_t[]){ 0x00u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x56u;
+    m.cpu.h = 0x99u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(5u, cost);
+    TEST_ASSERT_EQ(0x1004u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x56u, peek(&m, 0x1010u));
+    TEST_ASSERT_EQ(0x56u, m.cpu.a);
+    TEST_ASSERT_EQ(0x99u, m.cpu.h);
+
+    /* D5: [0x1010] <- B. */
+    prepare(&m);
+    poke(&m, 0x1000u, store_b, sizeof(store_b));
+    m.cpu.pc = 0x1000u;
+    m.cpu.b = 0x78u;
+    m.cpu.h = 0x99u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x78u, peek(&m, 0x1010u));
+    TEST_ASSERT_EQ(0x99u, m.cpu.h);
+
+    /* D6: [0x1010] <- L. */
+    prepare(&m);
+    poke(&m, 0x1000u, store_l, sizeof(store_l));
+    m.cpu.pc = 0x1000u;
+    m.cpu.l = 0x34u;
+    m.cpu.h = 0x99u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x34u, peek(&m, 0x1010u));
+    TEST_ASSERT_EQ(0x99u, m.cpu.h);
+
+    /* D7: [0x1010] <- H. */
+    prepare(&m);
+    poke(&m, 0x1000u, store_h, sizeof(store_h));
+    m.cpu.pc = 0x1000u;
+    m.cpu.h = 0x99u;
+    m.cpu.l = 0x34u;
+    m.cpu.ep = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x99u, peek(&m, 0x1010u));
+    TEST_ASSERT_EQ(0x34u, m.cpu.l);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -1500,6 +1581,7 @@ static int run_tests(void)
     failures += test_special_families();
     failures += test_ce_subtable();
     failures += test_cf_subtable();
+    failures += test_ce_hhll_load_store_direction();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
 
