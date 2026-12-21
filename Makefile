@@ -286,6 +286,9 @@ $(BUILD)/test_isa.o: tests/test_isa.c tests/test.h include/minibread/cpu.h inclu
 $(BUILD)/test_bank.o: tests/test_bank.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_bank.c -o $@
 
+$(BUILD)/test_exception.o: tests/test_exception.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_exception.c -o $@
+
 $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_report.c -o $@
 
@@ -301,7 +304,7 @@ $(BUILD)/test_boot.o: tests/test_boot.c tests/test.h include/minibread/boot.h in
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_faults.c -o $@
 
-$(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/report.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_runner.c -o $@
 
 $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -321,6 +324,12 @@ $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h in
 
 $(BUILD)/test_scenario.o: tests/test_scenario.c tests/test.h include/minibread/machine.h include/minibread/eeprom.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_scenario.c -o $@
+
+# machine.h includes cpu.h; make tracks the transitive dependency explicitly so
+# a change to the CPU struct cannot leave a stale test object behind.
+$(BUILD)/test_tracer.o $(BUILD)/test_reset.o $(BUILD)/test_bus.o \
+$(BUILD)/test_boot.o $(BUILD)/test_display.o $(BUILD)/test_input.o \
+$(BUILD)/test_eeprom.o $(BUILD)/test_scenario.o: include/minibread/cpu.h
 
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
@@ -346,6 +355,9 @@ $(BUILD)/test_isa: $(CORE_OBJS) $(BUILD)/test_isa.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_bank: $(CORE_OBJS) $(BUILD)/test_bank.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
+$(BUILD)/test_exception: $(CORE_OBJS) $(BUILD)/test_exception.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
@@ -395,7 +407,8 @@ test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_isa $(BUILD)/test_bank $(BUILD)/test_bus \
+           $(BUILD)/test_isa $(BUILD)/test_bank $(BUILD)/test_exception \
+           $(BUILD)/test_bus \
            $(BUILD)/test_loader \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
@@ -405,6 +418,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_bank
+	./$(BUILD)/test_exception
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_loader
 	./$(BUILD)/test_boot
@@ -418,11 +432,12 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 # Fast CPU lane: the fact-table vector suite, the hand-computed CPU suite and
 # the runner first-fault assertion. It stays under five seconds.
 cpu-smoke: $(BUILD)/test_isa $(BUILD)/test_cpu $(BUILD)/test_runner \
-           $(BUILD)/test_bank
+           $(BUILD)/test_bank $(BUILD)/test_exception
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
 	./$(BUILD)/test_bank
+	./$(BUILD)/test_exception
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario

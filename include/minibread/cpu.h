@@ -26,6 +26,17 @@ typedef enum {
 #define MB_SC_FLAG_D 0x10u
 #define MB_SC_FLAG_U 0x20u
 
+/*
+ * A synthetic exception request. vector is the 16-bit address of the low
+ * byte of the vector-table entry (00kk, manual section 3.5.2); level is the
+ * I1:I0 value the exception loads into SC bits 7-6: 0 = IRQ1, 1 = IRQ2,
+ * 2 = IRQ3, 3 = NMI (manual section 3.5.3, Table 3.5.3.2).
+ */
+typedef struct {
+    uint16_t vector;
+    uint8_t level;
+} mb_exception_request;
+
 typedef struct {
     uint8_t a;
     uint8_t b;
@@ -44,6 +55,19 @@ typedef struct {
     uint8_t xp;
     uint8_t yp;
     uint64_t cycles;
+    /*
+     * CPU-owned exception state (manual sections 3.5.3-3.5.4). irq_level is
+     * the current I1:I0 value in SC bits 7-6; irq_pending latches a synthetic
+     * request; irq_deferred is the protected-interval flag set by an
+     * instruction that writes NB or SC and cleared at the next instruction
+     * boundary; halted is the HALT/SLP idle state. The PM priority groups,
+     * write-1-to-clear factors and nesting rules belong to Phase 6.
+     */
+    uint8_t irq_level;
+    bool irq_pending;
+    bool irq_deferred;
+    bool halted;
+    mb_exception_request irq_request;
 } mb_cpu;
 
 /*
@@ -107,5 +131,20 @@ typedef struct {
 void mb_cpu_reset(mb_cpu *cpu, uint16_t entry_pc);
 mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                            uint32_t *cost_out);
+
+/*
+ * Sample a latched synthetic exception request at an instruction boundary.
+ * This is the one boundary entry point: it captures and clears irq_deferred
+ * first, so an interrupt generated while an NB/SC-writing instruction ran is
+ * deferred exactly one boundary (manual section 3.5.3). When accepted it
+ * pushes CB, PC(H), PC(L), SC, reads the vector low/high bytes at
+ * irq_request.vector, sets PC, CB <- NB and I0/I1, clears halted and charges
+ * MB_EXCEPTION_ENTRY_BUS_CYCLES. *delivered is true only on acceptance; a
+ * deferred or absent request leaves irq_pending latched for the next
+ * boundary. An unreadable stack or vector returns MB_STOP_ILLEGAL_ACCESS with
+ * the fault context filled in.
+ */
+mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
+                                  uint32_t *cost_out, bool *delivered);
 
 #endif /* MB_CPU_H */

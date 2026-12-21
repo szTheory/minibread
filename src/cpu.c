@@ -49,6 +49,15 @@
 #define MB_FLAG_MASK                                                    \
     (MB_SC_FLAG_Z | MB_SC_FLAG_C | MB_SC_FLAG_V | MB_SC_FLAG_N)
 
+/*
+ * External exception acceptance cost (manual section 3.5.4, Figs. 3.5.4.2-
+ * 3.5.4.5): four push bus cycles plus two vector-read bus cycles. The
+ * handler's first fetch is excluded and is charged as that instruction's own
+ * cost. This is a declared constant, not a hardware-verified count; plan
+ * 05-08 promotes it to the named profile constant and verifies it.
+ */
+#define MB_EXCEPTION_ENTRY_BUS_CYCLES 6u
+
 typedef struct {
     mb_cpu *cpu;
     mb_bus *bus;
@@ -329,6 +338,75 @@ static bool pop16(mb_exec_ctx *ctx, uint16_t *out)
     }
     *out = (uint16_t)((uint16_t)lo | ((uint16_t)hi << 8));
     return true;
+}
+
+/*
+ * Exception frame push order (manual section 2.4.3 p. 19, Fig. 2.4.3.3):
+ * CB, then PC(H), then PC(L), then SC. SP pre-decrements on every push, so
+ * the final stack bytes from SP upward are SC, PC(L), PC(H), CB.
+ */
+static bool push_exception_frame(mb_exec_ctx *ctx)
+{
+    if (!push8(ctx, ctx->cpu->cb)) {
+        return false;
+    }
+    if (!push16(ctx, ctx->cpu->pc)) {
+        return false;
+    }
+    return push8(ctx, ctx->cpu->sc);
+}
+
+mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
+                                  uint32_t *cost_out, bool *delivered)
+{
+    mb_exec_ctx ctx;
+    uint16_t target = 0u;
+    bool deferred;
+
+    *cost_out = 0u;
+    *delivered = false;
+    memset(fault, 0, sizeof(*fault));
+    ctx.cpu = cpu;
+    ctx.bus = bus;
+    ctx.fault = fault;
+    ctx.instr = cpu->pc;
+    ctx.opcode[0] = 0u;
+    ctx.opcode[1] = 0u;
+    ctx.opcode[2] = 0u;
+    ctx.opcode[3] = 0u;
+    ctx.opcode_len = 0u;
+    fault->instr_pc = ctx.instr;
+
+    /*
+     * Capture and clear the protected-interval flag at every boundary. An
+     * instruction that wrote NB or SC set it; the interrupt generated during
+     * that instruction is deferred until after the following instruction
+     * (manual section 3.5.3 p. 27).
+     */
+    deferred = cpu->irq_deferred;
+    cpu->irq_deferred = false;
+
+    if (deferred || !cpu->irq_pending) {
+        return MB_STOP_NONE;
+    }
+
+    if (!push_exception_frame(&ctx)) {
+        return MB_STOP_ILLEGAL_ACCESS;
+    }
+    if (!read16(&ctx, (uint32_t)cpu->irq_request.vector, &target)) {
+        return MB_STOP_ILLEGAL_ACCESS;
+    }
+
+    cpu->pc = target;
+    cpu->cb = cpu->nb;
+    cpu->irq_level = (uint8_t)(cpu->irq_request.level & 0x03u);
+    cpu->sc = (uint8_t)((cpu->sc & 0x3Fu) |
+                        (uint8_t)(cpu->irq_level << 6));
+    cpu->irq_pending = false;
+    cpu->halted = false;
+    *cost_out = MB_EXCEPTION_ENTRY_BUS_CYCLES;
+    *delivered = true;
+    return MB_STOP_NONE;
 }
 
 /*
@@ -1990,12 +2068,20 @@ void mb_cpu_reset(mb_cpu *cpu, uint16_t entry_pc)
     cpu->yp = 0u;
     cpu->cycles = 0u;
     cpu->pc = entry_pc;
+
+    /* SC 0xC0 leaves I0 = I1 = 1; no request is latched at reset. */
+    cpu->irq_level = 3u;
+    cpu->irq_pending = false;
+    cpu->irq_deferred = false;
+    cpu->halted = false;
+    cpu->irq_request.vector = 0u;
+    cpu->irq_request.level = 0u;
 }
 
 /* --- Step ------------------------------------------------------------- */
 
-mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
-                           uint32_t *cost_out)
+static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
+                                  uint32_t *cost_out)
 {
     mb_exec_ctx ctx;
     uint8_t op = 0u;
@@ -3249,4 +3335,21 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
     default:
         return record_unsupported(&ctx);
     }
+}
+
+/*
+ * The public step keeps the I0/I1 mirror in sync with SC: any instruction
+ * that writes SC (LD/AND/OR/XOR/POP/RETE) updates irq_level from bits 7-6.
+ * Exception acceptance sets irq_level directly in mb_cpu_service_irq.
+ */
+mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
+                           uint32_t *cost_out)
+{
+    uint8_t sc_before = cpu->sc;
+    mb_stop_reason reason = cpu_execute(cpu, bus, fault, cost_out);
+
+    if (cpu->sc != sc_before) {
+        cpu->irq_level = (uint8_t)((cpu->sc >> 6) & 0x03u);
+    }
+    return reason;
 }
