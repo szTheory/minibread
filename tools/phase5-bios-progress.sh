@@ -39,7 +39,9 @@ local_root=${MINIBREAD_LOCAL_ROOT:-.local}
 bios_path=$local_root/bios/bios.min
 carts_dir=$local_root/carts
 runner=build/minibread
-control_cart=fixtures/cart_layout_full.min
+# The BIOS-leg control cart must be clean: fixtures/cart_layout_full.min keeps
+# the planted 0x7C for the layout/first-fault tests and is not a BIOS control.
+control_cart=fixtures/cart_boot_clean.min
 clean_bios=fixtures/bios_budget_loop.bin
 planted_bios=fixtures/bios_stock_shaped.bin
 
@@ -104,8 +106,25 @@ run_case() {
             --boot stock)
     fi
     classify "$case_json"
-    printf '%s reason=%s pc=%s opcode=%s\n' "$case_label" "$last_reason" \
-        "$last_pc" "$last_opcode"
+    printf '%s reason=%s pc=%s opcode=%s unsupported=%d\n' "$case_label" \
+        "$last_reason" "$last_pc" "$last_opcode" "$last_unsupported"
+    if [ "$last_unsupported" -ne 0 ]; then
+        return 4
+    fi
+    return 0
+}
+
+# Fast-boot one cartridge with no BIOS. This proves the clean boot cart's own
+# entry loops on documented cells and stops at the budget with no unsupported
+# opcode, independently of the BIOS leg.
+run_fast_case() {
+    case_cart=$1
+    case_label=$2
+    case_cycles=$3
+    case_json=$(run_json --cart "$case_cart" --boot fast --cycles "$case_cycles")
+    classify "$case_json"
+    printf '%s reason=%s pc=%s opcode=%s unsupported=%d\n' "$case_label" \
+        "$last_reason" "$last_pc" "$last_opcode" "$last_unsupported"
     if [ "$last_unsupported" -ne 0 ]; then
         return 4
     fi
@@ -119,20 +138,36 @@ mode_self_test() {
     else
         clean_rc=$?
     fi
+    clean_unsupported=$last_unsupported
+    if run_fast_case "$control_cart" "clean_cart" 200; then
+        cart_rc=0
+    else
+        cart_rc=$?
+    fi
+    cart_unsupported=$last_unsupported
     if run_case "$planted_bios" "$control_cart" "planted_fixture"; then
         planted_rc=0
     else
         planted_rc=$?
     fi
-    if [ "$clean_rc" -ne 0 ]; then
-        printf 'FAIL: clean fixture did not pass (rc=%d)\n' "$clean_rc" >&2
+    planted_unsupported=$last_unsupported
+    if [ "$clean_rc" -ne 0 ] || [ "$clean_unsupported" -ne 0 ]; then
+        printf 'FAIL: clean fixture did not pass (rc=%d unsupported=%d)\n' \
+            "$clean_rc" "$clean_unsupported" >&2
         exit 1
     fi
-    if [ "$planted_rc" -ne 4 ]; then
-        printf 'FAIL: planted fixture did not fail (rc=%d)\n' "$planted_rc" >&2
+    if [ "$cart_rc" -ne 0 ] || [ "$cart_unsupported" -ne 0 ]; then
+        printf 'FAIL: clean cart did not pass (rc=%d unsupported=%d)\n' \
+            "$cart_rc" "$cart_unsupported" >&2
         exit 1
     fi
-    printf '%s\n' "PASS: self-test clean=0 planted=4"
+    if [ "$planted_rc" -ne 4 ] || [ "$planted_unsupported" -eq 0 ]; then
+        printf 'FAIL: planted fixture did not fail (rc=%d unsupported=%d)\n' \
+            "$planted_rc" "$planted_unsupported" >&2
+        exit 1
+    fi
+    printf '%s\n' \
+        "PASS: self-test clean=0 planted=4 (clean unsupported=0, clean cart unsupported=0)"
     exit 0
 }
 
