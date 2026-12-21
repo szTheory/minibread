@@ -276,6 +276,13 @@ static uint8_t alu8_add(mb_ref_state *s, uint8_t a, uint8_t b, uint8_t carry)
         if (result == 0u) {
             flags |= REF_SC_FLAG_Z;
         }
+        /* N and V follow the adjusted BCD result, per the manual's row. */
+        if ((result & 0x80u) != 0u) {
+            flags |= REF_SC_FLAG_N;
+        }
+        if (((a ^ result) & (b ^ result) & 0x80u) != 0u) {
+            flags |= REF_SC_FLAG_V;
+        }
     } else {
         flags = add_flags(a, b, carry);
         result = (uint8_t)((unsigned)a + (unsigned)b + (unsigned)carry);
@@ -327,6 +334,13 @@ static uint8_t alu8_sub(mb_ref_state *s, uint8_t a, uint8_t b, uint8_t borrow)
         result = (uint8_t)difference;
         if (result == 0u) {
             flags |= REF_SC_FLAG_Z;
+        }
+        /* N and V follow the adjusted BCD result, per the manual's row. */
+        if ((result & 0x80u) != 0u) {
+            flags |= REF_SC_FLAG_N;
+        }
+        if (((a ^ b) & (a ^ result) & 0x80u) != 0u) {
+            flags |= REF_SC_FLAG_V;
         }
     } else {
         flags = sub_flags(a, b, borrow);

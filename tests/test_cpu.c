@@ -1150,15 +1150,27 @@ static int test_decimal_and_unpack_modes(void)
     static const uint8_t add_b[] = { 0x01u }; /* ADD A,B */
     static const uint8_t sub_b[] = { 0x11u }; /* SUB A,B */
 
-    /* D=1: 18 + 24 = 42 and 88 - 39 = 49 in BCD, no result flags. */
+    /* D=1: 18 + 24 = 42 (no result flags); 88 - 39 = 49 sets V. */
     if (check_du_pair(add_b, sizeof(add_b), 0x18u, 0x24u, MB_SC_FLAG_D,
                       0x42u, 0x00u) != 0) {
         fprintf(stderr, "FAIL: D-mode ADD A,B\n");
         return 1;
     }
     if (check_du_pair(sub_b, sizeof(sub_b), 0x88u, 0x39u, MB_SC_FLAG_D,
-                      0x49u, 0x00u) != 0) {
+                      0x49u, MB_SC_FLAG_V) != 0) {
         fprintf(stderr, "FAIL: D-mode SUB A,B\n");
+        return 1;
+    }
+    /* D=1: 00 - 01 = 99 sets N and C, not V. */
+    if (check_du_pair(sub_b, sizeof(sub_b), 0x00u, 0x01u, MB_SC_FLAG_D,
+                      0x99u, (uint8_t)(MB_SC_FLAG_N | MB_SC_FLAG_C)) != 0) {
+        fprintf(stderr, "FAIL: D-mode SUB borrow N\n");
+        return 1;
+    }
+    /* D=1: 50 + 40 = 90 sets N and V. */
+    if (check_du_pair(add_b, sizeof(add_b), 0x50u, 0x40u, MB_SC_FLAG_D,
+                      0x90u, (uint8_t)(MB_SC_FLAG_N | MB_SC_FLAG_V)) != 0) {
+        fprintf(stderr, "FAIL: D-mode ADD overflow N/V\n");
         return 1;
     }
     /* U=1: one-digit base-10 arithmetic; 18 + 24 = 02 carry, 88 - 39 = 09
