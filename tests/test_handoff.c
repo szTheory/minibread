@@ -255,8 +255,9 @@ static int test_handoff_state(void)
     TEST_ASSERT_TRUE(m.handoff.reached);
     /*
      * The authored fixture leaves the profile reset state: SP/A/B/BR/HL are
-     * zero, SC keeps the reset $C0 (not the stock $80), both banks are 1, the
-     * RAM is clear, the PRC registers are zero and the cartridge type is 0.
+     * zero, SC is the reset $C0 with Z set ($C1), not the stock $80, both
+     * banks are 1, the RAM is clear, the PRC registers are zero and the
+     * cartridge type is 0.
      */
     TEST_ASSERT_EQ(0u, m.handoff.sp);
     TEST_ASSERT_EQ(0u, m.handoff.b);
