@@ -27,9 +27,11 @@ The full REF sweep is deferred to v0.3. Phase 5 records one bounded sample.
 4. Record only the pin and the counts. The script prints nothing else.
 
 The self-test uses the tracked reference model, not MAME. It asserts a correct
-KAT subset passes and that the comparator flags three known-wrong MiniBread
-mutants (a wrong final register, a wrong cycle count and a wrong final PC).
-The differential refuses to run when `CI` is set, before any input read, and
+KAT subset passes, builds two known-wrong MiniBread mutants (a corrupted
+`ADD A,#imm` and an inverted not-taken bank update) and requires the
+comparator to flag each, then checks three deliberately flipped expectations
+(a wrong final register, cycle count and PC) to prove the field checks. The
+differential refuses to run when `CI` is set, before any input read, and
 exits 2.
 
 ## REF pin
@@ -50,7 +52,7 @@ exits 2.
   driver does not decode, so no translation layer is added.
 - Result: PASS. cases=6 pass=6 fail=0.
 - Run date: 2026-12-20.
-- Self-test: PASS. correct=pass mutants=3.
+- Self-test: PASS. correct=pass mutants=2 flips=3.
 - CI refusal: exit 2.
 
 ## REF NOT RUN conditions

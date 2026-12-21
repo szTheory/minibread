@@ -225,9 +225,32 @@ mode_self_test() {
         exit 1
     fi
 
-    # Three known-wrong MiniBread mutants: a wrong final register, a wrong
-    # cycle count, and a wrong final PC. Each is a one-field expectation flip
-    # on a correct vector, so the comparator must flag it.
+    # Real MiniBread mutant builds, not expectation flips: compile the
+    # comparator with a test-only decoder defect and require it to fail on the
+    # committed baseline. MB_TEST_MUTATE_ADD corrupts ADD A,#imm and
+    # MB_TEST_MUTATE_BRANCH inverts the not-taken bank update; the baseline
+    # exercises both. The mutant matrix owns the full set.
+    mutants=0
+    for mutant_flag in MB_TEST_MUTATE_ADD MB_TEST_MUTATE_BRANCH; do
+        name=${mutant_flag#MB_TEST_MUTATE_}
+        mdir=$tmpdir/mutants/$name
+        if ! make BUILD="$mdir" CFLAGS="-D$mutant_flag" "$mdir/test_isa" \
+                > "$tmpdir/$name.build" 2>&1; then
+            printf 'FAIL: cannot build the MiniBread %s mutant\n' "$name" >&2
+            cat "$tmpdir/$name.build" >&2
+            exit 1
+        fi
+        if "$mdir/test_isa" --vectors "$vectors" >/dev/null 2>&1; then
+            printf 'FAIL: MiniBread mutant %s was not flagged\n' "$name" >&2
+            exit 1
+        fi
+        mutants=$((mutants + 1))
+    done
+
+    # Three known-wrong expectations on a correct vector: a wrong final
+    # register, a wrong cycle count and a wrong final PC. These prove the
+    # comparator's field checks, not the decoder, so they are separate from
+    # the real mutant builds above.
     awk 'BEGIN{FS="|";OFS="|"}
          index($0,"name=exec_0_00_s1|")==1 {
              for(i=1;i<=NF;i++)
@@ -247,17 +270,19 @@ mode_self_test() {
          }
          {print}' "$base" > "$tmpdir/m3.vec"
 
-    mutants=0
+    flips=0
     for mutant in m1 m2 m3; do
         if "$comparator" --vectors "$tmpdir/$mutant.vec" \
                 >/dev/null 2>&1; then
-            printf 'FAIL: mutant %s was not flagged\n' "$mutant" >&2
+            printf 'FAIL: flipped expectation %s was not flagged\n' \
+                "$mutant" >&2
             exit 1
         fi
-        mutants=$((mutants + 1))
+        flips=$((flips + 1))
     done
 
-    printf 'PASS: ref self-test correct=pass mutants=%d\n' "$mutants"
+    printf 'PASS: ref self-test correct=pass mutants=%d flips=%d\n' \
+        "$mutants" "$flips"
     exit 0
 }
 
