@@ -36,6 +36,8 @@
 {"path": "fixtures/play_scene.asm", "sha256": "4b2433f3ef782fc47e65a41e1383a38b8eeec846359e40c1f5480cad5df793c4", "license": "CC0-1.0"},
 {"path": "fixtures/play_scene.min", "sha256": "5c4f547d2e17e4ac5b609d339e0cc11ff1569bdf61419aa54f6f02be6ed5657f", "license": "CC0-1.0"},
 {"path": "fixtures/play_scene_bytes.c", "sha256": "2dbdd04cbb8b54c1f110c68458421615a67c6177e5e5e51a49275bfb8ddf0dc7", "license": "CC0-1.0"},
+{"path": "fixtures/prc_boot_scene.asm", "sha256": "7f2476c7f1cf737d852d6d8d0e3709892ff9bf2915620a18948177fc35c014d5", "license": "CC0-1.0"},
+{"path": "fixtures/prc_boot_scene.min", "sha256": "e61f2b85ecf4d5b9b1c19ae0c3cfbda85a9c24e4d292d090768cabdd55873278", "license": "CC0-1.0"},
 {"path": "fixtures/prc_map_scene.asm", "sha256": "a0b39943f7e1206a38529ed465d413e5bb604493a3d3a514616ad6d376d16575", "license": "CC0-1.0"},
 {"path": "fixtures/prc_map_scene.min", "sha256": "4ca339fbea3226f18ccd5ce6b2f8e6429f555c6709ea7875f8f5beb2df6bc22b", "license": "CC0-1.0"},
 {"path": "fixtures/prc_map_scene_bytes.c", "sha256": "de5a283e4daa90043e5b99bc86daa5acdcb13493268b6a5f952ddd540b6b51e3", "license": "CC0-1.0"},
