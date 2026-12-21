@@ -143,13 +143,13 @@ if run_expect "planted_marker_masked" 3 build/planted_marker_masked.json \
     fi
 fi
 
-# --- Cycle budget: exit 3, fault at or after 40 cycles with --cycles 40. ---
+# --- Cycle budget: exit 3, status stopped at or after 40 cycles. ---
 if run_expect "planted_budget" 3 build/planted_budget.json \
         build/minibread --json --cart fixtures/planted_budget.min \
         --cycles 40; then
-    if build/test_report build/planted_budget.json fault \
-            cycle_budget_exhausted --min-cycles 40; then
-        pass "planted_budget (exit 3, fault cycle_budget_exhausted >= 40)"
+    if build/test_report build/planted_budget.json stopped \
+            --min-cycles 40; then
+        pass "planted_budget (exit 3, stopped cycle_budget_exhausted >= 40)"
     else
         fail "planted_budget: report validation failed"
     fi

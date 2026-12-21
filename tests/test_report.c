@@ -266,6 +266,30 @@ static int assert_check_failure(const char *json)
     return 0;
 }
 
+/*
+ * A budget stop is a non-fault device-wait marker: status "stopped", reason
+ * "cycle_budget_exhausted", fault kind "none" and no effective address. The
+ * runner still maps it to exit code 3.
+ */
+static int assert_stopped(const char *json, int have_min_cycles,
+                          long long min_cycles)
+{
+    char reason[64];
+    long long cycles = -1;
+
+    if (assert_common(json, "stopped") != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
+    TEST_ASSERT_TRUE(strcmp(reason, "cycle_budget_exhausted") == 0);
+    TEST_ASSERT_TRUE(find_key(json, "effective_address") == NULL);
+    TEST_ASSERT_EQ(0, json_int(json, "cycles", &cycles));
+    if (have_min_cycles) {
+        TEST_ASSERT_TRUE(cycles >= min_cycles);
+    }
+    return 0;
+}
+
 static int assert_fault(const char *json, const char *expect_reason,
                         int have_address, long long expect_address,
                         int have_min_cycles, long long min_cycles)
@@ -713,7 +737,7 @@ static int constructed_bios_identity(void)
 static void usage(const char *program)
 {
     fprintf(stderr,
-            "Usage: %s <json-file> pass|fault|check_failure [reason] "
+            "Usage: %s <json-file> pass|fault|check_failure|stopped [reason] "
             "[--address N] [--min-cycles N]\n"
             "       %s <json-file> frames [--frames N] [--lit-pixels N] "
             "[--audio-samples N] [--audio-peak N] "
@@ -867,6 +891,9 @@ int main(int argc, char **argv)
     if (strcmp(mode, "fault") == 0) {
         return assert_fault(json, reason, have_address, expect_address,
                             have_min_cycles, min_cycles);
+    }
+    if (strcmp(mode, "stopped") == 0) {
+        return assert_stopped(json, have_min_cycles, min_cycles);
     }
 
     fprintf(stderr, "FAIL: unknown mode %s\n", mode);

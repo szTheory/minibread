@@ -109,7 +109,8 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_boot $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
-     $(BUILD)/test_runner $(BUILD)/test_scenario
+     $(BUILD)/test_runner $(BUILD)/test_scenario \
+     $(BUILD)/test_fault_contract
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -304,6 +305,9 @@ $(BUILD)/test_boot.o: tests/test_boot.c tests/test.h include/minibread/boot.h in
 $(BUILD)/test_faults.o: tests/test_faults.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_faults.c -o $@
 
+$(BUILD)/test_fault_contract.o: tests/test_fault_contract.c tests/test.h include/minibread/machine.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_fault_contract.c -o $@
+
 $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_runner.c -o $@
 
@@ -391,6 +395,10 @@ $(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
 $(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_fault_contract: $(CORE_OBJS) $(BUILD)/report.o \
+                              $(BUILD)/test_fault_contract.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/report.o \
                       $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/bios_stock_shaped_bytes.o \
@@ -412,7 +420,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_loader \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
-           $(BUILD)/test_save
+           $(BUILD)/test_save $(BUILD)/test_fault_contract
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -428,6 +436,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_save
+	./$(BUILD)/test_fault_contract
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec
@@ -441,12 +450,14 @@ cpu-coverage: $(BUILD)/gen-vectors
 # hand-computed CPU suite and the runner first-fault assertion. It stays under
 # five seconds.
 cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
-           $(BUILD)/test_runner $(BUILD)/test_bank $(BUILD)/test_exception
+           $(BUILD)/test_runner $(BUILD)/test_bank $(BUILD)/test_exception \
+           $(BUILD)/test_fault_contract
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
 	./$(BUILD)/test_bank
 	./$(BUILD)/test_exception
+	./$(BUILD)/test_fault_contract
 
 # Full mutant matrix: every test-only decoder mutation must make its suite
 # fail, and the clean build must pass with no mutant flag. Slower than

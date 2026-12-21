@@ -626,6 +626,10 @@ static int test_stock_budget_loop(void)
     m.budget = 200u;
     (void)mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, m.fault.reason);
+    /* A budget stop reports stopped/none, never fault. */
+    TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "stopped") == 0);
+    TEST_ASSERT_EQ(MB_FAULT_NONE, m.fault.kind);
+    TEST_ASSERT_TRUE(!m.fault.has_effective_address);
     return 0;
 }
 

@@ -43,6 +43,13 @@ const char *mb_report_status_name(const mb_machine *m)
     if (m->fault.reason == MB_STOP_FRAMES_ELAPSED) {
         return "pass";
     }
+    /*
+     * A budget stop is a non-fault device-wait marker, not a fault. It keeps
+     * its own status so a real first fault is never confused with the budget.
+     */
+    if (m->fault.reason == MB_STOP_CYCLE_BUDGET_EXHAUSTED) {
+        return "stopped";
+    }
     return "fault";
 }
 

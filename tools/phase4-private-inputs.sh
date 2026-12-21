@@ -254,8 +254,10 @@ run_candidate_fast() {
     fi
 }
 
-# Every stock run must be a fault in the fixed set. A budget or frame stop is
-# not a nomination signal and fails the gate.
+# A stock run must report either a real first fault in the fixed set or the
+# device-wait signal: a budget stop (status stopped, reason
+# cycle_budget_exhausted) is the 5A exit, not a fault. A frame stop or any
+# other reason still fails the gate, as does a missing or malformed report.
 run_candidate_stock() {
     path=$1
     json=$(run_runner --boot stock --bios "$bios_path" --cart "$path" \
@@ -274,22 +276,23 @@ run_candidate_stock() {
         printf 'gate: stock run refused (%s)\n' "$stock_reason" >&2
         exit 3
     fi
-    if [ "$stock_status" != "fault" ]; then
-        printf 'gate: stock run did not report a fault (status=%s)\n' \
-            "$stock_status" >&2
-        exit 3
-    fi
-    case "$stock_reason" in
-    unsupported_opcode | illegal_access)
+    case "$stock_status/$stock_reason" in
+    fault/unsupported_opcode | fault/illegal_access)
         ;;
-    frames_elapsed | cycle_budget_exhausted)
-        printf 'gate: a budget or frame stop is not a nomination signal (%s)\n' \
-            "$stock_reason" >&2
-        exit 3
+    stopped/cycle_budget_exhausted)
         ;;
     *)
-        printf 'gate: stock first fault is outside the fixed set (%s)\n' \
-            "$stock_reason" >&2
+        if [ "$stock_status" = "stopped" ] &&
+                [ "$stock_reason" = "frames_elapsed" ]; then
+            printf 'gate: a frame stop is not a nomination signal (%s)\n' \
+                "$stock_reason" >&2
+        elif [ "$stock_status" = "fault" ]; then
+            printf 'gate: stock first fault is outside the fixed set (%s)\n' \
+                "$stock_reason" >&2
+        else
+            printf 'gate: stock run is neither a fault nor a device wait (status=%s reason=%s)\n' \
+                "$stock_status" "$stock_reason" >&2
+        fi
         exit 3
         ;;
     esac

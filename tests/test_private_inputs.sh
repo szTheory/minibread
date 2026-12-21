@@ -145,7 +145,10 @@ else
     fail "--full contract (exit $full_status)"
 fi
 
-# --- Case 6: a budget stop is not a nomination signal and fails the gate. ---
+# --- Case 6: a budget stop is the device-wait signal, not a fault. ---
+# The stock run reaches the delay loop and stops at the cycle budget with
+# status stopped/reason cycle_budget_exhausted, which the gate accepts as the
+# 5A exit while still recording it as the first stop.
 cp fixtures/bios_budget_loop.bin "$local/bios/bios.min"
 if MINIBREAD_LOCAL_ROOT="$local" tools/phase4-private-inputs.sh --full \
         > "$tmp/budget.out" 2> "$tmp/budget.err"; then
@@ -153,10 +156,12 @@ if MINIBREAD_LOCAL_ROOT="$local" tools/phase4-private-inputs.sh --full \
 else
     budget_status=$?
 fi
-if [ "$budget_status" -eq 3 ] &&
-        grep -q 'budget or frame stop is not a nomination signal' \
-            "$tmp/budget.err"; then
-    pass "--full fails a budget-stop stock run (exit 3, fixed message)"
+if [ "$budget_status" -eq 0 ] &&
+        grep -q 'stock=stopped reason=cycle_budget_exhausted' \
+            "$tmp/budget.out" &&
+        grep -q 'stock_first_fault: cycle_budget_exhausted' \
+            "$local/evidence/img-01.txt"; then
+    pass "--full accepts a budget stop as the device-wait signal"
 else
     fail "--full budget stop (exit $budget_status)"
 fi

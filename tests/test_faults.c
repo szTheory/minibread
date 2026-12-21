@@ -245,6 +245,9 @@ static int test_cycle_budget(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, reason);
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, m.fault.reason);
+    /* A budget stop is not a fault: status stopped and kind none. */
+    TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "stopped") == 0);
+    TEST_ASSERT_EQ(MB_FAULT_NONE, m.fault.kind);
     TEST_ASSERT_TRUE(m.fault.cycles >= 40u);
     TEST_ASSERT_TRUE(m.cpu.cycles >= 40u);
     /* The JRS target is its own address, so the loop PC stays 0x21D0. */

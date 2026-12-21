@@ -348,6 +348,9 @@ static int exit_code_for(const mb_machine *m)
     if (strcmp(status, "check_failure") == 0) {
         return MB_EXIT_CHECK_FAILURE;
     }
+    if (strcmp(status, "stopped") == 0) {
+        return MB_EXIT_FAULT;
+    }
     return MB_EXIT_FAULT;
 }
 

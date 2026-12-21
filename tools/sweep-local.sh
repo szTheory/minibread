@@ -152,7 +152,10 @@ for path in "$corpus"/*.min; do
         continue
     fi
 
-    # Exit 0 (pass) and exit 3 (first fault) both mean the image loaded.
+    # Exit 0 (pass), exit 3 (first fault) and a stopped budget/frame stop all
+    # mean the image loaded. A stopped+cycle_budget_exhausted image reached the
+    # device wait, so it is a load and prints its reason in the first_fault
+    # line; only a real fault increments the fault count.
     loads=$((loads + 1))
     pc=$(sed -n 's/.*"instr_pc": \([0-9][0-9]*\).*/\1/p' "$json" |
         head -n 1)

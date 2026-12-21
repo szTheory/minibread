@@ -100,12 +100,12 @@ fi
 
 # --- Leading-zero --cycles is decimal, not octal (base 10 like --frames). ---
 # Base-0 parsing read 0800 as invalid octal and rejected it; base 10 must
-# accept it as 800 and stop at the cycle budget.
+# accept it as 800 and stop at the cycle budget (status stopped, exit 3).
 if run_expect "cycles leading zero" 3 build/play_cycles_leading_zero.json \
         build/minibread --cart fixtures/play_scene.min \
         --cycles 0800 --json; then
-    if build/test_report build/play_cycles_leading_zero.json fault \
-            cycle_budget_exhausted --min-cycles 800; then
+    if build/test_report build/play_cycles_leading_zero.json stopped \
+            --min-cycles 800; then
         pass "cycles leading zero (0800 parses as decimal 800, not rejected octal)"
     else
         fail "cycles leading zero: report validation failed"
