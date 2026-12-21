@@ -114,6 +114,30 @@ static int read_report(mb_machine *m, char *buffer, size_t capacity)
     return 0;
 }
 
+/* Copy the one-line handoff JSON object so a field assertion cannot match the
+ * registers object that also carries sp/a/b/br/sc/cb/nb. */
+static int handoff_line(const char *json, char *out, size_t capacity)
+{
+    const char *start = strstr(json, "\"handoff\": {");
+    const char *end;
+    size_t len;
+
+    if (start == NULL) {
+        return -1;
+    }
+    end = strchr(start, '\n');
+    if (end == NULL) {
+        return -1;
+    }
+    len = (size_t)(end - start);
+    if (len + 1u > capacity) {
+        return -1;
+    }
+    memcpy(out, start, len);
+    out[len] = '\0';
+    return 0;
+}
+
 /* The fixture passes the declared structural stock identity checks. */
 static int test_identity(void)
 {
@@ -212,6 +236,68 @@ static int test_fast_boot_never_latches(void)
     return 0;
 }
 
+/* The captured snapshot carries every declared handoff field, and an authored
+ * run never claims the stock state. */
+static int test_handoff_state(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    mb_machine m;
+    char json[8192];
+    char line[2048];
+
+    if (prepare(&m, bios, &bios_len) != 0) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.budget = 20u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&m));
+    TEST_ASSERT_TRUE(m.handoff.reached);
+    /*
+     * The authored fixture leaves the profile reset state: SP/A/B/BR/HL are
+     * zero, SC keeps the reset $C0 (not the stock $80), both banks are 1, the
+     * RAM is clear, the PRC registers are zero and the cartridge type is 0.
+     */
+    TEST_ASSERT_EQ(0u, m.handoff.sp);
+    TEST_ASSERT_EQ(0u, m.handoff.b);
+    TEST_ASSERT_EQ(0u, m.handoff.a);
+    TEST_ASSERT_EQ(0u, m.handoff.br);
+    TEST_ASSERT_EQ(0u, m.handoff.hl);
+    TEST_ASSERT_EQ(0xC1u, m.handoff.sc);
+    TEST_ASSERT_EQ(0x01u, m.handoff.cb);
+    TEST_ASSERT_EQ(0x01u, m.handoff.nb);
+    TEST_ASSERT_TRUE(m.handoff.ram_cleared);
+    TEST_ASSERT_EQ(0u, m.handoff.prc_mode);
+    TEST_ASSERT_EQ(0u, m.handoff.prc_rate);
+    TEST_ASSERT_EQ(0u, m.handoff.cart_type);
+    TEST_ASSERT_EQ(0u, m.handoff.cart_type_raw);
+    /* An authored run is not a stock pass even if the fields matched. */
+    TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+
+    if (read_report(&m, json, sizeof(json)) != 0) {
+        return 1;
+    }
+    if (handoff_line(json, line, sizeof(line)) != 0) {
+        fprintf(stderr, "FAIL: report has no handoff object line\n");
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(line, "\"sp\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"b\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"a\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"br\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"hl\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"sc\": 193") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"cb\": 1") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"nb\": 1") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"ram_cleared\": true") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"prc_mode\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"prc_rate\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"cart_type\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"cart_type_raw\": 0") != NULL);
+    TEST_ASSERT_TRUE(strstr(line, "\"state_ok\": false") != NULL);
+    return 0;
+}
+
 /* --stop-at handoff records a pass stop with the handoff object. */
 static int test_handoff_stop(void)
 {
@@ -300,6 +386,7 @@ int main(void)
     failures += test_reaches_handoff();
     failures += test_reset_clears_latch();
     failures += test_fast_boot_never_latches();
+    failures += test_handoff_state();
     failures += test_handoff_stop();
     failures += test_phase_before_handoff();
     failures += test_phase_after_handoff_fault();
@@ -309,7 +396,7 @@ int main(void)
                 failures);
         return 1;
     }
-    printf("PASS: authored handoff identity, latch, reset clear, stop, "
-           "fast-boot negative and fault phases\n");
+    printf("PASS: authored handoff identity, latch, complete state, reset "
+           "clear, stop, fast-boot negative and fault phases\n");
     return 0;
 }

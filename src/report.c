@@ -72,6 +72,45 @@ static const char *fault_phase_name(const mb_machine *m)
     return "bios";
 }
 
+/*
+ * Declared stock handoff expectations (D-09). These are the observed stock
+ * values, not the fast-boot profile constants: the stock SC is $80, while the
+ * fast-boot constant is $C0. Keeping them here gives state_ok one definition.
+ */
+#define MB_STOCK_HANDOFF_SP 0x2000u
+#define MB_STOCK_HANDOFF_B 0xFFu
+#define MB_STOCK_HANDOFF_A 0xFFu
+#define MB_STOCK_HANDOFF_BR 0x00u
+#define MB_STOCK_HANDOFF_HL 0x0000u
+#define MB_STOCK_HANDOFF_SC 0x80u
+#define MB_STOCK_HANDOFF_PRC_MODE 0x00u
+#define MB_STOCK_HANDOFF_PRC_RATE 0x07u
+#define MB_STOCK_HANDOFF_CART_TYPE 0x00u
+
+bool mb_report_state_ok(const mb_machine *m)
+{
+    const mb_handoff *h = &m->handoff;
+
+    /*
+     * state_ok is a stock-mode assertion only. An authored or fast run can
+     * never claim a stock pass, even when its register snapshot happens to
+     * match; the report names boot_mode separately.
+     */
+    if (m->boot_mode != MB_BOOT_STOCK || !h->reached) {
+        return false;
+    }
+    return h->sp == MB_STOCK_HANDOFF_SP &&
+           h->b == MB_STOCK_HANDOFF_B &&
+           h->a == MB_STOCK_HANDOFF_A &&
+           h->br == MB_STOCK_HANDOFF_BR &&
+           h->hl == MB_STOCK_HANDOFF_HL &&
+           h->sc == MB_STOCK_HANDOFF_SC &&
+           h->ram_cleared &&
+           h->prc_mode == MB_STOCK_HANDOFF_PRC_MODE &&
+           h->prc_rate == MB_STOCK_HANDOFF_PRC_RATE &&
+           h->cart_type == MB_STOCK_HANDOFF_CART_TYPE;
+}
+
 const char *mb_report_status_name(const mb_machine *m)
 {
     if (m->fault.reason == MB_STOP_MARKER_REACHED) {
@@ -110,9 +149,21 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
     fprintf(out, "boot_mode: %s\n", mb_boot_mode_name(m->boot_mode));
     fprintf(out, "fault_phase: %s\n", fault_phase_name(m));
-    fprintf(out, "handoff: reached=%s cycles=%" PRIu64 " instr_pc=0x%04X\n",
+    fprintf(out,
+            "handoff: reached=%s cycles=%" PRIu64 " instr_pc=0x%04X "
+            "sp=0x%04X b=0x%02X a=0x%02X br=0x%02X hl=0x%04X sc=0x%02X "
+            "cb=0x%02X nb=0x%02X ram_cleared=%s prc_mode=0x%02X "
+            "prc_rate=0x%02X cart_type=%u cart_type_raw=0x%02X state_ok=%s\n",
             m->handoff.reached ? "true" : "false", m->handoff.cycles,
-            (unsigned)m->handoff.instr_pc);
+            (unsigned)m->handoff.instr_pc, (unsigned)m->handoff.sp,
+            (unsigned)m->handoff.b, (unsigned)m->handoff.a,
+            (unsigned)m->handoff.br, (unsigned)m->handoff.hl,
+            (unsigned)m->handoff.sc, (unsigned)m->handoff.cb,
+            (unsigned)m->handoff.nb, m->handoff.ram_cleared ? "true" : "false",
+            (unsigned)m->handoff.prc_mode, (unsigned)m->handoff.prc_rate,
+            (unsigned)m->handoff.cart_type,
+            (unsigned)m->handoff.cart_type_raw,
+            mb_report_state_ok(m) ? "true" : "false");
     fprintf(out,
             "bios_identity: checked=%s result=%s size_ok=%s vector_ok=%s "
             "nintendo_ok=%s\n",
@@ -234,10 +285,24 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);
     fprintf(out, "  \"fault_kind\": \"%s\",\n", mb_fault_kind_name(f->kind));
     fprintf(out, "  \"step_index\": %" PRIu64 ",\n", f->step_index);
-    fprintf(out, "  \"handoff\": {\"reached\": %s, \"cycles\": %" PRIu64 ", "
-                 "\"instr_pc\": %u, \"instr_pc_hex\": \"0x%04X\"},\n",
+    fprintf(out,
+            "  \"handoff\": {\"reached\": %s, \"cycles\": %" PRIu64 ", "
+            "\"instr_pc\": %u, \"instr_pc_hex\": \"0x%04X\", "
+            "\"sp\": %u, \"b\": %u, \"a\": %u, \"br\": %u, \"hl\": %u, "
+            "\"sc\": %u, \"cb\": %u, \"nb\": %u, \"ram_cleared\": %s, "
+            "\"prc_mode\": %u, \"prc_rate\": %u, \"cart_type\": %u, "
+            "\"cart_type_raw\": %u, \"state_ok\": %s},\n",
             m->handoff.reached ? "true" : "false", m->handoff.cycles,
-            (unsigned)m->handoff.instr_pc, (unsigned)m->handoff.instr_pc);
+            (unsigned)m->handoff.instr_pc, (unsigned)m->handoff.instr_pc,
+            (unsigned)m->handoff.sp, (unsigned)m->handoff.b,
+            (unsigned)m->handoff.a, (unsigned)m->handoff.br,
+            (unsigned)m->handoff.hl, (unsigned)m->handoff.sc,
+            (unsigned)m->handoff.cb, (unsigned)m->handoff.nb,
+            m->handoff.ram_cleared ? "true" : "false",
+            (unsigned)m->handoff.prc_mode, (unsigned)m->handoff.prc_rate,
+            (unsigned)m->handoff.cart_type,
+            (unsigned)m->handoff.cart_type_raw,
+            mb_report_state_ok(m) ? "true" : "false");
     fprintf(out, "  \"frames\": %u,\n", (unsigned)m->frame_index);
     fprintf(out,
             "  \"display\": {\"lit_pixels\": %lu, \"width\": %u, "

@@ -233,6 +233,22 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "cycles") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "instr_pc") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "instr_pc_hex") != NULL);
+    /* Schema 4: the complete captured handoff state and the stock assertion. */
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "sp") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "b") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "a") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "br") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "hl") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "sc") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "cb") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "nb") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "ram_cleared") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "prc_mode") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "prc_rate") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "cart_type") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "cart_type_raw") !=
+                     NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "state_ok") != NULL);
     {
         char phase[16];
 
@@ -929,6 +945,120 @@ static int constructed_fault_phase(void)
     return 0;
 }
 
+/*
+ * Fill a synthetic machine with the declared stock handoff state. The machine
+ * is otherwise zeroed, so this is a constructed state assertion, not an
+ * executed boot: state_ok must accept exactly these values in stock mode.
+ */
+static void set_declared_stock_handoff(mb_machine *m)
+{
+    memset(m, 0, sizeof(*m));
+    m->boot_mode = MB_BOOT_STOCK;
+    m->handoff.reached = true;
+    m->handoff.cycles = 427136u;
+    m->handoff.instr_pc = MB_CART_VECTOR_ADDR;
+    m->handoff.sp = 0x2000u;
+    m->handoff.b = 0xFFu;
+    m->handoff.a = 0xFFu;
+    m->handoff.br = 0x00u;
+    m->handoff.hl = 0x0000u;
+    m->handoff.sc = 0x80u;
+    m->handoff.cb = 0x00u;
+    m->handoff.nb = 0x00u;
+    m->handoff.ram_cleared = true;
+    m->handoff.prc_mode = 0x00u;
+    m->handoff.prc_rate = 0x07u;
+    m->handoff.cart_type = 0x00u;
+    m->handoff.cart_type_raw = 0x20u;
+}
+
+/*
+ * state_ok is a stock-mode assertion only. The declared state is the one
+ * positive; an authored mode, the fast-boot SC=$C0, a wrong SP, non-cleared
+ * RAM, a wrong cart type and a missing handoff are each negatives.
+ */
+static int constructed_handoff_state(void)
+{
+    char json[4096];
+    FILE *file;
+
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        TEST_ASSERT_TRUE(mb_report_state_ok(&m));
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read stock handoff document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"state_ok\": true") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"cart_type\": 0") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"cart_type_raw\": 32") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"ram_cleared\": true") != NULL);
+    }
+
+    /* An authored run can never claim a stock pass. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.boot_mode = MB_BOOT_AUTHORED;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+
+    /* The fast-boot SC=$C0 is not the observed stock SC=$80. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.handoff.sc = 0xC0u;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+
+    /* A wrong stack pointer. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.handoff.sp = 0x1FFFu;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+
+    /* RAM that is not cleared. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.handoff.ram_cleared = false;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+
+    /* A non-retail cartridge type. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.handoff.cart_type = 1u;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+
+    /* No handoff at all is never a stock pass. */
+    {
+        mb_machine m;
+
+        set_declared_stock_handoff(&m);
+        m.handoff.reached = false;
+        TEST_ASSERT_TRUE(!mb_report_state_ok(&m));
+    }
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -978,6 +1108,7 @@ int main(int argc, char **argv)
         failures += constructed_bios_identity();
         failures += constructed_fault_kinds();
         failures += constructed_fault_phase();
+        failures += constructed_handoff_state();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;

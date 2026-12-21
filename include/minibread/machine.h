@@ -20,14 +20,32 @@
 /*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
  * when the guest reaches MB_CART_VECTOR_ADDR from a non-fast boot after at
- * least one retired instruction. cycles and instr_pc are the CPU state at the
+ * least one retired instruction. Every field is the guest state at the
  * handoff boundary, captured before any IRQ service. mb_machine_reset clears
  * the latch so a reset-then-run cannot inherit a previous one.
+ *
+ * The complete declared stock state is SP=$2000, B=startup keypad ($FF with
+ * no key held), A=$FF (RemainingPlays), BR=0, HL=0, SC=$80, RAM $1000-$1FFF
+ * cleared, $2080=0, $2081=$07 and cartridge type 0 (retail) from $2001 bits
+ * 3-0. $C0 is the declared fast-boot SC only, never the stock handoff.
  */
 typedef struct {
     bool reached;
     uint64_t cycles;
     uint16_t instr_pc;
+    uint16_t sp;
+    uint8_t b;
+    uint8_t a;
+    uint8_t br;
+    uint16_t hl;
+    uint8_t sc;
+    uint8_t cb;
+    uint8_t nb;
+    bool ram_cleared;
+    uint8_t prc_mode;
+    uint8_t prc_rate;
+    uint8_t cart_type;
+    uint8_t cart_type_raw;
 } mb_handoff;
 
 /*

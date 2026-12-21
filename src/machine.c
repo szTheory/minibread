@@ -97,6 +97,23 @@ static mb_stop_reason service_irq(mb_machine *m, uint32_t *cost_out,
 }
 
 /*
+ * The declared handoff requires every byte of the 4 KiB RAM window to be
+ * zero. Read the machine's per-instance array directly; the latch is the only
+ * consumer, so no second RAM copy is kept.
+ */
+static bool ram_is_cleared(const mb_machine *m)
+{
+    size_t i;
+
+    for (i = 0u; i < (size_t)MB_RAM_SIZE; i++) {
+        if (m->ram[i] != 0u) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
  * Latch the BIOS-to-cartridge handoff snapshot exactly once. The boundary is
  * reached when the guest stands at MB_CART_VECTOR_ADDR with at least one
  * retired instruction behind it. Fast boot is a labelled diagnostic that
@@ -113,6 +130,22 @@ static mb_stop_reason capture_handoff(mb_machine *m)
     m->handoff.reached = true;
     m->handoff.cycles = m->cpu.cycles;
     m->handoff.instr_pc = m->cpu.pc;
+    m->handoff.sp = m->cpu.sp;
+    m->handoff.b = m->cpu.b;
+    m->handoff.a = m->cpu.a;
+    m->handoff.br = m->cpu.br;
+    m->handoff.hl = (uint16_t)(((uint16_t)m->cpu.h << 8) | m->cpu.l);
+    m->handoff.sc = m->cpu.sc;
+    m->handoff.cb = m->cpu.cb;
+    m->handoff.nb = m->cpu.nb;
+    m->handoff.ram_cleared = ram_is_cleared(m);
+    m->handoff.prc_mode =
+        m->regs[(size_t)(MB_PRC_MODE_ADDR - MB_REG_BASE)];
+    m->handoff.prc_rate =
+        m->regs[(size_t)(MB_PRC_RATE_ADDR - MB_REG_BASE)];
+    /* Cartridge type is $2001 bits 3-0, never A (which holds RemainingPlays). */
+    m->handoff.cart_type = (uint8_t)(m->regs[1] & 0x0Fu);
+    m->handoff.cart_type_raw = m->regs[1];
     /*
      * --stop-at handoff records the success stop with the full stop context
      * and returns before any IRQ service, so a handler entry cannot replace

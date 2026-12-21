@@ -49,13 +49,20 @@
  * retired before the stop. The two fields are additive and do not change an
  * existing field's meaning.
  *
- * Schema 4 adds the top-level "handoff" object ("reached", "cycles",
- * "instr_pc", "instr_pc_hex") and the top-level "fault_phase" string. The
- * handoff object reports the BIOS-to-cartridge latch. fault_phase is one
- * mapping for every stop kind, read from the latch plus the current stop:
- * "bios" before the handoff was reached, "none" for the handoff stop itself,
- * and "game" after the handoff was reached. The handoff stop is a success
- * stop: reason "handoff_reached" and status "pass".
+ * Schema 4 adds the top-level "handoff" object and the top-level "fault_phase"
+ * string. The handoff object reports the BIOS-to-cartridge latch and the
+ * complete declared stock state captured at $2102: "reached", "cycles",
+ * "instr_pc", "instr_pc_hex", "sp", "b", "a", "br", "hl", "sc", "cb", "nb",
+ * "ram_cleared", "prc_mode", "prc_rate", "cart_type", "cart_type_raw" and
+ * "state_ok". state_ok is a stock-mode assertion only: it is true only when
+ * boot_mode is "stock" and every declared field matches (SP=$2000, B=$FF,
+ * A=$FF, BR=0, HL=0, SC=$80, RAM cleared, $2080=0, $2081=$07, cart type 0).
+ * The fast-boot SC=$C0 is never accepted as the stock value. An authored or
+ * fast run reports state_ok=false and never claims a stock pass. fault_phase
+ * is one mapping for every stop kind, read from the latch plus the current
+ * stop: "bios" before the handoff was reached, "none" for the handoff stop
+ * itself, and "game" after the handoff was reached. The handoff stop is a
+ * success stop: reason "handoff_reached" and status "pass".
  */
 #define MB_JSON_SCHEMA_VERSION 4
 
@@ -80,6 +87,15 @@ const char *mb_report_status_name(const mb_machine *m);
 
 /* Line-oriented human report with one field per line. */
 void mb_report_human(const mb_machine *m, FILE *out);
+
+/*
+ * The single stock-handoff state assertion. True only for a stock-mode run
+ * whose captured handoff matches every declared field: SP=$2000, B=$FF,
+ * A=$FF, BR=0, HL=0, SC=$80, RAM cleared, $2080=0, $2081=$07 and cart type 0.
+ * An authored or fast run is always false, and SC=$C0 (the fast-boot value)
+ * is always false. The report exposes this value; it never changes pass/fail.
+ */
+bool mb_report_state_ok(const mb_machine *m);
 
 /* Fixed-schema JSON document; no user-controlled strings are emitted. */
 void mb_report_json(const mb_machine *m, FILE *out);
