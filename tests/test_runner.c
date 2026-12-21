@@ -37,6 +37,7 @@
 #define MB_FREEBIOS_FIXTURE "fixtures/freebios_like.bin"
 #define MB_BUDGET_BIOS_FIXTURE "fixtures/bios_budget_loop.bin"
 #define MB_DD_PATH_BIOS_FIXTURE "fixtures/bios_dd_path.bin"
+#define MB_DELAY_LOOP_BIOS_FIXTURE "fixtures/bios_delay_loop.bin"
 #define MB_ILLEGAL_CART_FIXTURE "fixtures/planted_illegal_access.min"
 
 /* The full-layout image is file-scope so no test builds a 512 KiB frame. */
@@ -544,6 +545,55 @@ static int test_bios_dd_path_first_fault(void)
     return 0;
 }
 
+/*
+ * The authored delay-loop BIOS follows the researched first-fault sequence:
+ * the D0-DF stores, LD SC, LD SP, the CE page-register loads, the CF 16-bit
+ * transfers and CARL, then a long DEC IX / JRS NZ loop at 0x0AB9/0x0ABA.
+ * A bounded budget must stop inside that loop, never on an unsupported
+ * opcode, and a ten-times-larger budget must stay in the same loop.
+ */
+static int test_bios_delay_loop_stops_at_budget(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    mb_bios_identity_detail detail;
+    size_t bios_len = 0u;
+
+    if (load_file(MB_DELAY_LOOP_BIOS_FIXTURE, bios, sizeof(bios), &bios_len) !=
+        0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ((size_t)MB_BIOS_SIZE, bios_len);
+    TEST_ASSERT_EQ(MB_BIOS_IDENTITY_STOCK,
+                   mb_bios_check_identity(bios, bios_len, &detail));
+    TEST_ASSERT_TRUE(detail.checked);
+    TEST_ASSERT_TRUE(detail.size_ok);
+    TEST_ASSERT_TRUE(detail.vector_ok);
+    TEST_ASSERT_TRUE(detail.nintendo_ok);
+    /* A regression that removes CE/CF or 9F/F2 stops before the loop. */
+    TEST_ASSERT_EQ(0xCEu, bios[0x017Cu]);
+    TEST_ASSERT_EQ(0x9Au, bios[0x0AB9u]);
+
+    memset(cart, 0, sizeof(cart));
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, bios_len, cart,
+                                           sizeof(cart)));
+    mb_machine_reset(&m);
+    m.budget = 1000u;
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.instr_pc == 0x0AB9u ||
+                     m.fault.instr_pc == 0x0ABAu);
+
+    mb_machine_reset(&m);
+    m.budget = 10000u;
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, m.fault.reason);
+    TEST_ASSERT_TRUE(m.fault.instr_pc == 0x0AB9u ||
+                     m.fault.instr_pc == 0x0ABAu);
+    return 0;
+}
+
 /* The budget-loop BIOS reaches cycle_budget_exhausted under a small budget. */
 static int test_stock_budget_loop(void)
 {
@@ -878,6 +928,7 @@ static int run_tests(void)
     failures += test_bios_identity_fixtures();
     failures += test_stock_first_fault();
     failures += test_bios_dd_path_first_fault();
+    failures += test_bios_delay_loop_stops_at_budget();
     failures += test_stock_budget_loop();
     failures += test_fast_full_cart();
     failures += test_boot_refusal_documents();
