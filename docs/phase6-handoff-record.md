@@ -3,10 +3,11 @@
 Counts-only `LOCAL` evidence for the stock-BIOS handoff, the first-game-code
 bound and the IRQ-02 dispatch stub. No BIOS or ROM hash, path, filename or
 title is recorded here; the opaque `img-NN` IDs come from the private Phase 4
-nomination map. The shipped core hash is deferred to plan 06-07:
+nomination map. The shipped core hash is the one public artifact hash in this
+record:
 
 ```text
-core_sha256: deferred_to_06-07
+core_sha256=6c8cb97e090284d583970a08a3ae0bd604fe2b510a390c27932953fa47e30dd3
 ```
 
 ## Stock-BIOS handoff
@@ -87,10 +88,47 @@ The stock proof runs the owner BIOS with an authored full cartridge whose
 vector-0x16 slot records the observed EP/BR, clears the factor, and sets the
 pass values. It never prints a private path, filename, hash or title.
 
+## Shipped-core handoff
+
+The shipped libretro core loads the private stock BIOS from the declared core
+option and reaches the fixed handoff line for each nominated cartridge. The
+evidence class is LOCAL: the run goes through the local dlopen host, not an
+integrated frontend.
+
+| Field | Value |
+|---|---|
+| evidence_class | LOCAL |
+| img-01 handoff_reached | 1 |
+| img-01 handoff_log_lines | 1 |
+| img-02 handoff_reached | 1 |
+| img-02 handoff_log_lines | 1 |
+| img-03 handoff_reached | 1 |
+| img-03 handoff_log_lines | 1 |
+| refusal bios_not_found | 1 |
+| refusal bios_not_stock | 1 |
+| authored synthetic no stock claim | 1 |
+
+Producers:
+
+- `handoff_reached` and `handoff_log_lines` come from the test host handoff
+  mode. The host asserts the fixed line appears exactly once per stock
+  session and never for authored or fast content.
+- The two refusals are asserted on every handoff run with authored fixtures:
+  a missing BIOS logs `bios_not_found` and a wrong-reset-word image logs
+  `bios_not_stock`; neither emits the handoff line.
+- The authored trimmed-cart negative proves the synthetic-BIOS path makes no
+  stock claim.
+- `core_sha256` is the SHA-256 of the shipped core artifact.
+
+Limit: the integrated frontend run is a later phase. This row proves the
+shipped core through the local host only, and carries no BIOS or ROM hash,
+path, filename or title.
+
 When the private inputs are absent or the BIOS identity is not stock, the tool
 records a fixed NOT RUN line instead of a pass:
 
 ```text
 handoff: NOT RUN (private inputs absent or not stock)
 stock_stub: NOT RUN (private inputs absent or not stock)
+libretro: NOT RUN (private inputs absent or not stock)
 ```

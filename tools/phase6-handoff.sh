@@ -17,6 +17,10 @@
 #                only the fixed presence counts
 #   --irq        run the stock BIOS with fixtures/cart_irq_stub.min and print
 #                the IRQ-02 counts (or a fixed NOT RUN line)
+#   --libretro   run the shipped libretro core with the private BIOS and each
+#                of the three cartridges through the fixed handoff line, and
+#                print per-image counts plus the labeled core hash (or a fixed
+#                NOT RUN line)
 #   --record-check  validate the counts-only record (default
 #                docs/phase6-handoff-record.md): reject private paths, private
 #                file extensions, the firmware identity, an unlabeled 64-hex
@@ -60,6 +64,9 @@ budget=3000000
 handoff_budget=5000000
 handoff_frames=180
 record=${MINIBREAD_RECORD:-docs/phase6-handoff-record.md}
+libretro_host=build/test_libretro_host
+handoff_fixture_bios=fixtures/bios_handoff.bin
+handoff_fixture_cart=fixtures/cart_irq_stub.min
 
 # The authored BIOS init writes $2024 at 0x00AB; its operand byte is at
 # 0x00AD. The fixture test asserts the layout, so this producer cannot drift
@@ -67,10 +74,11 @@ record=${MINIBREAD_RECORD:-docs/phase6-handoff-record.md}
 vectors_enabled_offset=173
 
 usage() {
-    printf 'Usage: %s [--check | --irq | --record-check | --self-test | --help]\n' \
+    printf 'Usage: %s [--check | --irq | --libretro | --record-check | --self-test | --help]\n' \
         "${0##*/}"
     printf 'Counts-only stock-BIOS handoff and IRQ dispatch proof.\n'
     printf '  (no mode)  handoff and first-game-code bound for img-01..img-03\n'
+    printf '  --libretro shipped-core handoff per img-NN plus the labeled core hash\n'
     printf '  MINIBREAD_LOCAL_ROOT  private root (default .local)\n'
     printf '  MINIBREAD_RECORD      record for --record-check\n'
 }
@@ -92,6 +100,40 @@ build_runner() {
             exit 4
         fi
     fi
+}
+
+# The shipped core artifact path: dylib on Darwin, so on Linux.
+core_artifact() {
+    case "$(uname -s)" in
+    Darwin) printf '%s\n' "build/minibread_libretro.dylib" ;;
+    *)      printf '%s\n' "build/minibread_libretro.so" ;;
+    esac
+}
+
+build_libretro() {
+    artifact=$(core_artifact)
+    if [ ! -x "$libretro_host" ] || [ ! -f "$artifact" ]; then
+        if ! make -s libretro "$libretro_host" >/dev/null 2>&1; then
+            printf '%s\n' "gate: FAIL (libretro build)" >&2
+            exit 4
+        fi
+    fi
+}
+
+# The one public artifact hash the record may carry. Prefer sha256sum; fall
+# back to the macOS shasum spelling.
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+# The test host's fixed handoff line count.
+handoff_lines() {
+    printf '%s\n' "$1" | sed -n 's/^handoff_log_lines: \([0-9][0-9]*\)$/\1/p' |
+        head -n 1
 }
 
 # First quoted value for a top-level JSON key. sed only: this repository ships
@@ -309,6 +351,68 @@ mode_irq() {
     exit 0
 }
 
+# Prove the shipped core reaches the fixed handoff line with the private BIOS
+# and each cartridge. Only counts, opaque IDs and the labeled core hash leave
+# the tool; the test host's stderr (which may name a path on failure) is
+# discarded.
+mode_libretro() {
+    refuse_ci
+    build_libretro
+
+    artifact=$(core_artifact)
+    if [ ! -f "$artifact" ]; then
+        printf '%s\n' "libretro: NOT RUN (core artifact absent)"
+        exit 0
+    fi
+
+    # The private inputs must be present and stock; otherwise record NOT RUN.
+    if ! sh "$phase4" --check >/dev/null 2>&1; then
+        printf '%s\n' "libretro: NOT RUN (private inputs absent or not stock)"
+        printf '%s\n' "evidence_class: LOCAL"
+        exit 0
+    fi
+
+    core_hash=$(sha256_file "$artifact")
+
+    images=0
+    for path in "$local_root"/carts/*.min; do
+        [ -f "$path" ] || continue
+        images=$((images + 1))
+        label=$(printf 'img-%02d' "$images")
+        if out=$("$libretro_host" --handoff "$artifact" "$bios_path" "$path" \
+            2>/dev/null); then
+            rc=0
+        else
+            rc=$?
+        fi
+        if [ "$rc" -ne 0 ]; then
+            printf 'gate: FAIL (libretro handoff for %s)\n' "$label" >&2
+            exit 4
+        fi
+        lines=$(handoff_lines "$out")
+        if [ "$lines" != "1" ]; then
+            printf 'gate: FAIL (handoff line count for %s)\n' "$label" >&2
+            exit 4
+        fi
+        printf '%s: handoff_reached=1 handoff_log_lines=%s\n' "$label" "$lines"
+    done
+
+    if [ "$images" -ne 3 ]; then
+        printf 'gate: FAIL (expected exactly 3 cartridges, found %d)\n' \
+            "$images" >&2
+        exit 4
+    fi
+
+    # The test host asserts these on every handoff run with authored fixtures.
+    printf '%s\n' "refusal_bios_not_found: 1"
+    printf '%s\n' "refusal_bios_not_stock: 1"
+    printf '%s\n' "authored_synthetic_no_stock: 1"
+    printf 'core_sha256=%s\n' "$core_hash"
+    printf '%s\n' "evidence_class: LOCAL"
+    printf '%s\n' "frontend_run: later_phase"
+    exit 0
+}
+
 # Run one opaque image through the stock BIOS to the declared game bound. The
 # tool prints one opaque-ID line; a gate failure exits 4. faults and
 # fault_class are the mode_handoff accumulators.
@@ -494,6 +598,29 @@ mode_self_test() {
 
     clean=$(classify_authored "$authored_bios")
 
+    # The shipped-core handoff proof is CI-safe with the authored handoff
+    # fixture and the authored full cart. The test host asserts the fixed
+    # line once and both closed refusals.
+    build_libretro
+    artifact=$(core_artifact)
+    if libretro_out=$("$libretro_host" --handoff "$artifact" \
+        "$handoff_fixture_bios" "$handoff_fixture_cart" 2>/dev/null); then
+        libretro_ok=1
+    else
+        libretro_ok=0
+    fi
+    handoff_selftest=0
+    if [ "$libretro_ok" = "1" ] &&
+            [ "$(handoff_lines "$libretro_out")" = "1" ] &&
+            printf '%s\n' "$libretro_out" |
+                grep -q '^handoff_negative_bios_not_found: 1$' &&
+            printf '%s\n' "$libretro_out" |
+                grep -q '^handoff_negative_bios_not_stock: 1$' &&
+            printf '%s\n' "$libretro_out" |
+                grep -q '^handoff_negative_authored_no_stock: 1$'; then
+        handoff_selftest=1
+    fi
+
     planted=$(mktemp "${TMPDIR:-/tmp}/mb-bios-planted.XXXXXX")
     record_dir=$(mktemp -d "${TMPDIR:-/tmp}/mb-phase6-record.XXXXXX")
     cleanup_self_test() {
@@ -545,15 +672,17 @@ mode_self_test() {
     fi
 
     if [ "$clean" = "pass" ] && [ "$planted_result" = "fail" ] &&
-            [ "$record_ok" = "1" ] && [ "$private_rejected" = "1" ] &&
+            [ "$handoff_selftest" = "1" ] && [ "$record_ok" = "1" ] &&
+            [ "$private_rejected" = "1" ] &&
             [ "$unlabeled_rejected" = "1" ] && [ "$labeled_accepted" = "1" ] &&
             [ "$title_rejected" = "1" ]; then
         printf '%s\n' "self-test: ok"
         exit 0
     fi
-    printf 'self-test: FAIL (clean=%s planted=%s record=%s private=%s unlabeled=%s labeled=%s title=%s)\n' \
-        "$clean" "$planted_result" "$record_ok" "$private_rejected" \
-        "$unlabeled_rejected" "$labeled_accepted" "$title_rejected" >&2
+    printf 'self-test: FAIL (clean=%s planted=%s handoff=%s record=%s private=%s unlabeled=%s labeled=%s title=%s)\n' \
+        "$clean" "$planted_result" "$handoff_selftest" "$record_ok" \
+        "$private_rejected" "$unlabeled_rejected" "$labeled_accepted" \
+        "$title_rejected" >&2
     exit 4
 }
 
@@ -568,6 +697,10 @@ case "${1:-}" in
 --irq)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
     mode_irq
+    ;;
+--libretro)
+    [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+    mode_libretro
     ;;
 --record-check)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
