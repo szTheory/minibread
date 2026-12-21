@@ -597,6 +597,16 @@ static int test_map_inversion(void)
     return 0;
 }
 
+/* Clear the guest-visible hardware frame buffer between sprite cases. */
+static void clear_framebuffer(mb_bus *bus)
+{
+    uint32_t i;
+
+    for (i = 0u; i < MB_FRAMEBUFFER_SIZE; i++) {
+        (void)mb_bus_write8(bus, MB_FRAMEBUFFER_BASE + i, 0u);
+    }
+}
+
 /*
  * Compositing formula: out = (dst & mask) | (data & ~mask). Mask bit 1
  * leaves the destination byte alone, mask bit 0 takes the data bit (1 = lit,
@@ -775,6 +785,250 @@ static int test_sprite_corner_mask(void)
     return 0;
 }
 
+/*
+ * The H-flip applies to the whole 16x16 sprite before tile selection, so the
+ * single lit pixel at sprite-local (0,0) moves to (15,0). A per-tile mirror
+ * would put it at (7,0) instead, which the second assertion rules out.
+ */
+static int test_sprite_hflip(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2100u, 0u, 0u, 0u, 1u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u,
+                  (uint8_t)(MB_SPRITE_FLAG_ENABLE |
+                            MB_SPRITE_FLAG_HFLIP)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 15u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 7u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * The V-flip also applies to the whole sprite: local (0,0) moves to (0,15),
+ * not to the per-tile (0,7).
+ */
+static int test_sprite_vflip(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2100u, 0u, 0u, 0u, 1u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u,
+                  (uint8_t)(MB_SPRITE_FLAG_ENABLE |
+                            MB_SPRITE_FLAG_VFLIP)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 15u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 7u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * Invert swaps the data bit only. With every data bit clear, an opaque sprite
+ * lights 256 pixels; the one transparent mask bit at (0,0) still leaves the
+ * destination clear, so 255 pixels are lit and transparency is unchanged.
+ */
+static int test_sprite_invert(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2100u, 0u, 0u, 1u, 0u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u,
+                  (uint8_t)(MB_SPRITE_FLAG_ENABLE |
+                            MB_SPRITE_FLAG_INVERT)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(255u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
+    return 0;
+}
+
+/*
+ * The map-invert bit belongs to the map layer. With the map stage off and
+ * sprites on, setting it must leave the sprite frame byte-identical. This is
+ * the sprite half of the inversion truth deferred from plan 07-02.
+ */
+static int test_sprite_map_invert_does_not_affect_sprites(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+    uint32_t plain_hash;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    plain_hash = mb_display_frame_hash(&display);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES |
+                                           MB_PRC_MODE_INVERT)));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(plain_hash, mb_display_frame_hash(&display));
+    return 0;
+}
+
+/*
+ * Clipping is per pixel. Raw X or Y of 0 puts the sprite entirely off the
+ * left or top edge. Raw X of 96 places the box at x 80..95, fully visible and
+ * dropped by a coarse raw-X rule. Raw Y of 63 places the box at rows 47..62.
+ * Raw X of 104 clips to columns 88..95 (128 pixels); raw Y of 71 clips to
+ * rows 55..63 (144 pixels).
+ */
+static int test_sprite_clipping(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+    mb_display_init(&display);
+
+    /* Raw X 0: the box starts at screen x -16, so nothing is drawn. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 0u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+
+    /* Raw Y 0: the box starts at screen y -16, so nothing is drawn. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 16u, 0u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+
+    /* Raw X 96: the box sits at x 80..95 and is fully visible. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 96u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 80u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 95u, 15u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 79u, 0u));
+
+    /* Raw Y 63: the box sits at rows 47..62 and is fully visible. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 16u, 63u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 47u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 15u, 62u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 63u));
+
+    /* Raw X 104: only columns 88..95 survive, 8 columns x 16 rows. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 104u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(128u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 88u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 95u, 15u));
+
+    /* Raw Y 71: only rows 55..63 survive, 9 rows x 16 columns. */
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 16u, 71u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(144u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 55u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 15u, 63u));
+    return 0;
+}
+
 static int test_crc32_vector(void)
 {
     static const uint8_t vector[9] = {
@@ -885,6 +1139,11 @@ static int run_tests(void)
     failures += test_sprite_priority();
     failures += test_sprite_enable_flags();
     failures += test_sprite_corner_mask();
+    failures += test_sprite_hflip();
+    failures += test_sprite_vflip();
+    failures += test_sprite_invert();
+    failures += test_sprite_map_invert_does_not_affect_sprites();
+    failures += test_sprite_clipping();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();
