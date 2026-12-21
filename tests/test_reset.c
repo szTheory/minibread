@@ -127,13 +127,13 @@ static int test_cartridge_vector(void)
 
     prepare(&m);
 
-    /* 0x0019: F3 rr qq (JRL); target = instr_pc + qqrr + 2. */
+    /* 0x0019: F3 rr qq (JRL); target = instr_pc + qqrr + 3. */
     TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x0019u, &op[0]) == MB_BUS_OK);
     TEST_ASSERT_EQ(0xF3u, op[0]);
     TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x001Au, &rr) == MB_BUS_OK);
     TEST_ASSERT_TRUE(mb_bus_read8(&m.bus, 0x001Bu, &qq) == MB_BUS_OK);
     qqrr = (uint16_t)((uint16_t)rr | ((uint16_t)qq << 8));
-    target = (uint16_t)(0x0019u + qqrr + 2u);
+    target = (uint16_t)(0x0019u + qqrr + 3u);
     TEST_ASSERT_EQ(MB_CART_VECTOR_ADDR, target);
 
     /* The declared vector lies in the cartridge window and holds CE C4 00. */

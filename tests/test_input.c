@@ -183,7 +183,7 @@ static void build_input_cart(uint8_t *cart)
 {
     static const uint8_t marker[2] = { 0x4Du, 0x4Eu };
     static const uint8_t handoff[6] = { 0xCEu, 0xC4u, 0x00u,
-                                        0xF3u, 0xC9u, 0x00u };
+                                        0xF3u, 0xC8u, 0x00u };
     static const uint8_t setup[] = {
         0xB4u, 0x20u,             /* LD BR,#0x20 */
         0xB0u, 0x00u, 0x78u, 0x82u, /* PRC_MAP low  = 0x00 */
@@ -194,12 +194,12 @@ static void build_input_cart(uint8_t *cart)
         0xB0u, 0x01u, 0x78u, 0x60u, /* map entry 0 = 1 */
         0xB4u, 0x20u, 0x44u, 0x81u, /* LD A,[BR:0x81] PRC_RATE */
         0x22u, 0xF0u, 0x31u,       /* AND A,#0xF0; CP A,B */
-        0xE6u, 0xF8u,             /* JRS Z,loop */
+        0xE6u, 0xF7u,             /* JRS Z,loop */
         0x48u,                    /* LD B,A (new counter) */
         0x44u, 0x52u,             /* LD A,[BR:0x52] keypad */
         0x22u, 0x01u, 0x32u, 0x00u, /* AND A,#1; CP A,#0 */
-        0xE6u, 0x1Fu,             /* JRS Z,pressed */
-        0xF1u, 0xE7u              /* JRS map-write block (released) */
+        0xE6u, 0x1Eu,             /* JRS Z,pressed */
+        0xF1u, 0xE6u              /* JRS map-write block (released) */
     };
     static const uint8_t tiles[24] = {
         0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
@@ -207,7 +207,7 @@ static void build_input_cart(uint8_t *cart)
         0x03u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
     };
     static const uint8_t pressed[8] = {
-        0xB4u, 0x13u, 0xB0u, 0x02u, 0x78u, 0x60u, 0xF1u, 0xC9u
+        0xB4u, 0x13u, 0xB0u, 0x02u, 0x78u, 0x60u, 0xF1u, 0xC8u
     };
 
     memset(cart, 0, MB_TEST_CART_SIZE);

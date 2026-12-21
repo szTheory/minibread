@@ -1249,7 +1249,7 @@ static void ref_exec_ce(mb_ref_result *result, mb_ref_state *s,
         taken = ref_condition_ext(s, (uint8_t)(sub & 0x0Fu));
         if (taken) {
             ref_branch_taken(s,
-                             (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
+                             (uint16_t)(start + 3u + (uint16_t)(int8_t)rr));
         } else {
             ref_branch_not_taken(s);
             s->pc = (uint16_t)(start + 3u);
@@ -1276,7 +1276,7 @@ static void ref_exec_ce(mb_ref_result *result, mb_ref_state *s,
                 return;
             }
             ref_branch_taken(s,
-                             (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
+                             (uint16_t)(start + 3u + (uint16_t)(int8_t)rr));
             finish(result, s, s->pc, 0u, 6u);
         } else {
             ref_branch_not_taken(s);
@@ -2324,7 +2324,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
                 break;
             }
             ref_branch_taken(s,
-                             (uint16_t)(start + 1u +
+                             (uint16_t)(start + 2u +
                                         (uint16_t)(int8_t)rr));
             finish(&result, s, s->pc, 0u, 5u);
         } else {
@@ -2349,7 +2349,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
         taken = ref_condition(s, (uint8_t)(op & 0x03u));
         if (taken) {
             ref_branch_taken(s,
-                             (uint16_t)(start + 1u +
+                             (uint16_t)(start + 2u +
                                         (uint16_t)(int8_t)rr));
         } else {
             ref_branch_not_taken(s);
@@ -2378,7 +2378,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
                 !ref_push16(&result, s, ret)) {
                 break;
             }
-            ref_branch_taken(s, (uint16_t)(start + 2u + disp));
+            ref_branch_taken(s, (uint16_t)(start + 3u + disp));
             finish(&result, s, s->pc, 0u, 6u);
         } else {
             ref_branch_not_taken(s);
@@ -2401,7 +2401,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
         disp = (uint16_t)((uint16_t)code[1] | ((uint16_t)code[2] << 8));
         taken = ref_condition(s, (uint8_t)(op & 0x03u));
         if (taken) {
-            ref_branch_taken(s, (uint16_t)(start + 2u + disp));
+            ref_branch_taken(s, (uint16_t)(start + 3u + disp));
         } else {
             ref_branch_not_taken(s);
             s->pc = (uint16_t)(start + 3u);
@@ -2423,7 +2423,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
             !ref_push16(&result, s, ret)) {
             break;
         }
-        ref_branch_taken(s, (uint16_t)(start + 1u + (uint16_t)(int8_t)rr));
+        ref_branch_taken(s, (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
         finish(&result, s, s->pc, 0u, 5u);
         break;
     }
@@ -2435,7 +2435,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
             break;
         }
         rr = code[1];
-        ref_branch_taken(s, (uint16_t)(start + 1u + (uint16_t)(int8_t)rr));
+        ref_branch_taken(s, (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
         finish(&result, s, s->pc, 0u, 2u);
         break;
     }
@@ -2453,7 +2453,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
             !ref_push16(&result, s, ret)) {
             break;
         }
-        ref_branch_taken(s, (uint16_t)(start + 2u + disp));
+        ref_branch_taken(s, (uint16_t)(start + 3u + disp));
         finish(&result, s, s->pc, 0u, 6u);
         break;
     }
@@ -2465,7 +2465,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
             break;
         }
         disp = (uint16_t)((uint16_t)code[1] | ((uint16_t)code[2] << 8));
-        ref_branch_taken(s, (uint16_t)(start + 2u + disp));
+        ref_branch_taken(s, (uint16_t)(start + 3u + disp));
         finish(&result, s, s->pc, 0u, 3u);
         break;
     }
@@ -2485,7 +2485,7 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
         apply_z(s, s->b);
         if (s->b != 0u) {
             ref_branch_taken(s,
-                             (uint16_t)(start + 1u +
+                             (uint16_t)(start + 2u +
                                         (uint16_t)(int8_t)rr));
         } else {
             ref_branch_not_taken(s);

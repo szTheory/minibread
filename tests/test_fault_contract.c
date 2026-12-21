@@ -162,7 +162,7 @@ static int test_fault_is_sticky_across_budget(void)
  */
 static int test_budget_stop_is_not_a_fault(void)
 {
-    static const uint8_t loop[2] = { 0xF1u, 0xFFu }; /* JRS -1: self-loop */
+    static const uint8_t loop[2] = { 0xF1u, 0xFEu }; /* JRS -2: self-loop */
     mb_machine m;
     char json[4096];
 
@@ -196,7 +196,7 @@ static int test_budget_stop_is_not_a_fault(void)
  */
 static int test_frame_stop_is_not_a_fault(void)
 {
-    static const uint8_t loop[2] = { 0xF1u, 0xFFu };
+    static const uint8_t loop[2] = { 0xF1u, 0xFEu };
     mb_machine m;
 
     if (prepare(&m, loop, sizeof(loop)) != 0) {

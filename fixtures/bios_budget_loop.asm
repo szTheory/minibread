@@ -21,7 +21,7 @@
 
 0000: 9A 00 ; reset vector, little-endian word -> PC 0x009A
 0002: FF ; 0xFF fill to 0x0099 (152 bytes)
-009A: F1 FF ; JRS self-loop, 2 bus cycles per iteration
+009A: F1 FE ; JRS self-loop, 2 bus cycles per iteration
 009C: FF ; 0xFF fill to 0x0E19 (3454 bytes)
 0E1A: 4E 49 4E 54 45 4E 44 4F ; header discriminator
 0E22: FF ; 0xFF fill to the end of the image (478 bytes)

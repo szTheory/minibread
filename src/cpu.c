@@ -1659,7 +1659,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
         taken = condition_ext(cpu, (uint8_t)(sub & 0x0Fu));
         if (taken) {
             branch_taken(cpu,
-                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         } else {
             branch_not_taken(cpu);
         }
@@ -1690,7 +1690,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             branch_taken(cpu,
-                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         } else {
             branch_not_taken(cpu);
         }
@@ -3030,7 +3030,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             branch_taken(cpu,
-                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         } else {
             branch_not_taken(cpu);
         }
@@ -3054,7 +3054,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         taken = condition_true(cpu, (uint8_t)(op & 0x03u));
         if (taken) {
             branch_taken(cpu,
-                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         } else {
             branch_not_taken(cpu);
         }
@@ -3085,7 +3085,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
             if (!push16(&ctx, ret)) {
                 return MB_STOP_ILLEGAL_ACCESS;
             }
-            branch_taken(cpu, (uint16_t)(cpu->pc + disp - 1u));
+            branch_taken(cpu, (uint16_t)(cpu->pc + disp));
         } else {
             branch_not_taken(cpu);
         }
@@ -3108,7 +3108,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         }
         taken = condition_true(cpu, (uint8_t)(op & 0x03u));
         if (taken) {
-            branch_taken(cpu, (uint16_t)(cpu->pc + disp - 1u));
+            branch_taken(cpu, (uint16_t)(cpu->pc + disp));
         } else {
             branch_not_taken(cpu);
         }
@@ -3133,7 +3133,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!push16(&ctx, ret)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        branch_taken(cpu, (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+        branch_taken(cpu, (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -3147,7 +3147,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch8(&ctx, &rr)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        branch_taken(cpu, (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+        branch_taken(cpu, (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -3169,7 +3169,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!push16(&ctx, ret)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        branch_taken(cpu, (uint16_t)(cpu->pc + disp - 1u));
+        branch_taken(cpu, (uint16_t)(cpu->pc + disp));
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -3183,7 +3183,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch16(&ctx, &disp)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        branch_taken(cpu, (uint16_t)(cpu->pc + disp - 1u));
+        branch_taken(cpu, (uint16_t)(cpu->pc + disp));
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -3211,7 +3211,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         apply_z(cpu, cpu->b);
         if (cpu->b != 0u) {
             branch_taken(cpu,
-                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr));
         } else {
             branch_not_taken(cpu);
         }

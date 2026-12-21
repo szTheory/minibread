@@ -25,9 +25,9 @@
 ;  0x00A8  DD 08 05     LD [BR:0x08],#0x05
 ;  0x00AB  9F C0        LD SC,#0xC0
 ;  0x00AD  CF 6E F0 1F  LD SP,#0x1FF0
-;  0x00B1  F2 C5 00     CARL 0x0178 (return address 0x00B4)
+;  0x00B1  F2 C4 00     CARL 0x0178 (return address 0x00B4)
 ;  0x00B4  78 08        LD [BR:0x08],A
-;  0x00B6  F2 FA 09     CARL 0x0AB2 (return address 0x00B9)
+;  0x00B6  F2 F9 09     CARL 0x0AB2 (return address 0x00B9)
 ;
 ; Subroutine at 0x0178: the CE page-register loads and the CF 16-bit
 ; transfers the BIOS uses, then RET back to 0x00B4.
@@ -51,7 +51,7 @@
 ;  0x0AB3  D8 08 0F     AND [BR:0x08],#0x0F
 ;  0x0AB6  C6 00 80     LD IX,#0x8000
 ;  0x0AB9  9A           DEC IX
-;  0x0ABA  E7 FE        JRS NZ,0x0AB9
+;  0x0ABA  E7 FD        JRS NZ,0x0AB9
 ;
 ; Format: four uppercase hex digits, colon, then uppercase hex bytes separated
 ; by single spaces, then an optional "; comment". Comment lines begin with ";".
@@ -67,9 +67,9 @@
 00A8: DD 08 05 ; LD [BR:0x08],#0x05   4 bus cycles
 00AB: 9F C0 ; LD SC,#0xC0   3 bus cycles
 00AD: CF 6E F0 1F ; LD SP,#0x1FF0   4 bus cycles
-00B1: F2 C5 00 ; CARL 0x0178   6 bus cycles
+00B1: F2 C4 00 ; CARL 0x0178   6 bus cycles
 00B4: 78 08 ; LD [BR:0x08],A   3 bus cycles
-00B6: F2 FA 09 ; CARL 0x0AB2   6 bus cycles
+00B6: F2 F9 09 ; CARL 0x0AB2   6 bus cycles
 00B9: FF ; 0xFF fill to 0x0177 (191 bytes)
 0178: B4 20 ; LD BR,#0x20   2 bus cycles
 017A: 38 ; XOR A,A   2 bus cycles
@@ -86,7 +86,7 @@
 0AB3: D8 08 0F ; AND [BR:0x08],#0x0F   5 bus cycles
 0AB6: C6 00 80 ; LD IX,#0x8000   3 bus cycles
 0AB9: 9A ; DEC IX   2 bus cycles
-0ABA: E7 FE ; JRS NZ,0x0AB9   2 bus cycles
+0ABA: E7 FD ; JRS NZ,0x0AB9   2 bus cycles
 0ABC: FF ; 0xFF fill to 0x0E19 (862 bytes)
 0E1A: 4E 49 4E 54 45 4E 44 4F ; header discriminator
 0E22: FF ; 0xFF fill to the end of the image (478 bytes)

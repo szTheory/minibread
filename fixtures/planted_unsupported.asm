@@ -29,7 +29,7 @@
 ; --- Cartridge image: 256 bytes, mapped at 0x2100-0x21FF ---
 2100: 4D 4E ; "MN" cartridge marker
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
-2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
+2105: F3 C8 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C8 + 3)
 2108: 00 ; zero fill: IRQ vectors and reserved header to 0x21A3 (156 bytes)
 21A4: 4E 49 4E 54 45 4E 44 4F ; "NINTENDO"
 21AC: 48 4D 42 45 ; game code "HMBE"
@@ -41,17 +41,17 @@
 21D2: B4 21 ; LD BR,#0x21 (unreached; retained from the witness subroutine)
 21D4: B0 A5 ; LD A,#0xA5 (unreached)
 21D6: 78 FF ; LD [BR:0xFF],A (unreached)
-21D8: F1 FF ; JRS self-loop (unreached)
+21D8: F1 FE ; JRS self-loop (unreached)
 21DA: FF ; 0xFF padding to 0x21DF (6 bytes)
 21E0: B0 5A ; LD A,#0x5A (unreached)
 21E2: 02 4B ; ADD A,#0x4B (unreached)
 21E4: 32 A5 ; CP A,#0xA5 (unreached)
-21E6: E7 05 ; JRS NZ,0x21EC (unreached)
+21E6: E7 04 ; JRS NZ,0x21EC (unreached)
 21E8: F8 ; RET (unreached)
 21E9: FF FF FF ; 0xFF padding (3 bytes)
 21EC: B0 00 ; LD A,#0x00 (unreached)
 21EE: 78 FF ; LD [BR:0xFF],A (unreached)
-21F0: F1 FF ; JRS self-loop (unreached)
+21F0: F1 FE ; JRS self-loop (unreached)
 21F2: FF ; 0xFF padding to 0x21FE (13 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 

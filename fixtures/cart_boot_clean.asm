@@ -20,11 +20,11 @@
 ; byte sequence at header offset 0x2100 + 0xA4 = 0x21A4. Detection resolves
 ; this image as "full" under --cart-layout auto.
 ;
-; The entry at 0x2102 is F1 FE: an unconditional JRS with rr = -2. With the
-; project's "PC <- PC + rr + 1" rule (PC = instruction address), the target is
-; 0x2101; that zero-filled header byte is 0x00 (ADD A,A, a valid cell), so the
-; path alternates 0x2101/0x2102 and never executes an undefined cell. A cycle
-; budget stops it in that loop, which is the clean BIOS-leg signal.
+; The entry at 0x2102 is F1 FE: an unconditional JRS with rr = -2. The
+; displacement base is the next instruction (0x2104), so the target is 0x2102
+; and the instruction is a self-loop on a valid cell. A cycle budget stops it
+; in that loop, which is the clean BIOS-leg signal; it never executes an
+; undefined cell.
 ;
 ; This image is the progress tool's BIOS-leg control cart. The layout probe
 ; fixtures/cart_layout_full.min keeps its planted 0x7C for the fast-boot
