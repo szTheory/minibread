@@ -177,12 +177,49 @@ static int test_non_prc_blank(void)
     return 0;
 }
 
+/*
+ * Fixture-based negative: the tracked blank control never enables the PRC, so
+ * the logical frame stays blank under the same authored BIOS handoff.
+ */
+static int test_blank_fixture(void)
+{
+    static uint8_t blank_cart[BLANK_CART_SIZE];
+    mb_machine m;
+    mb_stop_reason reason;
+
+    if (read_file("fixtures/bios_handoff.bin", bios, sizeof(bios)) != 0) {
+        return 1;
+    }
+    if (read_file("fixtures/prc_blank.min", blank_cart,
+                  sizeof(blank_cart)) != 0) {
+        return 1;
+    }
+    if (!mb_machine_init_cart(&m, bios, sizeof(bios), blank_cart,
+                              sizeof(blank_cart), MB_CART_LAYOUT_TRIMMED)) {
+        fprintf(stderr, "FAIL: blank fixture machine construction failed\n");
+        return 1;
+    }
+    mb_machine_reset(&m);
+
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(BLANK_FRAME_HASH, mb_display_frame_hash(&m.display));
+
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(BLANK_FRAME_HASH, mb_display_frame_hash(&m.display));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
 
     failures += test_boot_scene();
     failures += test_non_prc_blank();
+    failures += test_blank_fixture();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: prc boot suite had %d failing case(s)\n",
@@ -190,7 +227,7 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: authored boot scene (4 lit, static hash) and blank negative\n");
+    printf("PASS: authored boot scene (4 lit, static hash) and blank negatives\n");
     return 0;
 }
 

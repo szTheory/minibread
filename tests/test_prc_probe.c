@@ -51,25 +51,38 @@ extern uint8_t mb_fixture_bios_reset_witness[];
 #define S14_HASH S13_HASH
 #define S15_HASH 0xD0A099F9u
 
-static uint8_t cart[PRC_PROBE_SIZE];
+/*
+ * The planted variant changes one tile byte at 0x2708, which only S2 and S3
+ * read. S5 uses its own map/tile base at 0x2740, so it stays identical.
+ */
+#define PLANTED_S2_HASH 0xFD06A952u
+#define PLANTED_S3_HASH 0xF11815BBu
 
-static int load_probe(void)
+/* The blank control never enables the PRC, so the logical frame stays zero. */
+#define BLANK_CART_SIZE 256u
+#define BLANK_FRAME_HASH 0xF5A0F415u
+
+static uint8_t cart[PRC_PROBE_SIZE];
+static uint8_t planted[PRC_PROBE_SIZE];
+static uint8_t blank_cart[BLANK_CART_SIZE];
+
+static int load_cart(const char *path, uint8_t *dst, size_t size)
 {
-    FILE *f = fopen("fixtures/prc_probe.min", "rb");
+    FILE *f = fopen(path, "rb");
     size_t got;
 
     if (f == NULL) {
-        fprintf(stderr, "FAIL: cannot open fixtures/prc_probe.min\n");
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
         return 1;
     }
-    got = fread(cart, 1u, sizeof(cart), f);
+    got = fread(dst, 1u, size, f);
     if (fclose(f) != 0) {
-        fprintf(stderr, "FAIL: cannot close fixtures/prc_probe.min\n");
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
         return 1;
     }
-    if (got != sizeof(cart)) {
-        fprintf(stderr, "FAIL: fixture is %lu bytes, expected %u\n",
-                (unsigned long)got, (unsigned)sizeof(cart));
+    if (got != size) {
+        fprintf(stderr, "FAIL: %s is %lu bytes, expected %u\n", path,
+                (unsigned long)got, (unsigned)size);
         return 1;
     }
     /*
@@ -77,20 +90,25 @@ static int load_probe(void)
      * discriminator at $A4. Compare byte by byte so this test source does not
      * carry the contiguous signature the private-content gate rejects.
      */
-    if (cart[0] != 'M' || cart[1] != 'N') {
-        fprintf(stderr, "FAIL: fixture lacks the MN marker\n");
+    if (dst[0] != 'M' || dst[1] != 'N') {
+        fprintf(stderr, "FAIL: %s lacks the MN marker\n", path);
         return 1;
     }
     {
-        const uint8_t *d = cart + MB_CART_HEADER_DISCRIMINATOR_OFFSET;
+        const uint8_t *d = dst + MB_CART_HEADER_DISCRIMINATOR_OFFSET;
 
         if (d[0] != 'N' || d[1] != 'I' || d[2] != 'N' || d[3] != 'T' ||
             d[4] != 'E' || d[5] != 'N' || d[6] != 'D' || d[7] != 'O') {
-            fprintf(stderr, "FAIL: fixture lacks the header discriminator\n");
+            fprintf(stderr, "FAIL: %s lacks the header discriminator\n", path);
             return 1;
         }
     }
     return 0;
+}
+
+static int load_probe(void)
+{
+    return load_cart("fixtures/prc_probe.min", cart, sizeof(cart));
 }
 
 static int test_probe_scenes(void)
@@ -310,11 +328,133 @@ static int test_probe_scenes(void)
     return 0;
 }
 
+/*
+ * Planted one-byte control: the same scene sequence with tile 1's first byte
+ * changed at 0x2708. S2 and S3 must change; S4, S5 (its own map/tile base at
+ * 0x2740) and S6-S16 must be byte-identical.
+ */
+static int test_planted_scenes(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+    uint32_t hashes[17];
+    size_t lit[17];
+    uint32_t frame;
+
+    if (load_cart("fixtures/planted_prc.min", planted, sizeof(planted)) != 0) {
+        return 1;
+    }
+    if (!mb_machine_init_cart(&m, mb_fixture_bios_reset_witness,
+                              mb_fixture_bios_reset_witness_size, planted,
+                              sizeof(planted), MB_CART_LAYOUT_TRIMMED)) {
+        fprintf(stderr, "FAIL: planted machine construction failed\n");
+        return 1;
+    }
+    mb_machine_reset(&m);
+
+    for (frame = 0u; frame < 17u; frame++) {
+        reason = mb_machine_step_frame(&m);
+        TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+        hashes[frame] = mb_display_frame_hash(&m.display);
+        lit[frame] = mb_display_lit_pixels(&m.display);
+    }
+
+    /* S2 and S3 change: tile 1 now lights only (1,0). */
+    TEST_ASSERT_TRUE(hashes[2] != S2_HASH);
+    TEST_ASSERT_TRUE(hashes[3] != S3_HASH);
+    TEST_ASSERT_EQ(PLANTED_S2_HASH, hashes[2]);
+    TEST_ASSERT_EQ(PLANTED_S3_HASH, hashes[3]);
+    TEST_ASSERT_EQ(1u, lit[2]);
+    TEST_ASSERT_EQ(6143u, lit[3]);
+
+    /* The copy-gate and map-size scenes do not read the planted byte. */
+    TEST_ASSERT_EQ(S0_HASH, hashes[0]);
+    TEST_ASSERT_EQ(S1_HASH, hashes[1]);
+    TEST_ASSERT_EQ(S6_HASH, hashes[4]);
+    TEST_ASSERT_EQ(S7_HASH, hashes[5]);
+    TEST_ASSERT_EQ(S8_HASH, hashes[6]);
+    TEST_ASSERT_EQ(S9_HASH, hashes[7]);
+
+    /*
+     * The sprite scenes are identical. S5 is the explicit separation: it uses
+     * its own map/tile base at 0x2740, so the planted 0x2708 byte cannot
+     * reach it.
+     */
+    TEST_ASSERT_EQ(S4_HASH, hashes[8]);
+    TEST_ASSERT_EQ(S5_HASH, hashes[9]);
+    TEST_ASSERT_EQ(S16_HASH, hashes[10]);
+    TEST_ASSERT_EQ(S10_HASH, hashes[11]);
+    TEST_ASSERT_EQ(S11_HASH, hashes[12]);
+    TEST_ASSERT_EQ(S12_HASH, hashes[13]);
+    TEST_ASSERT_EQ(S13_HASH, hashes[14]);
+    TEST_ASSERT_EQ(S14_HASH, hashes[15]);
+    TEST_ASSERT_EQ(S15_HASH, hashes[16]);
+    TEST_ASSERT_TRUE(hashes[9] == S5_HASH);
+
+    /* Targeted pixels: the planted tile moved the S2/S3 lit pixel. */
+    if (!mb_machine_init_cart(&m, mb_fixture_bios_reset_witness,
+                              mb_fixture_bios_reset_witness_size, planted,
+                              sizeof(planted), MB_CART_LAYOUT_TRIMMED)) {
+        fprintf(stderr, "FAIL: planted pixel machine construction failed\n");
+        return 1;
+    }
+    mb_machine_reset(&m);
+    reason = mb_machine_step_frame(&m); /* S0 */
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    reason = mb_machine_step_frame(&m); /* S1 */
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    reason = mb_machine_step_frame(&m); /* S2 */
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    reason = mb_machine_step_frame(&m); /* S3 */
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
+    return 0;
+}
+
+/*
+ * Blank control: a cart that never enables the PRC. The logical frame stays
+ * zero, so the lit count is zero and the hash is the blank frame.
+ */
+static int test_blank_control(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+
+    if (load_cart("fixtures/prc_blank.min", blank_cart,
+                  sizeof(blank_cart)) != 0) {
+        return 1;
+    }
+    if (!mb_machine_init_cart(&m, mb_fixture_bios_reset_witness,
+                              mb_fixture_bios_reset_witness_size, blank_cart,
+                              sizeof(blank_cart), MB_CART_LAYOUT_TRIMMED)) {
+        fprintf(stderr, "FAIL: blank machine construction failed\n");
+        return 1;
+    }
+    mb_machine_reset(&m);
+
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(BLANK_FRAME_HASH, mb_display_frame_hash(&m.display));
+
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(BLANK_FRAME_HASH, mb_display_frame_hash(&m.display));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
 
     failures += test_probe_scenes();
+    failures += test_planted_scenes();
+    failures += test_blank_control();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: prc probe suite had %d failing case(s)\n",
@@ -322,7 +462,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: authored PRC probe scenes S0-S5, S6-S16\n");
+    printf("PASS: authored PRC probe scenes S0-S16, the planted direction "
+           "and the blank control\n");
     return 0;
 }
 

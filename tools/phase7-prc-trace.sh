@@ -51,6 +51,18 @@ local_root=${MINIBREAD_LOCAL_ROOT:-.local}
 provenance=${MINIBREAD_PROVENANCE:-docs/prc-provenance.md}
 record=${MINIBREAD_RECORD:-docs/phase7-prc-record.md}
 runner=build/minibread
+bios_fixture=fixtures/bios_handoff.bin
+boot_fixture=fixtures/prc_boot_scene.min
+probe_fixture=fixtures/prc_probe.min
+static_fixture=fixtures/play_scene.min
+header_only_fixture=fixtures/cart_boot_clean.min
+blank_fixture=fixtures/prc_blank.min
+# Mirrors MB_BUS_CYCLES_PER_FRAME (profile.h). The handoff frame index is the
+# handoff cycle count divided by this declared frame length.
+frame_cycles=27778
+# The declared title window: 120 frames with at least 8 distinct post-handoff
+# hashes (DISP-04).
+frame_bound=120
 
 usage() {
     printf 'Usage: %s [--boot | --libretro | --record-check | --self-test | --self-test-fixtures | --help]\n' \
@@ -227,6 +239,196 @@ mode_self_test() {
     exit 4
 }
 
+# --- Boot and title gates (shared with the plan 07-06 local modes) ---------
+
+build_runner() {
+    if [ ! -x "$runner" ]; then
+        if ! make -s "$runner" >/dev/null 2>&1; then
+            printf '%s\n' "gate: FAIL (runner build)" >&2
+            exit 4
+        fi
+    fi
+}
+
+# First quoted value for a top-level JSON key. sed only: this repository ships
+# no JSON library and no jq.
+field() {
+    printf '%s\n' "$1" | sed -n "s/.*\"$2\": \"\([^\"]*\)\".*/\1/p" |
+        head -n 1
+}
+
+# First numeric value for a key.
+number_field() {
+    printf '%s\n' "$1" | sed -n "s/.*\"$2\": \([0-9][0-9]*\).*/\1/p" |
+        head -n 1
+}
+
+# The handoff object is read through its own line so no nested key can shadow
+# it.
+handoff_line() {
+    printf '%s\n' "$1" | sed -n '/"handoff": {/p' | head -n 1
+}
+
+handoff_bool() {
+    handoff_line "$1" | sed -E -n "s/.*\"$2\": (true|false).*/\1/p" |
+        head -n 1
+}
+
+handoff_int() {
+    handoff_line "$1" | sed -n "s/.*\"$2\": \([0-9][0-9]*\).*/\1/p" |
+        head -n 1
+}
+
+# Count distinct hashes on frames strictly after the handoff frame.
+distinct_after() {
+    hashes_file=$1
+    after=$2
+
+    sed -n 's/^frame \([0-9][0-9]*\) \([0-9a-f][0-9a-f]*\)$/\1 \2/p' \
+        "$hashes_file" |
+        while read -r index hash; do
+            if [ "$index" -gt "$after" ]; then
+                printf '%s\n' "$hash"
+            fi
+        done | sort -u | wc -l | tr -d ' '
+}
+
+# Title gate: a cart passes when it reaches the handoff, the last frame is
+# non-blank and at least 8 distinct hashes occur after the handoff frame. The
+# static, header-only and blank controls must fail. Prints one fixed line.
+title_gate() {
+    cart=$1
+    layout=$2
+    hashes=$3
+    json=$4
+
+    rm -f "$hashes"
+    if "$runner" --bios "$bios_fixture" --cart "$cart" \
+            --cart-layout "$layout" --frames "$frame_bound" \
+            --frame-hashes "$hashes" --json > "$json" 2>/dev/null; then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        printf 'title_gate: fail (runner_exit_%s)\n' "$rc"
+        return 1
+    fi
+    body=$(cat "$json")
+    status=$(field "$body" status)
+    reached=$(handoff_bool "$body" reached)
+    cycles=$(handoff_int "$body" cycles)
+    lit=$(number_field "$body" lit_pixels)
+    if [ "$status" != "pass" ]; then
+        printf 'title_gate: fail (status_%s)\n' "${status:-missing}"
+        return 1
+    fi
+    if [ "$reached" != "true" ]; then
+        printf '%s\n' "title_gate: fail (no_handoff)"
+        return 1
+    fi
+    [ -n "$cycles" ] || cycles=0
+    handoff_frame=$((cycles / frame_cycles))
+    distinct=$(distinct_after "$hashes" "$handoff_frame")
+    if [ "$distinct" -lt 8 ]; then
+        printf 'title_gate: fail (distinct_%s)\n' "$distinct"
+        return 1
+    fi
+    if [ -z "$lit" ] || [ "$lit" -eq 0 ]; then
+        printf '%s\n' "title_gate: fail (blank_frame)"
+        return 1
+    fi
+    printf 'title_gate: pass (distinct_%s)\n' "$distinct"
+    return 0
+}
+
+# Boot gate: the authored boot-shaped fixture must render a non-blank frame
+# with the same hash on both declared frames. Prints one fixed line.
+boot_gate() {
+    cart=$1
+    hashes=$2
+    json=$3
+
+    rm -f "$hashes"
+    if "$runner" --bios "$bios_fixture" --cart "$cart" \
+            --cart-layout trimmed --frames 2 --frame-hashes "$hashes" \
+            --json > "$json" 2>/dev/null; then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        printf 'boot_gate: fail (runner_exit_%s)\n' "$rc"
+        return 1
+    fi
+    body=$(cat "$json")
+    status=$(field "$body" status)
+    lit=$(number_field "$body" lit_pixels)
+    first=$(sed -n '1s/^frame [0-9][0-9]* //p' "$hashes")
+    second=$(sed -n '2s/^frame [0-9][0-9]* //p' "$hashes")
+    if [ "$status" != "pass" ]; then
+        printf 'boot_gate: fail (status_%s)\n' "${status:-missing}"
+        return 1
+    fi
+    if [ -z "$lit" ] || [ "$lit" -eq 0 ]; then
+        printf '%s\n' "boot_gate: fail (blank_frame)"
+        return 1
+    fi
+    if [ -z "$first" ] || [ "$first" != "$second" ]; then
+        printf '%s\n' "boot_gate: fail (unstable_frame)"
+        return 1
+    fi
+    printf 'boot_gate: pass (lit_%s)\n' "$lit"
+    return 0
+}
+
+# CI-safe fixture-gate self-test: the boot-shaped and probe fixtures pass; the
+# static, header-only and blank controls fail. No private input is read.
+mode_self_test_fixtures() {
+    build_runner
+
+    tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/mb-phase7-fixtures.XXXXXX")
+    cleanup_self_test() {
+        rm -rf "$tmpdir"
+    }
+    trap cleanup_self_test EXIT HUP INT TERM
+
+    boot_ok=0
+    if boot_gate "$boot_fixture" "$tmpdir/boot.hashes" "$tmpdir/boot.json"; then
+        boot_ok=1
+    fi
+    probe_ok=0
+    if title_gate "$probe_fixture" trimmed "$tmpdir/probe.hashes" \
+            "$tmpdir/probe.json"; then
+        probe_ok=1
+    fi
+    static_ok=0
+    if title_gate "$static_fixture" trimmed "$tmpdir/static.hashes" \
+            "$tmpdir/static.json"; then
+        static_ok=1
+    fi
+    header_ok=0
+    if title_gate "$header_only_fixture" full "$tmpdir/header.hashes" \
+            "$tmpdir/header.json"; then
+        header_ok=1
+    fi
+    blank_ok=0
+    if title_gate "$blank_fixture" trimmed "$tmpdir/blank.hashes" \
+            "$tmpdir/blank.json"; then
+        blank_ok=1
+    fi
+
+    if [ "$boot_ok" = "1" ] && [ "$probe_ok" = "1" ] &&
+            [ "$static_ok" = "0" ] && [ "$header_ok" = "0" ] &&
+            [ "$blank_ok" = "0" ]; then
+        printf '%s\n' "self-test-fixtures: ok"
+        exit 0
+    fi
+    printf 'self-test-fixtures: FAIL (boot=%s probe=%s static=%s header_only=%s blank=%s)\n' \
+        "$boot_ok" "$probe_ok" "$static_ok" "$header_ok" "$blank_ok" >&2
+    exit 4
+}
+
 # The private trace modes land in plan 07-06. They refuse in CI before any
 # input read and print a fixed NOT RUN line otherwise.
 mode_boot() {
@@ -269,6 +471,10 @@ case "${1:-}" in
 --self-test)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
     mode_self_test
+    ;;
+--self-test-fixtures)
+    [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+    mode_self_test_fixtures
     ;;
 --help | -h)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }

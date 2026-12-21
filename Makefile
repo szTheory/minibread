@@ -605,6 +605,7 @@ phase6-handoff-check: $(BUILD)/minibread $(BUILD)/test_handoff $(BUILD)/test_rep
 phase7-prc-trace-check: $(BUILD)/minibread
 	sh tools/phase7-prc-trace.sh --record-check
 	sh tools/phase7-prc-trace.sh --self-test
+	sh tools/phase7-prc-trace.sh --self-test-fixtures
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario $(BUILD)/minibread

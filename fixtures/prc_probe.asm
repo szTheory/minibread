@@ -28,8 +28,9 @@
 ;   S8  mode 3 24x16, X 96 and Y 64: tile 4 at (0,0), tile 5 at (95,63)
 ;   S9  mode 1, X 200 (masked 72 > 32) rejected: identical to S6
 ;   S4  sprite only at raw (16,16): tile 0 lights (0,0), (1,0), (15,15)
-;   S5  map plus sprite: the sprite clears the map pixel at (0,0) and
-;       lights (1,0) and (2,0), so the sprite composites over the map
+;   S5  map plus sprite using its own map/tile base at 0x2740: the sprite
+;       clears the map pixel at (0,0) and lights (1,0) and (2,0), so the
+;       sprite composites over the map; the planted variant cannot touch it
 ;   S16 two sprites at (16,16), indices 0 and 1: sprite 0 wins
 ;   S10 sprite H-flip (flag $09): (0,0) moves to (15,0), not (7,0)
 ;   S11 sprite V-flip (flag $0A): (0,0) moves to (0,15), not (0,7)
@@ -237,10 +238,10 @@
 2348: B0 00 ; LD A,#0x00
 234A: 78 61 ; [0x1361] = 0 (clear S6's entry 1)
 234C: B4 20 ; LD BR,#0x20 (register page)
-234E: B0 00 ; LD A,#0x00
-2350: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+234E: B0 40 ; LD A,#0x40
+2350: 78 82 ; [0x2082] = 0x40 (PRC_MAP low -> 0x2740, S5's own base)
 2352: B0 27 ; LD A,#0x27
-2354: 78 83 ; [0x2083] = 0x27 (PRC_MAP mid -> 0x2700)
+2354: 78 83 ; [0x2083] = 0x27 (PRC_MAP mid -> 0x2740)
 2356: B0 00 ; LD A,#0x00
 2358: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
 235A: B0 0E ; LD A,#0x0E (LCD | map | sprites)
@@ -445,7 +446,9 @@
 
 ; --- Map tile graphics: 0x2700-0x272F (PRC_MAP = 0x2700) ---
 ; tile 1 lights (0,0),(1,0); tile 3 lights a 2x2 block; tile 4 lights
-; (0,0); tile 5 lights the bottom-right pixel (7,7).
+; (0,0); tile 5 lights the bottom-right pixel (7,7). S2 and S3 use this
+; base, so fixtures/planted_prc.min changes tile 1's first byte at 0x2708.
+; S5 uses its own base at 0x2740 (see below) and is unaffected.
 
 2700: 00 00 00 00 00 00 00 00
 2708: 01 01 00 00 00 00 00 00
@@ -453,7 +456,13 @@
 2718: 03 03 00 00 00 00 00 00
 2720: 01 00 00 00 00 00 00 00
 2728: 00 00 00 00 00 00 00 80
-2730: 00 ; zero fill to 0x27FF (208 bytes)
+2730: 00 ; zero fill to 0x273F (16 bytes)
+; S5's own map tile graphics: PRC_MAP = 0x2740. This base is separate from
+; 0x2700 so the planted one-byte variant (which changes tile 1 at 0x2708)
+; cannot alter S5. Tile 1 here repeats the (0,0),(1,0) pattern.
+2740: 00 00 00 00 00 00 00 00 ; tile 0 (blank)
+2748: 01 01 00 00 00 00 00 00 ; tile 1 (S5 map base)
+2750: 00 ; zero fill to 0x27FF (176 bytes)
 
 ; --- Blank map region: 0x2800-0x28FF ---
 ; Sprite-only scenes point PRC_MAP here so the map stage clears the

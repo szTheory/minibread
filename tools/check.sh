@@ -92,6 +92,7 @@ sh tools/phase6-handoff.sh --self-test
 # local trace modes refuse in CI and stay out.
 sh tools/phase7-prc-trace.sh --record-check
 sh tools/phase7-prc-trace.sh --self-test
+sh tools/phase7-prc-trace.sh --self-test-fixtures
 
 # CPU conformance gates: the coverage manifest and the mutant matrix fail
 # early with a clear line, before the slower full check. cpu-smoke is the fast
