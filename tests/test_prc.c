@@ -1029,6 +1029,130 @@ static int test_sprite_clipping(void)
     return 0;
 }
 
+/*
+ * A sprite base outside mapped memory must leave the destination pixels
+ * unchanged and must not abort the machine. The only expected content is the
+ * guest's direct frame-buffer byte; RAM above the frame buffer and the whole
+ * register window stay untouched.
+ */
+static int test_sprite_out_of_range_base(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+    uint8_t ram_before[MB_RAM_SIZE];
+    uint8_t regs_before[MB_REG_SIZE];
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    if (program_prc_spr(&bus, 0x5000u) != 0) {
+        return 1;
+    }
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 2u, 0x01u));
+
+    memcpy(ram_before, ram, sizeof(ram_before));
+    memcpy(regs_before, regs, sizeof(regs_before));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1u, display.frames_rendered);
+    TEST_ASSERT_MEM_EQ(ram_before + 0x300u, ram + 0x300u,
+                       sizeof(ram) - 0x300u);
+    TEST_ASSERT_MEM_EQ(regs_before, regs, sizeof(regs));
+    return 0;
+}
+
+/*
+ * OAM X and Y are masked with 0x7F, so raw 0x90 behaves as 0x10 and the box
+ * sits at the screen origin. The tile index is an 8-bit group selector, so
+ * tile 2 reads the group at base + 2*64.
+ */
+static int test_sprite_xy_mask_and_tile_index(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    fill_sprite_group(0x2180u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2180u, 0u, 0u, 0u, 1u);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+    mb_display_init(&display);
+
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 0x90u, 0x90u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 15u, 15u));
+
+    clear_framebuffer(&bus);
+    if (write_oam(&bus, 0u, 16u, 16u, 2u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    return 0;
+}
+
+/*
+ * The OAM histogram counts all 24 entries: bucket flags & 0x0F, plus the
+ * number of entries with bit 6 set. Twenty zero-flag entries and one 0x40
+ * entry share bucket 0; the 0x4B and 0x40 entries set bit 6.
+ */
+static int test_oam_histogram(void)
+{
+    uint8_t oam_ram[MB_RAM_SIZE];
+    uint32_t histogram[16];
+    uint32_t bit6 = 0u;
+    uint32_t sum = 0u;
+    uint32_t i;
+
+    memset(oam_ram, 0, sizeof(oam_ram));
+    oam_ram[(MB_OAM_BASE - MB_RAM_BASE) + 3u] = 0x08u;
+    oam_ram[(MB_OAM_BASE - MB_RAM_BASE) + 4u + 3u] = 0x4Bu;
+    oam_ram[(MB_OAM_BASE - MB_RAM_BASE) + 8u + 3u] = 0x40u;
+    oam_ram[(MB_OAM_BASE - MB_RAM_BASE) + 12u + 3u] = 0x0Fu;
+
+    mb_prc_oam_histogram(oam_ram, histogram, &bit6);
+
+    TEST_ASSERT_EQ(21u, histogram[0]);
+    TEST_ASSERT_EQ(1u, histogram[8]);
+    TEST_ASSERT_EQ(1u, histogram[0x0Bu]);
+    TEST_ASSERT_EQ(1u, histogram[0x0Fu]);
+    TEST_ASSERT_EQ(2u, bit6);
+    for (i = 0u; i < 16u; i++) {
+        sum += histogram[i];
+    }
+    TEST_ASSERT_EQ(24u, sum);
+    return 0;
+}
+
 static int test_crc32_vector(void)
 {
     static const uint8_t vector[9] = {
@@ -1144,6 +1268,9 @@ static int run_tests(void)
     failures += test_sprite_invert();
     failures += test_sprite_map_invert_does_not_affect_sprites();
     failures += test_sprite_clipping();
+    failures += test_sprite_out_of_range_base();
+    failures += test_sprite_xy_mask_and_tile_index();
+    failures += test_oam_histogram();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();
