@@ -25,6 +25,7 @@ static int test_direct_copy(void)
     uint8_t regs[MB_REG_SIZE];
     mb_bus bus;
     mb_display display;
+    mb_prc prc;
 
     memset(ram, 0, sizeof(ram));
     memset(regs, 0, sizeof(regs));
@@ -39,8 +40,11 @@ static int test_direct_copy(void)
     TEST_ASSERT_EQ(MB_BUS_OK,
                    mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 1u, 0x01u));
 
+    /* Copy-only: the LCD/copy gate must be open or nothing copies. */
+    regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = MB_PRC_MODE_LCD_ENABLE;
+    mb_prc_init(&prc, regs);
     mb_display_init(&display);
-    mb_display_render(&display, &bus, regs, false);
+    mb_display_render(&display, &bus, &prc);
 
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
@@ -92,6 +96,11 @@ static int build_scene(mb_machine *m)
         return 1;
     }
     mb_machine_reset(m);
+    /*
+     * The copy gate must be open for the direct-write scene to reach the
+     * logical framebuffer. Copy-only is the smallest mode that does so.
+     */
+    m->regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = MB_PRC_MODE_LCD_ENABLE;
     return 0;
 }
 
@@ -289,6 +298,7 @@ static int test_tile_render(void)
 {
     mb_bus bus;
     mb_display display;
+    mb_prc prc;
 
     if (setup_tile_bus(&bus) != 0) {
         return 1;
@@ -299,8 +309,9 @@ static int test_tile_render(void)
     tile_rom[0x2208 - MB_CART_BASE + 0u] = 0x01u;
     tile_rom[0x2208 - MB_CART_BASE + 1u] = 0x01u;
 
+    mb_prc_init(&prc, tile_regs);
     mb_display_init(&display);
-    mb_display_render(&display, &bus, tile_regs, true);
+    mb_display_render(&display, &bus, &prc);
 
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
@@ -318,6 +329,7 @@ static int test_tile_map_entry(void)
 {
     mb_bus bus;
     mb_display display;
+    mb_prc prc;
 
     if (setup_tile_bus(&bus) != 0) {
         return 1;
@@ -328,8 +340,9 @@ static int test_tile_map_entry(void)
     tile_rom[0x2210 - MB_CART_BASE + 0u] = 0x03u;
     tile_rom[0x2210 - MB_CART_BASE + 1u] = 0x03u;
 
+    mb_prc_init(&prc, tile_regs);
     mb_display_init(&display);
-    mb_display_render(&display, &bus, tile_regs, true);
+    mb_display_render(&display, &bus, &prc);
 
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 0u));
@@ -341,24 +354,27 @@ static int test_tile_map_entry(void)
 }
 
 /*
- * With the map-enable bit clear the tile path must not run even when
- * render_tiles is true: the direct frame-buffer copy at 0x1002 must show.
+ * Copy-only mode (bit 3 set, map bit clear): the map stage must not run and
+ * the direct frame-buffer write at 0x1002 must show. Bit 3 must stay set or
+ * the copy gate closes and nothing reaches the logical framebuffer.
  */
 static int test_mode_off_direct_copy(void)
 {
     mb_bus bus;
     mb_display display;
+    mb_prc prc;
 
     if (setup_tile_bus(&bus) != 0) {
         return 1;
     }
-    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x00u;
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x08u;
 
     TEST_ASSERT_EQ(MB_BUS_OK,
                    mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 2u, 0x01u));
 
+    mb_prc_init(&prc, tile_regs);
     mb_display_init(&display);
-    mb_display_render(&display, &bus, tile_regs, true);
+    mb_display_render(&display, &bus, &prc);
 
     TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
     TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
@@ -376,6 +392,7 @@ static int test_out_of_range_tile_address(void)
 {
     mb_bus bus;
     mb_display display;
+    mb_prc prc;
     uint8_t ram_before[MB_RAM_SIZE];
     uint8_t regs_before[MB_REG_SIZE];
 
@@ -388,8 +405,9 @@ static int test_out_of_range_tile_address(void)
     memcpy(ram_before, tile_ram, sizeof(ram_before));
     memcpy(regs_before, tile_regs, sizeof(regs_before));
 
+    mb_prc_init(&prc, tile_regs);
     mb_display_init(&display);
-    mb_display_render(&display, &bus, tile_regs, true);
+    mb_display_render(&display, &bus, &prc);
 
     TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
     TEST_ASSERT_MEM_EQ(ram_before + 0x300u, tile_ram + 0x300u,

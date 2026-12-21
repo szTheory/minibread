@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "bus.h"
+#include "prc.h"
 #include "profile.h"
 
 /*
@@ -25,22 +26,34 @@ void mb_display_init(mb_display *d);
 
 /*
  * Produce one logical frame from the guest-visible hardware frame buffer.
- * With render_tiles false the documented direct-write frame copy runs: byte
- * (y/8)*96 + x at MB_FRAMEBUFFER_BASE holds bit (y%8) for pixel (x, y).
  *
- * With render_tiles true and the PRC_MODE map-enable bit set, the mode-0 tile
- * renderer first builds the hardware frame buffer from the tile map at
- * MB_TILEMAP_BASE and the tile graphics at PRC_MAP, writes it back, then runs
- * the same frame copy. With render_tiles true and the map-enable bit clear,
- * the direct-write copy runs unchanged. A faulting map or tile read leaves
- * the affected pixels clear; the renderer never aborts the machine.
+ * PRC_MODE bit 3 (the copy/LCD gate) gates the whole render and copy. When it
+ * is clear nothing renders and nothing copies: the logical framebuffer keeps
+ * its previous content, exactly as GDRAM does. When it is set, the renderer
+ * loads the current $1000-$12FF bytes, fully overwrites them from the map
+ * stage when the map-enable bit is set, writes the buffer back through the
+ * same bounds-checked bus writes the guest uses, and runs the direct-write
+ * frame copy: byte (y/8)*96 + x at MB_FRAMEBUFFER_BASE holds bit (y%8) for
+ * pixel (x, y).
  *
- * The bus is mutable because the tile path writes the rendered hardware
- * frame buffer back through the same bounds-checked bus writes the guest
- * uses; a fault on a write is ignored.
+ * The map stage uses the latched origin from the mb_prc snapshot, so the
+ * renderer never re-clamps the scroll. A faulting map or tile read leaves the
+ * affected pixels clear; the renderer never aborts the machine.
+ *
+ * The bus is mutable because the map path writes the rendered hardware frame
+ * buffer back; a fault on a write is ignored.
  */
-void mb_display_render(mb_display *d, mb_bus *bus, const uint8_t *regs,
-                       bool render_tiles);
+void mb_display_render(mb_display *d, mb_bus *bus, const mb_prc *prc);
+
+/*
+ * Reflected CRC32 (polynomial 0xEDB88320, initial and final 0xFFFFFFFF) over
+ * an arbitrary byte range. Exposed so the frame hash and its known-vector test
+ * share one implementation.
+ */
+uint32_t mb_crc32(const uint8_t *data, size_t len);
+
+/* CRC32 over the 768 logical frame bytes; the per-frame hash authority. */
+uint32_t mb_display_frame_hash(const mb_display *d);
 
 /* 1 when pixel (x, y) is lit, 0 when clear or out of bounds. */
 uint8_t mb_display_pixel(const mb_display *d, uint32_t x, uint32_t y);

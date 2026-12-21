@@ -72,16 +72,17 @@ CPPFLAGS = -Iinclude -DMB_VERSION=\"$(VERSION)\"
 # Sources linked into the shipped runner. The mutant target recompiles these
 # with the test-only MB_TEST_MUTATE_ADD hook.
 CORE_SOURCES = src/bus.c src/boot.c src/cart.c src/cpu.c src/machine.c \
-               src/display.c src/input.c src/audio.c src/eeprom.c src/rtc.c \
-               src/timer256.c src/irq.c src/save.c src/report.c src/main.c
+               src/display.c src/prc.c src/input.c src/audio.c src/eeprom.c \
+               src/rtc.c src/timer256.c src/irq.c src/save.c src/report.c \
+               src/main.c
 
 # Every target that links machine.o also links display.o, input.o, audio.o and
 # eeprom.o. Keeping one shared list means a new machine-linking target cannot
 # silently omit a device the machine references.
 CORE_OBJS = $(BUILD)/bus.o $(BUILD)/boot.o $(BUILD)/cart.o $(BUILD)/cpu.o \
-            $(BUILD)/machine.o $(BUILD)/display.o $(BUILD)/input.o \
-            $(BUILD)/audio.o $(BUILD)/eeprom.o $(BUILD)/rtc.o \
-            $(BUILD)/timer256.o $(BUILD)/irq.o
+            $(BUILD)/machine.o $(BUILD)/display.o $(BUILD)/prc.o \
+            $(BUILD)/input.o $(BUILD)/audio.o $(BUILD)/eeprom.o \
+            $(BUILD)/rtc.o $(BUILD)/timer256.o $(BUILD)/irq.o
 
 # PIC objects for the shared libretro core: the same CORE_OBJS plus the adapter
 # and the embedded synthetic BIOS. Never main.o, report.o or save.o.
@@ -112,7 +113,8 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
      $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
-     $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub
+     $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub \
+     $(BUILD)/test_prc
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -131,11 +133,15 @@ $(BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h in
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cpu.c -o $@
 
-$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/prc.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/machine.c -o $@
 
-$(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/display.c -o $@
+
+# prc.c is the pure PRC register device: no host I/O, no allocation, no clock.
+$(BUILD)/prc.o: src/prc.c include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/prc.c -o $@
 
 $(BUILD)/input.o: src/input.c include/minibread/input.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/input.c -o $@
@@ -231,11 +237,14 @@ $(PIC_BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.
 $(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cpu.c -o $@
 
-$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/prc.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/machine.c -o $@
 
-$(PIC_BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/display.c -o $@
+
+$(PIC_BUILD)/prc.o: src/prc.c include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/prc.c -o $@
 
 $(PIC_BUILD)/input.o: src/input.c include/minibread/input.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/input.c -o $@
@@ -348,8 +357,11 @@ $(BUILD)/test_fault_contract.o: tests/test_fault_contract.c tests/test.h include
 $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/report.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_runner.c -o $@
 
-$(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_display.c -o $@
+
+$(BUILD)/test_prc.o: tests/test_prc.c tests/test.h include/minibread/prc.h include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_prc.c -o $@
 
 $(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_input.c -o $@
@@ -433,6 +445,9 @@ $(BUILD)/test_boot: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_prc: $(CORE_OBJS) $(BUILD)/test_prc.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -490,7 +505,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save $(BUILD)/test_fault_contract \
            $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
-           $(BUILD)/test_irq $(BUILD)/test_irq_stub
+           $(BUILD)/test_irq $(BUILD)/test_irq_stub $(BUILD)/test_prc
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -512,6 +527,14 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_timer256
 	./$(BUILD)/test_irq
 	./$(BUILD)/test_irq_stub
+	./$(BUILD)/test_prc
+
+# PRC lane: the register-device latch, the map stage and the copy gate. It is
+# the per-task quick command for Phase 7 and stays out of check-fast so that
+# lane remains the fast CPU/runner gate.
+prc-smoke: $(BUILD)/test_prc $(BUILD)/test_display
+	./$(BUILD)/test_prc
+	./$(BUILD)/test_display
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec
@@ -751,6 +774,6 @@ clean:
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
         cpu-smoke cpu-coverage cpu-vectors cpu-vectors-check cpu-mutant-check \
-        phase6-handoff-check \
+        prc-smoke phase6-handoff-check \
         lib install \
         install-core uninstall dist dist-check repro-check release clean

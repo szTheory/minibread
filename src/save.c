@@ -49,27 +49,11 @@ static uint32_t get_le32(const uint8_t *in)
            ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
 }
 
-uint32_t mb_crc32(const uint8_t *data, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    size_t i;
-    int bit;
-
-    if (data == NULL) {
-        return 0u;
-    }
-    for (i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (bit = 0; bit < 8; bit++) {
-            if ((crc & 1u) != 0u) {
-                crc = (crc >> 1) ^ 0xEDB88320u;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    return crc ^ 0xFFFFFFFFu;
-}
+/*
+ * mb_crc32 is defined once in src/display.c (the core's per-frame hash
+ * authority) and declared in both display.h and save.h. save.c uses the same
+ * reflected CRC32 so the container and the frame hashes cannot drift.
+ */
 
 const char *mb_save_result_name(mb_save_result result)
 {

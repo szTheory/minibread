@@ -1,0 +1,51 @@
+#ifndef MB_PRC_H
+#define MB_PRC_H
+
+#include <stdint.h>
+
+#include "bus.h"
+#include "profile.h"
+
+/*
+ * PRC register device ($2080-$208A).
+ *
+ * The device owns the behavior of the eleven-byte picture-rendering-controller
+ * window. It stores every write through to the machine's mapped register array
+ * so the handoff capture, the report and fast boot keep one register authority,
+ * counts writes per register and records the last written value.
+ *
+ * The scroll origin is latched on write, never clamped at render time. A write
+ * to $2085/$2086 stores value & 0x7F and moves the origin only when the masked
+ * value is within the current map size's maximum; an out-of-range write leaves
+ * the previous origin in place.
+ *
+ * Every value is a declared profile value derived from the cited community
+ * documentation; the implementation is original project code.
+ */
+typedef struct {
+    uint8_t *regs;                       /* machine's mapped $2000 window */
+    uint32_t writes[MB_PRC_REG_SIZE];    /* per-register write count */
+    uint8_t last[MB_PRC_REG_SIZE];       /* last written value */
+    uint8_t origin_x;
+    uint8_t origin_y;
+} mb_prc;
+
+/* Bind the device to the machine register array and clear its state. */
+void mb_prc_init(mb_prc *p, uint8_t *regs);
+
+/*
+ * Reset the device for a machine reset: clear the counters and last values and
+ * re-latch the origin from the current register bytes. It does not clear the
+ * register bytes, matching the existing machine reset behavior.
+ */
+void mb_prc_reset(mb_prc *p);
+
+/* Bus device hooks for $2080-$208A; out-of-range addresses return PASS. */
+mb_dev_result mb_prc_read(void *ctx, uint32_t addr, uint8_t *out);
+mb_dev_result mb_prc_write(void *ctx, uint32_t addr, uint8_t value);
+
+/* Latched scroll origin, updated only by an in-range scroll write. */
+uint8_t mb_prc_origin_x(const mb_prc *p);
+uint8_t mb_prc_origin_y(const mb_prc *p);
+
+#endif /* MB_PRC_H */

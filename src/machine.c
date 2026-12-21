@@ -323,6 +323,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     mb_device irq;
     mb_device keypad;
     mb_device io;
+    mb_device prc;
     size_t cart_region;
     uint8_t *cart_base;
     bool full_layout = layout == MB_CART_LAYOUT_FULL;
@@ -461,6 +462,24 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
         return false;
     }
 
+    /*
+     * Bind and register the PRC device once per instance at $2080-$208A. It
+     * stores through to the already-mapped register array, so no second
+     * register authority is created. Like the other devices it is never
+     * registered from reset, which runs repeatedly and would append a
+     * duplicate.
+     */
+    mb_prc_init(&m->prc, m->regs);
+    prc.base = MB_PRC_BASE;
+    prc.size = MB_PRC_REG_SIZE;
+    prc.read = mb_prc_read;
+    prc.write = mb_prc_write;
+    prc.ctx = &m->prc;
+    if (mb_bus_add_device(&m->bus, &prc) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->boot_mode = MB_BOOT_AUTHORED;
@@ -522,10 +541,18 @@ void mb_machine_fast_boot(mb_machine *m)
     m->cpu.cb = 0u;
 
     memset(m->ram, 0, sizeof(m->ram));
+    /*
+     * Zero the whole PRC window before applying the declared fast-boot state,
+     * so a fast run after a previous run cannot inherit a stale scroll origin,
+     * sprite base or map base.
+     */
+    memset(&m->regs[(size_t)(MB_PRC_BASE - MB_REG_BASE)], 0,
+           (size_t)MB_PRC_REG_SIZE);
     m->regs[(size_t)(MB_PRC_MODE_ADDR - MB_REG_BASE)] =
         (uint8_t)MB_FAST_BOOT_PRC_MODE;
     m->regs[(size_t)(MB_PRC_RATE_ADDR - MB_REG_BASE)] =
         (uint8_t)MB_FAST_BOOT_PRC_RATE;
+    mb_prc_reset(&m->prc);
 
     mb_display_init(&m->display);
     mb_audio_reset(&m->audio);
@@ -549,6 +576,8 @@ void mb_machine_fast_boot(mb_machine *m)
     m->next_frame_cycle = 0u;
     m->frame_limit = 0u;
     m->frames_limited = false;
+    m->frame_hash_count = 0u;
+    memset(m->frame_hashes, 0, sizeof(m->frame_hashes));
     /* Fast boot preserves an injected RTC start and arms the run bit. */
     mb_rtc_reset(&m->rtc);
     mb_timer256_reset(&m->timer256);
@@ -607,6 +636,9 @@ void mb_machine_reset(mb_machine *m)
     m->next_frame_cycle = 0u;
     m->frame_limit = 0u;
     m->frames_limited = false;
+    m->frame_hash_count = 0u;
+    memset(m->frame_hashes, 0, sizeof(m->frame_hashes));
+    mb_prc_reset(&m->prc);
     mb_rtc_reset(&m->rtc);
     /* The 256 Hz timer starts disabled and raises nothing until the guest runs it. */
     mb_timer256_reset(&m->timer256);
@@ -649,17 +681,12 @@ static void advance_frame_counter(uint8_t *regs)
 void mb_machine_render_now(mb_machine *m)
 {
     /*
-     * The tile path is selected from the guest-written PRC_MODE map-enable
-     * bit, not a hardcoded flag: a scene that sets the bit renders through
-     * the tile map, and a scene that clears it keeps the direct
-     * frame-buffer copy. The runner reuses this entry point so a
-     * --frame-out write can never disagree with the frame tick about which
-     * mode is active.
+     * Stage selection is derived inside the renderer from the PRC_MODE bits,
+     * so the machine and the renderer can never disagree about which stage is
+     * active. The runner reuses this entry point so a --frame-out write sees
+     * the same frame the frame tick would produce.
      */
-    bool render_tiles =
-        (m->regs[MB_PRC_MODE_ADDR - MB_REG_BASE] & MB_PRC_MODE_MAP_ENABLE) != 0u;
-
-    mb_display_render(&m->display, &m->bus, m->regs, render_tiles);
+    mb_display_render(&m->display, &m->bus, &m->prc);
 }
 
 /*
@@ -674,6 +701,14 @@ void mb_machine_render_now(mb_machine *m)
 static void frame_tick(mb_machine *m)
 {
     mb_machine_render_now(m);
+
+    /*
+     * Store the finished frame's CRC32 in the bounded ring. The ring is the
+     * only per-frame hash authority; the report and the runner both read it.
+     */
+    m->frame_hashes[m->frame_hash_count % MB_FRAME_HASH_CAP] =
+        mb_display_frame_hash(&m->display);
+    m->frame_hash_count++;
 
     /*
      * Generate the finished frame's samples from the registers the guest

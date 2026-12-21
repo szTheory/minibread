@@ -105,10 +105,12 @@
  * register map, display layout and timing are community reverse-engineering;
  * they are recorded here as testable assumptions, not vendor facts.
  *
- * The PRC_MODE map-enable bit is a declared choice where community sources
- * disagree (one source puts map enable on bit 1, another on bit 2). This
- * profile declares bit 1 (0x02) and the direct-write path is tested first, so
- * the disagreement cannot silently change what the authored scene renders.
+ * The PRC_MODE map-enable bit is no longer a free choice: the stock BIOS
+ * writes $2080=$02 at $00D0, which pins map enable on bit 1 (0x02). The
+ * earlier "bit 1 or bit 2" disagreement is therefore resolved in favour of
+ * bit 1. Likewise $2087 is the low byte of the 24-bit sprite-base register
+ * at $2087-$2089, not scroll Y; the scroll pair is $2085 (Y) and $2086 (X).
+ * These remain declared, testable assumptions, not vendor facts.
  */
 
 /*
@@ -127,7 +129,20 @@
 #define MB_TILEMAP_COLS 12u
 #define MB_TILEMAP_ROWS 16u
 #define MB_TILEMAP_SIZE 192u
+/* MB_TILEMAP_MAX_SIZE: the largest (mode 3) map, 24x16 entries. */
+#define MB_TILEMAP_MAX_SIZE 384u
 #define MB_TILE_BYTES 8u
+
+/* OAM: 24 entries of four bytes at $1300-$135F (declared profile). */
+#define MB_OAM_BASE 0x1300u
+#define MB_OAM_ENTRIES 24u
+#define MB_OAM_ENTRY_BYTES 4u
+
+/* Sprites: 16x16 built from eight 64-byte tile groups (declared profile). */
+#define MB_SPRITE_TILES 8u
+#define MB_SPRITE_TILE_BYTES 64u
+#define MB_SPRITE_SIZE 16u
+#define MB_SPRITE_ORIGIN 16u
 
 /*
  * The only map mode Phase 2 renders is mode 0: a 12x16 tile map with the
@@ -139,15 +154,23 @@
  */
 #define MB_PRC_MAP_MASK 0xFFFFFFu
 
-/* PRC registers in the declared register window. */
+/* PRC registers in the declared register window ($2080-$208A, 11 bytes). */
+#define MB_PRC_BASE 0x2080u
+#define MB_PRC_REG_SIZE 11u
 #define MB_PRC_MODE_ADDR 0x2080u
 #define MB_PRC_RATE_ADDR 0x2081u
 #define MB_PRC_MAP_ADDR 0x2082u
+#define MB_PRC_SCROLL_Y_ADDR 0x2085u
 #define MB_PRC_SCROLL_X_ADDR 0x2086u
-#define MB_PRC_SCROLL_Y_ADDR 0x2087u
+/* $2087-$2089: 24-bit little-endian sprite tile-graphic base. */
+#define MB_PRC_SPR_ADDR 0x2087u
 #define MB_PRC_CNT_ADDR 0x208Au
+#define MB_PRC_MODE_INVERT 0x01u
 #define MB_PRC_MODE_MAP_ENABLE 0x02u
+#define MB_PRC_MODE_SPRITES 0x04u
 #define MB_PRC_MODE_LCD_ENABLE 0x08u
+#define MB_PRC_MODE_SIZE_SHIFT 4u
+#define MB_PRC_MODE_SIZE_MASK 0x30u
 
 /*
  * Declared cadence. The canonical unit is the bus cycle: 1 bus cycle = 4

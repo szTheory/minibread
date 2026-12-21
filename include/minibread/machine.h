@@ -10,12 +10,16 @@
 #include "cart.h"
 #include "cpu.h"
 #include "display.h"
+#include "prc.h"
 #include "input.h"
 #include "audio.h"
 #include "eeprom.h"
 #include "rtc.h"
 #include "timer256.h"
 #include "irq.h"
+
+/* Bound on the retained per-frame CRC32 ring (covers the 120-frame window). */
+#define MB_FRAME_HASH_CAP 128u
 
 /*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
@@ -64,6 +68,11 @@ typedef struct {
     uint8_t ram[MB_RAM_SIZE];   /* per-instance; never file-static or global */
     uint8_t regs[MB_REG_SIZE];  /* per-instance; never file-static or global */
     mb_display display;
+    /*
+     * PRC register device over $2080-$208A. It stores through to regs[], so
+     * the handoff capture, the report and fast boot keep one authority.
+     */
+    mb_prc prc;
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;
@@ -91,6 +100,13 @@ typedef struct {
     uint64_t next_frame_cycle;  /* zero after reset; the next run arms it */
     uint32_t frame_limit;
     bool frames_limited;
+    /*
+     * Per-frame CRC32 ring. The frame tick stores one hash per rendered frame;
+     * 128 entries cover the 120-frame attribution window. A ring keeps the
+     * frame tick pure and needs no host callback.
+     */
+    uint32_t frame_hashes[MB_FRAME_HASH_CAP];
+    uint32_t frame_hash_count;
     /*
      * The RTC is the single seconds authority: its embedded counter replaces
      * the retired machine-level seconds/next-cycle/enabled fields, so the bus
@@ -219,10 +235,11 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m);
 void mb_machine_set_buttons(mb_machine *m, uint8_t mask);
 
 /*
- * Render the current frame immediately, using the same PRC_MODE-derived
- * tile/direct selection as the frame tick. The runner calls this before a
+ * Render the current frame immediately through the same PRC_MODE-derived
+ * stage selection as the frame tick. The runner calls this before a
  * --frame-out write when the run stopped before rendering any frame, so the
- * artifact reflects the machine state instead of a blank buffer.
+ * artifact reflects the machine state instead of a blank buffer. It does not
+ * add an entry to the per-frame hash ring.
  */
 void mb_machine_render_now(mb_machine *m);
 
