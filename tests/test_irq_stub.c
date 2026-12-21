@@ -135,6 +135,11 @@ static int test_fixture_shape(void)
     TEST_ASSERT_EQ(0xF3u, g_bios[0x0211]);
     TEST_ASSERT_EQ(0x25u, g_bios[0x0212]);
     TEST_ASSERT_EQ(0x1Fu, g_bios[0x0213]);
+    /* The $2024 write is at 0x00AB; its operand at 0x00AD is the
+     * irq_vectors_enabled producer tools/phase6-handoff.sh reads. */
+    TEST_ASSERT_EQ(0xDDu, g_bios[0x00AB]);
+    TEST_ASSERT_EQ(0x24u, g_bios[0x00AC]);
+    TEST_ASSERT_EQ(0x20u, g_bios[0x00AD]);
     TEST_ASSERT_EQ(MB_IRQ_SLOT16, (uint32_t)(0x0211u + 2u +
                                              (uint16_t)((uint16_t)g_bios[0x0212] |
                                                         ((uint16_t)g_bios[0x0213] << 8))));
