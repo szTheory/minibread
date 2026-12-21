@@ -893,7 +893,12 @@ static void exec_dec16(mb_cpu *cpu, uint8_t code)
  */
 static uint16_t relative_target(uint16_t post_pc, uint16_t disp)
 {
+#ifdef MB_TEST_MUTATE_BRANCH_BASE
+    /* Test-only mutant: the retired post-instruction base. */
+    return (uint16_t)(post_pc + disp);
+#else
     return (uint16_t)(post_pc - 1u + disp);
+#endif
 }
 
 static void branch_taken(mb_cpu *cpu, uint16_t target)

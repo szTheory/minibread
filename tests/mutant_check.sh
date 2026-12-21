@@ -22,9 +22,10 @@ cd "$ROOT"
 BUILD=build
 MUTANT_BUILD="$BUILD/mutants"
 
-# flag|test-binary. One mutant per decoder family; the SYN suite covers every
-# arithmetic/flag/memory family, the bank and exception binaries cover the two
-# behaviors the flat SYN vectors cannot reach.
+# flag|test-binary[,test-binary]. One mutant per decoder family; the SYN suite
+# covers every arithmetic/flag/memory family, the bank and exception binaries
+# cover the two behaviors the flat SYN vectors cannot reach. The branch-base
+# mutant is checked against both the SYN suite and the hand-computed KATs.
 MUTANTS="
 MB_TEST_MUTATE_ADD|test_isa
 MB_TEST_MUTATE_D|test_isa
@@ -39,6 +40,7 @@ MB_TEST_MUTATE_PACK|test_isa
 MB_TEST_MUTATE_SWAP|test_isa
 MB_TEST_MUTATE_STACK|test_isa
 MB_TEST_MUTATE_BRANCH|test_isa
+MB_TEST_MUTATE_BRANCH_BASE|test_cpu,test_isa
 MB_TEST_MUTATE_FAULT_BANK|test_isa
 MB_TEST_MUTATE_CODEBANK|test_bank
 MB_TEST_MUTATE_IRQ_SC|test_exception
@@ -94,27 +96,29 @@ check_required src || fail "the mutant matrix shrank"
 count=0
 for entry in $MUTANTS; do
     flag=${entry%%|*}
-    binary=${entry#*|}
+    binaries=$(printf '%s' "${entry#*|}" | tr ',' ' ')
     name=${flag#MB_TEST_MUTATE_}
     dir="$MUTANT_BUILD/$name"
-    build_log="$dir.build.log"
-    run_log="$dir.run.log"
 
     count=$((count + 1))
     rm -rf "$dir"
-    if ! make BUILD="$dir" CFLAGS="-D$flag" "$dir/$binary" \
-            > "$build_log" 2>&1; then
-        cat "$build_log" >&2
-        fail "mutant $name failed to build"
-    fi
-    if "$dir/$binary" > "$run_log" 2>&1; then
-        printf 'FAIL: mutant %s was not detected by %s\n' "$name" "$binary" \
-            >&2
-        fail "the mutant matrix is vacuous"
-    fi
-    first=$(grep -m1 '^FAIL:' "$run_log" || true)
-    printf 'PASS: mutant %s detected by %s: %s\n' "$name" "$binary" \
-        "${first:-suite exited nonzero}"
+    for binary in $binaries; do
+        build_log="$dir.$binary.build.log"
+        run_log="$dir.$binary.run.log"
+        if ! make BUILD="$dir" CFLAGS="-D$flag" "$dir/$binary" \
+                > "$build_log" 2>&1; then
+            cat "$build_log" >&2
+            fail "mutant $name failed to build $binary"
+        fi
+        if "$dir/$binary" > "$run_log" 2>&1; then
+            printf 'FAIL: mutant %s was not detected by %s\n' \
+                "$name" "$binary" >&2
+            fail "the mutant matrix is vacuous"
+        fi
+        first=$(grep -m1 '^FAIL:' "$run_log" || true)
+        printf 'PASS: mutant %s detected by %s: %s\n' "$name" "$binary" \
+            "${first:-suite exited nonzero}"
+    done
 done
 
 [ "$count" -ge 10 ] ||
