@@ -590,6 +590,13 @@ phase6-handoff-check: $(BUILD)/minibread $(BUILD)/test_handoff $(BUILD)/test_rep
 	sh tools/check-private-content.sh
 	sh tests/test_private_content.sh
 
+# Phase 7 PRC evidence gate: the CI-safe provenance record check and the
+# record-only self-test. The fixture-gate self-test joins with the authored
+# fixtures. The local trace modes refuse in CI and stay out of this target.
+phase7-prc-trace-check: $(BUILD)/minibread
+	sh tools/phase7-prc-trace.sh --record-check
+	sh tools/phase7-prc-trace.sh --self-test
+
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario $(BUILD)/minibread
 	./tests/run_tests.sh
@@ -789,6 +796,6 @@ clean:
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
         cpu-smoke cpu-coverage cpu-vectors cpu-vectors-check cpu-mutant-check \
-        prc-smoke phase6-handoff-check \
+        prc-smoke phase6-handoff-check phase7-prc-trace-check \
         lib install \
         install-core uninstall dist dist-check repro-check release clean
