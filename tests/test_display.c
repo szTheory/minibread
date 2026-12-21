@@ -71,7 +71,7 @@ static int build_scene(mb_machine *m)
     cart[0x03] = 0xC4u;
     cart[0x04] = 0x00u;
     cart[0x05] = 0xF3u;
-    cart[0x06] = 0xC8u;
+    cart[0x06] = 0xC9u;
     cart[0x07] = 0x00u;
 
     /* 0x21D0: LD BR,#0x10; LD A,#1; LD [BR:0],A; repeat at +1; self-loop. */
@@ -86,7 +86,7 @@ static int build_scene(mb_machine *m)
     cart[0xD8] = 0x78u;
     cart[0xD9] = 0x01u;
     cart[0xDA] = 0xF1u;
-    cart[0xDB] = 0xFEu;
+    cart[0xDB] = 0xFFu;
 
     if (!mb_machine_init_sized(m, bios, MB_BIOS_SIZE, cart, MB_CART_SIZE)) {
         return 1;

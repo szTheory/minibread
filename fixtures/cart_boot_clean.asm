@@ -11,7 +11,7 @@
 ;
 ; Layout (file offset == cartridge address):
 ;   0x000000-0x002101  zero fill (8450 bytes)
-;   0x002102-0x002103  F1 FE, JRS -2 (unconditional relative jump)
+;   0x002102-0x002103  F1 FF, JRS -1 (unconditional relative jump)
 ;   0x002104-0x0021A3  zero fill (160 bytes)
 ;   0x0021A4-0x0021AB  "NINTENDO" header discriminator (8 bytes)
 ;   0x0021AC-0x07FFFF  zero fill (to the end of the 512 KiB image)
@@ -20,9 +20,9 @@
 ; byte sequence at header offset 0x2100 + 0xA4 = 0x21A4. Detection resolves
 ; this image as "full" under --cart-layout auto.
 ;
-; The entry at 0x2102 is F1 FE: an unconditional JRS with rr = -2. The
-; displacement base is the next instruction (0x2104), so the target is 0x2102
-; and the instruction is a self-loop on a valid cell. A cycle budget stops it
+; The entry at 0x2102 is F1 FF: an unconditional JRS with rr = -1. The
+; displacement base is the instruction top + 1 (0x2103), so the target is
+; 0x2102 and the instruction is a self-loop on a valid cell. A cycle budget stops it
 ; in that loop, which is the clean BIOS-leg signal; it never executes an
 ; undefined cell.
 ;
@@ -34,7 +34,7 @@
 ; build their images in memory. The progress self-test reads this tracked file.
 
 000000: 00 ; zero fill to 0x002101 (8450 bytes)
-002102: F1 FE ; JRS -2; the loop stays on documented cells
+002102: F1 FF ; JRS -1; the loop stays on documented cells
 002104: 00 ; zero fill to 0x0021A3 (160 bytes)
 0021A4: 4E 49 4E 54 45 4E 44 4F ; "NINTENDO"
 0021AC: 00 ; zero fill to 0x07FFFF (513756 bytes)

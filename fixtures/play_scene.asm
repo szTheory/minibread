@@ -69,14 +69,14 @@
 ; --- Cartridge image: 1024 bytes, mapped at 0x2100-0x24FF ---
 2100: 4D 4E ; "MN" cartridge marker
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
-2105: F3 C8 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C8 + 3)
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
 2108: 00 ; zero fill: IRQ vectors and reserved header to 0x21A3 (156 bytes)
 21A4: 4E 49 4E 54 45 4E 44 4F ; "NINTENDO"
 21AC: 48 4D 42 45 ; game code "HMBE"
 21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title "MINIBREAD"
 21BC: 32 50 ; "2P"
 21BE: 00 ; zero fill to 0x21CF (18 bytes)
-21D0: F3 2D 00 ; JRL 0x2200   3 bus cycles (0x21D0 + 0x002D + 3)
+21D0: F3 2E 00 ; JRL 0x2200   3 bus cycles (0x21D0 + 0x002E + 2)
 21D3: 00 ; zero fill to 0x21FE (44 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 
@@ -116,58 +116,58 @@
 2241: 22 F0 ; high nibble changes each frame
 2243: 4B
 2244: 31
-2245: E6 F6 ; unchanged: poll again
+2245: E6 F7 ; unchanged: poll again
 2247: 58
-2248: F0 1C ; one EEPROM state action per frame
+2248: F0 1D ; one EEPROM state action per frame
 224A: B4 20
 224C: 44 52 ; keypad status
 224E: 22 01 ; isolate active-low A
 2250: 32 00 ; Z when A is pressed
-2252: E6 09
+2252: E6 0A
 2254: B4 13 ; released: map entry 0 = 1
 2256: B0 01
 2258: 78 60
-225A: F3 E0 FF
+225A: F3 E1 FF
 225D: B4 13 ; _pressed: pressed: map entry 0 = 2
 225F: B0 02
 2261: 78 60
-2263: F3 D7 FF
+2263: F3 D8 FF
 2266: B4 15 ; _eeprom_step: read state byte
 2268: 44 00
 226A: 32 00
-226C: EE 10 00 ; state 0: write transaction
+226C: EE 11 00 ; state 0: write transaction
 226F: 32 01
-2271: EE 26 00 ; state 1: write-completion poll
+2271: EE 27 00 ; state 1: write-completion poll
 2274: 32 02
-2276: EE 21 00 ; state 2: retry poll
+2276: EE 22 00 ; state 2: retry poll
 2279: 32 03
-227B: EE B9 00 ; state 3: read transaction
+227B: EE BA 00 ; state 3: read transaction
 227E: F8 ; states 4 and 5: terminal, no action
-227F: F0 3D ; _st0
+227F: F0 3E ; _st0
 2281: B1 A0 ; control: write
-2283: F0 4B
+2283: F0 4C
 2285: B1 00 ; address high
-2287: F0 47
+2287: F0 48
 2289: B1 00 ; address low
-228B: F0 43
+228B: F0 44
 228D: B1 A5 ; data byte
-228F: F0 3F
-2291: F0 70
+228F: F0 40
+2291: F0 71
 2293: B4 15
 2295: B0 01 ; state = 1
 2297: 78 00
 2299: F8
-229A: F0 22 ; _st1
+229A: F0 23 ; _st1
 229C: B1 A0 ; control: write
-229E: F0 30 ; A = ACK sample
+229E: F0 31 ; A = ACK sample
 22A0: B4 15
 22A2: 32 00 ; 0 = ACK
-22A4: E6 13
+22A4: E6 14
 22A6: 44 01 ; attempt counter
 22A8: 80
 22A9: 78 01
 22AB: 32 25 ; 37: exceeds the 36-attempt bound
-22AD: E5 05
+22AD: E5 06
 22AF: B0 02 ; state = 2 (retry)
 22B1: 78 00
 22B3: F8
@@ -185,7 +185,7 @@
 22C8: B0 08 ; SDA falls while SCL high -> START
 22CA: 78 61
 22CC: F8
-22CD: F0 EF ; _start_near: trampoline
+22CD: F0 F0 ; _start_near: trampoline
 22CF: F8
 22D0: B4 20 ; _xfer_byte: I/O page
 22D2: B0 0C ; both lines driven
@@ -194,15 +194,15 @@
 22D8: 41 ; _xb_loop
 22D9: 00
 22DA: 48
-22DB: E5 04 ; bit is zero
+22DB: E5 05 ; bit is zero
 22DD: B0 04 ; SDA high
-22DF: F1 02
+22DF: F1 03
 22E1: B0 00 ; _xb_zero: SDA low
 22E3: 78 61 ; _xb_clock: SCL low, SDA = bit
 22E5: 2A 08 ; SCL high -> rising edge samples
 22E7: 78 61
 22E9: 8A
-22EA: E7 EC
+22EA: E7 ED
 22EC: B0 00 ; SCL low -> target drives ACK
 22EE: 78 61
 22F0: B0 08 ; release SDA
@@ -233,40 +233,40 @@
 231E: 78 61
 2320: 44 61 ; sample SDA
 2322: 22 04
-2324: E6 06 ; bit is zero
+2324: E6 07 ; bit is zero
 2326: 41
 2327: 00
 2328: 48
 2329: 81
-232A: F1 03
+232A: F1 04
 232C: 41 ; _rb_zero
 232D: 00
 232E: 48
 232F: B0 00 ; _rb_after: SCL low
 2331: 78 61
 2333: 8A
-2334: E7 E6
+2334: E7 E7
 2336: F8
-2337: F0 85 ; _st3
+2337: F0 86 ; _st3
 2339: B1 A0 ; control: write
-233B: F0 93
+233B: F0 94
 233D: B1 00 ; address high
-233F: F0 8F
+233F: F0 90
 2341: B1 00 ; address low
-2343: F0 8B
-2345: F0 86 ; repeated START
+2343: F0 8C
+2345: F0 87 ; repeated START
 2347: B1 A1 ; control: read
-2349: F0 85
-234B: F0 C9 ; B = wire byte
+2349: F0 86
+234B: F0 CA ; B = wire byte
 234D: B0 08 ; ninth clock: SDA released
 234F: 78 61 ; SCL high -> NACK
 2351: B0 00 ; SCL low
 2353: 78 61
-2355: F0 AC
+2355: F0 AD
 2357: 41
 2358: 3A FF ; guest complement
 235A: 32 A5
-235C: E6 07
+235C: E6 08
 235E: B4 15 ; readback mismatch: failure
 2360: B0 05 ; state = 5
 2362: 78 00
