@@ -11,6 +11,13 @@
  * (section 2.3.4); the stack pre-decrements on push and post-increments
  * on pop (section 2.4.3).
  *
+ * Data-page naming: manual section 2.4.2 (p. 18, Fig. 2.4.2.1) assigns EP
+ * to [HL], [BR:ll], [hhll] and the absolute forms, XP to IX and YP to IY.
+ * The community "I" page is the EP register, not a separate register; there
+ * is no `i` field. The alias table in include/minibread/profile.h records
+ * the full mapping (BR = N, EP = I, IX = X, IY = Y, CB = V, NB = U, SC = F,
+ * CC = E).
+ *
  * The D (decimal) and U (unpack) flags are the 8-bit arithmetic modes of
  * section 2.2.5. D performs BCD correction; U performs one-digit base-10
  * arithmetic on the low nibble and zeroes the high nibble. Both apply to

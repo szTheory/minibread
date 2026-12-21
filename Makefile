@@ -283,6 +283,9 @@ $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h inclu
 $(BUILD)/test_isa.o: tests/test_isa.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_isa.c -o $@
 
+$(BUILD)/test_bank.o: tests/test_bank.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_bank.c -o $@
+
 $(BUILD)/test_report.o: tests/test_report.c tests/test.h include/minibread/report.h include/minibread/machine.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_report.c -o $@
 
@@ -342,6 +345,9 @@ $(BUILD)/test_cpu: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
 $(BUILD)/test_isa: $(CORE_OBJS) $(BUILD)/test_isa.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_bank: $(CORE_OBJS) $(BUILD)/test_bank.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -389,7 +395,8 @@ test-tracer: $(BUILD)/test_tracer
 	./$(BUILD)/test_tracer
 
 test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
-           $(BUILD)/test_isa $(BUILD)/test_bus $(BUILD)/test_loader \
+           $(BUILD)/test_isa $(BUILD)/test_bank $(BUILD)/test_bus \
+           $(BUILD)/test_loader \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save
@@ -397,6 +404,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_isa
+	./$(BUILD)/test_bank
 	./$(BUILD)/test_bus
 	./$(BUILD)/test_loader
 	./$(BUILD)/test_boot
@@ -409,10 +417,12 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 
 # Fast CPU lane: the fact-table vector suite, the hand-computed CPU suite and
 # the runner first-fault assertion. It stays under five seconds.
-cpu-smoke: $(BUILD)/test_isa $(BUILD)/test_cpu $(BUILD)/test_runner
+cpu-smoke: $(BUILD)/test_isa $(BUILD)/test_cpu $(BUILD)/test_runner \
+           $(BUILD)/test_bank
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
+	./$(BUILD)/test_bank
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario
