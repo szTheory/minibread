@@ -78,11 +78,22 @@ static void latch_scroll(mb_prc *p, uint32_t addr, uint8_t value)
     mb_prc_map_limits(current_map_index(p), NULL, NULL, &max_x, &max_y);
     p->regs[addr - MB_REG_BASE] = masked;
     if (addr == MB_PRC_SCROLL_X_ADDR) {
+#ifdef MB_TEST_MUTATE_PRC_SCROLL_CLAMP
+        /* Test-only opposite: accept every masked value at write time. */
+        p->origin_x = masked;
+#else
         if ((uint32_t)masked <= (uint32_t)max_x) {
             p->origin_x = masked;
         }
-    } else if ((uint32_t)masked <= (uint32_t)max_y) {
+#endif
+    } else {
+#ifdef MB_TEST_MUTATE_PRC_SCROLL_CLAMP
         p->origin_y = masked;
+#else
+        if ((uint32_t)masked <= (uint32_t)max_y) {
+            p->origin_y = masked;
+        }
+#endif
     }
 }
 
