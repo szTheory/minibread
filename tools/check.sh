@@ -18,6 +18,13 @@ sh tests/test_private_content.sh
 # vector file and needs no private input.
 sh tools/check-spec.sh
 
+# SYN vector drift gate: regenerate the committed MBV1 baseline and its C
+# mirror from the fact table and the independent reference model, compare both
+# with the committed copies, verify the fact-table hash, and prove the
+# comparator's failing direction. Without this, a fact-table edit could leave
+# the baseline stale while every other gate still passes.
+sh tools/check-vectors.sh
+
 # SYN coverage gate: the committed vector baseline must cover every valid cell,
 # reject zero execution and reject planted missing/extra/empty files.
 sh tests/test_syn_coverage.sh

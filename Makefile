@@ -185,6 +185,11 @@ cpu-vectors: $(BUILD)/gen-vectors
 	$(BUILD)/gen-vectors tools/isa/s1c88_spec.inc \
 	    tests/vectors/s1c88_syn.vec tests/vectors/s1c88_syn.inc
 
+# Regenerate-and-compare the committed SYN baseline. tools/check.sh runs this
+# as part of the full gate so a fact-table edit cannot leave the vectors stale.
+cpu-vectors-check: $(BUILD)/gen-vectors $(BUILD)/test_isa
+	sh tools/check-vectors.sh
+
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
@@ -668,5 +673,6 @@ clean:
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
-        cpu-smoke cpu-coverage cpu-vectors cpu-mutant-check lib install \
+        cpu-smoke cpu-coverage cpu-vectors cpu-vectors-check cpu-mutant-check \
+        lib install \
         install-core uninstall dist dist-check repro-check release clean
