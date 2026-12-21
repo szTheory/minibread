@@ -76,7 +76,7 @@ fi
 # and stay in the scanned set.
 tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
     src/machine.c src/display.c src/input.c src/audio.c src/eeprom.c \
-    src/rtc.c src/timer256.c src/libretro.c
+    src/rtc.c src/timer256.c src/irq.c src/libretro.c
 sh tests/test_core_purity.sh
 
 # CPU conformance gates: the coverage manifest and the mutant matrix fail

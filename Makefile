@@ -73,7 +73,7 @@ CPPFLAGS = -Iinclude -DMB_VERSION=\"$(VERSION)\"
 # with the test-only MB_TEST_MUTATE_ADD hook.
 CORE_SOURCES = src/bus.c src/boot.c src/cart.c src/cpu.c src/machine.c \
                src/display.c src/input.c src/audio.c src/eeprom.c src/rtc.c \
-               src/timer256.c src/save.c src/report.c src/main.c
+               src/timer256.c src/irq.c src/save.c src/report.c src/main.c
 
 # Every target that links machine.o also links display.o, input.o, audio.o and
 # eeprom.o. Keeping one shared list means a new machine-linking target cannot
@@ -81,7 +81,7 @@ CORE_SOURCES = src/bus.c src/boot.c src/cart.c src/cpu.c src/machine.c \
 CORE_OBJS = $(BUILD)/bus.o $(BUILD)/boot.o $(BUILD)/cart.o $(BUILD)/cpu.o \
             $(BUILD)/machine.o $(BUILD)/display.o $(BUILD)/input.o \
             $(BUILD)/audio.o $(BUILD)/eeprom.o $(BUILD)/rtc.o \
-            $(BUILD)/timer256.o
+            $(BUILD)/timer256.o $(BUILD)/irq.o
 
 # PIC objects for the shared libretro core: the same CORE_OBJS plus the adapter
 # and the embedded synthetic BIOS. Never main.o, report.o or save.o.
@@ -112,7 +112,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
      $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
-     $(BUILD)/test_timer256
+     $(BUILD)/test_timer256 $(BUILD)/test_irq
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -131,7 +131,7 @@ $(BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.h in
 $(BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/cpu.c -o $@
 
-$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/machine.c -o $@
 
 $(BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -153,6 +153,10 @@ $(BUILD)/rtc.o: src/rtc.c include/minibread/rtc.h include/minibread/bus.h includ
 $(BUILD)/timer256.o: src/timer256.c include/minibread/timer256.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/timer256.c -o $@
 
+# irq.c is the pure PM controller: no host I/O, no allocation, no clock.
+$(BUILD)/irq.o: src/irq.c include/minibread/irq.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/irq.c -o $@
+
 # save.c owns host file I/O, so it is linked into the runner and its test but
 # is never part of CORE_OBJS or the core-purity scan. src/bios_io.c is the
 # adapter's only host-I/O module: it is linked only into the libretro artifact
@@ -160,10 +164,10 @@ $(BUILD)/timer256.o: src/timer256.c include/minibread/timer256.h include/minibre
 $(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/save.c -o $@
 
-$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/report.c -o $@
 
-$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
 # --- ISA fact table, reference model and SYN vectors ----------------------
@@ -227,7 +231,7 @@ $(PIC_BUILD)/cart.o: src/cart.c include/minibread/cart.h include/minibread/boot.
 $(PIC_BUILD)/cpu.o: src/cpu.c include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/cpu.c -o $@
 
-$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+$(PIC_BUILD)/machine.o: src/machine.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/eeprom.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/machine.c -o $@
 
 $(PIC_BUILD)/display.o: src/display.c include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
@@ -248,6 +252,9 @@ $(PIC_BUILD)/rtc.o: src/rtc.c include/minibread/rtc.h include/minibread/bus.h in
 $(PIC_BUILD)/timer256.o: src/timer256.c include/minibread/timer256.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/timer256.c -o $@
 
+$(PIC_BUILD)/irq.o: src/irq.c include/minibread/irq.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/irq.c -o $@
+
 $(PIC_BUILD)/bios_io.o: src/bios_io.c include/minibread/bios_io.h \
                         include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/bios_io.c -o $@
@@ -265,7 +272,8 @@ $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
 # struct change (for example a new mb_cpu field) must rebuild the adapter or it
 # reads the old field offsets.
 $(PIC_BUILD)/libretro.o: include/minibread/cpu.h include/minibread/bus.h \
-                          include/minibread/rtc.h include/minibread/timer256.h
+                          include/minibread/rtc.h include/minibread/timer256.h \
+                          include/minibread/irq.h
 
 $(PIC_BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c fixtures/reset_witness_bytes.c -o $@
@@ -356,6 +364,9 @@ $(BUILD)/test_rtc.o: tests/test_rtc.c tests/test.h include/minibread/rtc.h inclu
 $(BUILD)/test_timer256.o: tests/test_timer256.c tests/test.h include/minibread/timer256.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_timer256.c -o $@
 
+$(BUILD)/test_irq.o: tests/test_irq.c tests/test.h include/minibread/irq.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_irq.c -o $@
+
 $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_save.c -o $@
 
@@ -370,6 +381,7 @@ $(BUILD)/test_handoff.o: tests/test_handoff.c tests/test.h include/minibread/mac
 $(BUILD)/test_tracer.o $(BUILD)/test_reset.o $(BUILD)/test_bus.o \
 $(BUILD)/test_boot.o $(BUILD)/test_display.o $(BUILD)/test_input.o \
 $(BUILD)/test_eeprom.o $(BUILD)/test_scenario.o: include/minibread/cpu.h
+$(BUILD)/test_irq.o $(BUILD)/test_exception.o: include/minibread/irq.h
 
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
@@ -431,6 +443,9 @@ $(BUILD)/test_rtc: $(CORE_OBJS) $(BUILD)/test_rtc.o
 $(BUILD)/test_timer256: $(CORE_OBJS) $(BUILD)/test_timer256.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_irq: $(CORE_OBJS) $(BUILD)/test_irq.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -466,7 +481,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save $(BUILD)/test_fault_contract \
-           $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256
+           $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
+           $(BUILD)/test_irq
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -486,6 +502,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_handoff
 	./$(BUILD)/test_rtc
 	./$(BUILD)/test_timer256
+	./$(BUILD)/test_irq
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec
@@ -501,7 +518,7 @@ cpu-coverage: $(BUILD)/gen-vectors
 cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
            $(BUILD)/test_runner $(BUILD)/test_bank $(BUILD)/test_exception \
            $(BUILD)/test_fault_contract $(BUILD)/test_rtc \
-           $(BUILD)/test_timer256
+           $(BUILD)/test_timer256 $(BUILD)/test_irq
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
@@ -510,6 +527,7 @@ cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
 	./$(BUILD)/test_fault_contract
 	./$(BUILD)/test_rtc
 	./$(BUILD)/test_timer256
+	./$(BUILD)/test_irq
 
 # Full mutant matrix: every test-only decoder mutation must make its suite
 # fail, and the clean build must pass with no mutant flag. Slower than

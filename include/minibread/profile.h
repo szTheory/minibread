@@ -251,6 +251,39 @@
 #define MB_TIMER256_VECTOR_8HZ 0x1Au
 #define MB_TIMER256_VECTOR_32HZ 0x1Cu
 
+/*
+ * Declared PM interrupt-controller profile ($2020-$202A).
+ *
+ * Every value below is a declared profile value for the authored machine, not
+ * a hardware-verified description of any retail system. The register window,
+ * the nine priority groups, the 32 even vectors, the enable/active bit map and
+ * the SC mask rule are derived from the majority map in the cited community
+ * documentation (logicplace.com PM dev docs; pokemon-mini.net interrupt
+ * hardware). The implementation is original project code.
+ *
+ *   $2020  priority 1: LCD (7-6), PTM_B (5-4), PTM_A (3-2), PTM_C (1-0)
+ *   $2021  priority 2: clock timer (7-6), cart (5-4), keypad (3-2), unknown (1-0)
+ *   $2022  priority 3: I/O (1-0)
+ *   $2023-$2026  enable, one bit per vector
+ *   $2027-$202A  active/factor, one bit per vector; write 1 to clear
+ *
+ * Vectors 0x00/0x02/0x04 are NMI and are not selectable through the
+ * enable/factor path. Vectors 0x22/0x24 have no enable/active bit: their
+ * register bits are stored but never select. A group whose priority is zero
+ * is disabled. Selection requires priority > the current I1:I0 value and
+ * CB == NB, then the highest priority and the lowest vector number win.
+ */
+#define MB_IRQ_PRIORITY_ADDR 0x2020u
+#define MB_IRQ_ENABLE_ADDR 0x2023u
+#define MB_IRQ_ACTIVE_ADDR 0x2027u
+/* MB_IRQ_REG_SIZE: bytes in the closed $2020-$202A register window. */
+#define MB_IRQ_REG_SIZE 11u
+/* MB_IRQ_GROUP_COUNT: priority groups, one 2-bit field each. */
+#define MB_IRQ_GROUP_COUNT 9u
+/* MB_IRQ_VECTOR_COUNT: even vectors 0x00-0x3E, including NMI and reserved. */
+#define MB_IRQ_VECTOR_COUNT 32u
+#define MB_IRQ_VECTOR_LAST 0x3Eu
+
 /* Declared project save-container format (not a hardware format). */
 #define MB_SAVE_MAGIC "MBSV"
 #define MB_SAVE_VERSION 1u
