@@ -292,7 +292,7 @@ $(BUILD)/test_reset.o: tests/test_reset.c tests/test.h include/minibread/machine
 $(BUILD)/test_cpu.o: tests/test_cpu.c tests/test.h include/minibread/cpu.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_cpu.c -o $@
 
-$(BUILD)/test_isa.o: tests/test_isa.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_isa.o: tests/test_isa.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h src/isa_spec.inc | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_isa.c -o $@
 
 $(BUILD)/test_bank.o: tests/test_bank.c tests/test.h include/minibread/cpu.h include/minibread/bus.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
