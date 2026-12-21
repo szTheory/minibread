@@ -102,7 +102,7 @@ void mb_report_json(const mb_machine *m, FILE *out);
 
 /*
  * Fixed-schema refusal document for an image refused before any guest cycle.
- * It carries schema 3, "status": "refused", the fixed reason string, the
+ * It carries schema 4, "status": "refused", the fixed reason string, the
  * requested layout name and the actual requested boot mode. It emits no path,
  * filename or hash.
  */
