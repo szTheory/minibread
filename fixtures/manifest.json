@@ -7,7 +7,7 @@
 {"path": "fixtures/bios_delay_loop.bin", "sha256": "db7bf1800747b9115d46f1c9ce027d70321ca70be9f6cb1c770f5a71cbb8a191", "license": "CC0-1.0"},
 {"path": "fixtures/bios_handoff.asm", "sha256": "023d5bc56d6e2a85d1bfa47093eae0f35c18559f95c0d0abc98559981f2530b5", "license": "CC0-1.0"},
 {"path": "fixtures/bios_handoff.bin", "sha256": "85dbd9dd4ce33df704fdec6f18e0b30823f645426b748a52412dc7bc6597c40a", "license": "CC0-1.0"},
-{"path": "fixtures/bios_irq_stub.asm", "sha256": "010337533f228defdd54d6adf8a47087d4c423aa0e5b03e8fb1c10b5080bd7b2", "license": "CC0-1.0"},
+{"path": "fixtures/bios_irq_stub.asm", "sha256": "6e01634c03a9dfce8df1ec1a293dcd02b8eedb154ab7c359cd95d05d8d0c4485", "license": "CC0-1.0"},
 {"path": "fixtures/bios_irq_stub.bin", "sha256": "07cd94ef7260ff4713fdc2cc883f780a0d64ce54cb62620d9f798fe8db8582bf", "license": "CC0-1.0"},
 {"path": "fixtures/bios_reset_witness.bin", "sha256": "617aa8ef150f351b02bcff6d7eee3bbbb4c8c3128c4281a8c83cfca33940a5a4", "license": "CC0-1.0"},
 {"path": "fixtures/bios_stock_shaped.asm", "sha256": "2a90ba146cf10a16dc2092ec241332eaaa7c930a0b6c0ce798f1863ea3859f27", "license": "CC0-1.0"},

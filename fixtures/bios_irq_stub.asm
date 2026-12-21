@@ -20,7 +20,7 @@
 ; the 256 Hz timer at $2040 bit 0, clears I in SC, and waits.
 ; 
 ; The stub at 0x0200 is PUSH EP; PUSH BR; EP=0; BR=$20; read $2001;
-; test bit 5; POP BR; POP EP; JRL $2108. The handler sets IX=$BEEF
+; test bit 5; POP BR; POP EP; JRL $2138. The handler sets IX=$BEEF
 ; after restoring EP/BR; the wait loop then checks EP=$12/BR=$34 and
 ; writes a $5A pass marker (or $EE fail) to RAM $1FFF via the stack.
 ;
