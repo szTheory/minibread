@@ -1245,6 +1245,62 @@ static int test_authored_scene(void)
     return 0;
 }
 
+/*
+ * The copy gate persists the logical frame. A map render with $0A is the
+ * baseline; two renders with $00 must leave the hash unchanged even after the
+ * guest writes a new direct byte. Copy-only $08 then shows that byte. This is
+ * the unit-level proof of the rule the BIOS boot oracle depends on: the stock
+ * BIOS clears PRC_MODE at $014A and the boot screen must survive.
+ */
+static int test_copy_gate_persistence(void)
+{
+    static const uint8_t two_pixels[MB_TILE_BYTES] = {
+        0x01u, 0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+    uint32_t map_hash;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    write_tile(0x2208u, two_pixels);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Au));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&display));
+    map_hash = mb_display_frame_hash(&display);
+
+    /* Gate closed: the frame is unchanged, no matter what the guest writes. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x00u));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(map_hash, mb_display_frame_hash(&display));
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 2u, 0x01u));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(map_hash, mb_display_frame_hash(&display));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 2u, 0u));
+
+    /* Copy only: the same new direct byte now appears. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x08u));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_TRUE(map_hash != mb_display_frame_hash(&display));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -1274,6 +1330,7 @@ static int run_tests(void)
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();
+    failures += test_copy_gate_persistence();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: prc suite had %d failing case(s)\n", failures);

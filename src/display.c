@@ -281,11 +281,17 @@ void mb_display_render(mb_display *d, mb_bus *bus, const mb_prc *prc)
     /*
      * No copy stage: GDRAM keeps its previous content, so the logical
      * framebuffer must keep its previous content too instead of being cleared.
+     * Clearing here would erase the BIOS boot screen when the stock BIOS turns
+     * the PRC off at handoff.
      */
+#ifdef MB_TEST_MUTATE_PRC_COPY_GATE
+    /* Test-only opposite: ignore the bit-3 gate and always copy. */
+#else
     if ((mode & MB_PRC_MODE_LCD_ENABLE) == 0u) {
         d->frames_rendered++;
         return;
     }
+#endif
 
     /*
      * A copy runs this frame, so the logical frame is rebuilt from the
