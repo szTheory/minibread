@@ -278,8 +278,6 @@
 #define MB_IRQ_ACTIVE_ADDR 0x2027u
 /* MB_IRQ_REG_SIZE: bytes in the closed $2020-$202A register window. */
 #define MB_IRQ_REG_SIZE 11u
-/* MB_IRQ_GROUP_COUNT: priority groups, one 2-bit field each. */
-#define MB_IRQ_GROUP_COUNT 9u
 /* MB_IRQ_VECTOR_COUNT: even vectors 0x00-0x3E, including NMI and reserved. */
 #define MB_IRQ_VECTOR_COUNT 32u
 #define MB_IRQ_VECTOR_LAST 0x3Eu
