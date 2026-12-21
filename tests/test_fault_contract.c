@@ -96,7 +96,13 @@ static int test_budget_stability(void)
         TEST_ASSERT_EQ(1, m.fault.opcode_len);
         TEST_ASSERT_EQ(0x7Cu, m.fault.opcode[0]);
         TEST_ASSERT_EQ(0x01u, m.fault.code_bank);
-        TEST_ASSERT_TRUE(!m.fault.has_effective_address);
+        /* An unsupported cell is a fetch fault with a full effective address. */
+        TEST_ASSERT_TRUE(m.fault.has_address);
+        TEST_ASSERT_TRUE(m.fault.is_fetch);
+        TEST_ASSERT_TRUE(m.fault.has_effective_address);
+        TEST_ASSERT_EQ((uint32_t)(MB_CART_BASE + 3u), m.fault.address);
+        TEST_ASSERT_EQ((uint32_t)(MB_CART_BASE + 3u),
+                       m.fault.effective_address);
         TEST_ASSERT_EQ(6, m.fault.cycles);
         TEST_ASSERT_EQ(4, m.fault.step_index);
 

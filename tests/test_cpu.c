@@ -217,6 +217,10 @@ static int test_unsupported_opcode(void)
     TEST_ASSERT_EQ(1u, fault.opcode_len);
     TEST_ASSERT_EQ(0xFEu, fault.opcode[0]);
     TEST_ASSERT_EQ(0u, cost);
+    /* The undefined cell is an instruction fetch at the instruction PC. */
+    TEST_ASSERT_TRUE(fault.has_address);
+    TEST_ASSERT_TRUE(fault.is_fetch);
+    TEST_ASSERT_EQ(0x1000u, fault.address);
     return 0;
 }
 

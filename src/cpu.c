@@ -191,6 +191,14 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx)
     ctx->fault->opcode[2] = ctx->opcode[2];
     ctx->fault->opcode[3] = ctx->opcode[3];
     ctx->fault->opcode_len = ctx->opcode_len;
+    /*
+     * An undefined or unimplemented cell is still an instruction fetch at
+     * the instruction PC, so it carries the same fetch effective address as
+     * any other fetch fault (manual section 2.3.2).
+     */
+    ctx->fault->address = ctx->instr;
+    ctx->fault->has_address = true;
+    ctx->fault->is_fetch = true;
 #ifdef MB_TEST_MUTATE_FAULT_BANK
     /* Test-only mutant: omit the code bank from the fault record. */
     ctx->fault->code_bank = 0u;
