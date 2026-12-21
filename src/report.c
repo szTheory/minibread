@@ -30,6 +30,27 @@ const char *mb_report_reason_name(mb_stop_reason reason)
     return "unknown";
 }
 
+const char *mb_fault_kind_name(mb_fault_kind kind)
+{
+    switch (kind) {
+    case MB_FAULT_NONE:
+        return "none";
+    case MB_FAULT_FETCH:
+        return "fetch";
+    case MB_FAULT_DATA_READ:
+        return "data_read";
+    case MB_FAULT_DATA_WRITE:
+        return "data_write";
+    case MB_FAULT_UNSUPPORTED:
+        return "unsupported";
+    case MB_FAULT_EXCEPTION:
+        return "exception";
+    case MB_FAULT_STALL:
+        return "stall";
+    }
+    return "unknown";
+}
+
 const char *mb_report_status_name(const mb_machine *m)
 {
     if (m->fault.reason == MB_STOP_MARKER_REACHED) {
@@ -77,6 +98,8 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "unmodeled_reads: %" PRIu64 "\n", m->unmodeled_reads);
     fprintf(out, "pc: 0x%04X\n", (unsigned)f->instr_pc);
     fprintf(out, "cycles: %" PRIu64 "\n", f->cycles);
+    fprintf(out, "fault_kind: %s\n", mb_fault_kind_name(f->kind));
+    fprintf(out, "step_index: %" PRIu64 "\n", f->step_index);
     fprintf(out, "frames: %u\n", (unsigned)m->frame_index);
     fprintf(out, "display: lit_pixels=%lu width=%u height=%u\n",
             (unsigned long)mb_display_lit_pixels(&m->display),
@@ -179,6 +202,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "  \"instr_pc\": %u,\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"instr_pc_hex\": \"0x%04X\",\n", (unsigned)f->instr_pc);
     fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);
+    fprintf(out, "  \"fault_kind\": \"%s\",\n", mb_fault_kind_name(f->kind));
+    fprintf(out, "  \"step_index\": %" PRIu64 ",\n", f->step_index);
     fprintf(out, "  \"frames\": %u,\n", (unsigned)m->frame_index);
     fprintf(out,
             "  \"display\": {\"lit_pixels\": %lu, \"width\": %u, "

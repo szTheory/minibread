@@ -220,6 +220,9 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(strstr(json, "\"cart\": {\"writes\":") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "write_policy") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "unmodeled_reads") != NULL);
+    /* Schema 3: the fault kind and step index are fixed fields. */
+    TEST_ASSERT_TRUE(find_key(json, "fault_kind") != NULL);
+    TEST_ASSERT_TRUE(find_key(json, "step_index") != NULL);
     /* The eeprom object is always present; writes and reads are numbers. */
     TEST_ASSERT_TRUE(find_key(json, "eeprom") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "writes") != NULL);
@@ -275,6 +278,7 @@ static int assert_stopped(const char *json, int have_min_cycles,
                           long long min_cycles)
 {
     char reason[64];
+    char kind[32];
     long long cycles = -1;
 
     if (assert_common(json, "stopped") != 0) {
@@ -282,6 +286,8 @@ static int assert_stopped(const char *json, int have_min_cycles,
     }
     TEST_ASSERT_EQ(0, json_string(json, "reason", reason, sizeof(reason)));
     TEST_ASSERT_TRUE(strcmp(reason, "cycle_budget_exhausted") == 0);
+    TEST_ASSERT_EQ(0, json_string(json, "fault_kind", kind, sizeof(kind)));
+    TEST_ASSERT_TRUE(strcmp(kind, "none") == 0);
     TEST_ASSERT_TRUE(find_key(json, "effective_address") == NULL);
     TEST_ASSERT_EQ(0, json_int(json, "cycles", &cycles));
     if (have_min_cycles) {
@@ -520,8 +526,10 @@ static int constructed_unsupported(void)
 
     memset(&m, 0, sizeof(m));
     m.fault.reason = MB_STOP_UNSUPPORTED_OPCODE;
+    m.fault.kind = MB_FAULT_UNSUPPORTED;
     m.fault.instr_pc = 0x1000u;
     m.fault.cycles = 7u;
+    m.fault.step_index = 3u;
     m.fault.opcode[0] = 0xFEu;
     m.fault.opcode_len = 1u;
     m.fault.regs.a = 0x11u;
@@ -541,6 +549,8 @@ static int constructed_unsupported(void)
     }
     TEST_ASSERT_TRUE(strstr(json, "\"opcode_hex\": \"0xFE\"") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "address") == NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_kind\": \"unsupported\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"step_index\": 3") != NULL);
     return 0;
 }
 
@@ -552,6 +562,7 @@ static int constructed_illegal(void)
 
     memset(&m, 0, sizeof(m));
     m.fault.reason = MB_STOP_ILLEGAL_ACCESS;
+    m.fault.kind = MB_FAULT_DATA_WRITE;
     m.fault.instr_pc = 0x5000u;
     m.fault.cycles = 3u;
     m.fault.address = 0x5000u;
@@ -734,6 +745,55 @@ static int constructed_bios_identity(void)
     return 0;
 }
 
+/*
+ * The fault kind names are a fixed closed set, and a pass document (no real
+ * fault) reports "none" with the retired step count.
+ */
+static int constructed_fault_kinds(void)
+{
+    static const struct {
+        mb_fault_kind kind;
+        const char *name;
+    } kinds[] = {
+        { MB_FAULT_NONE, "none" },
+        { MB_FAULT_FETCH, "fetch" },
+        { MB_FAULT_DATA_READ, "data_read" },
+        { MB_FAULT_DATA_WRITE, "data_write" },
+        { MB_FAULT_UNSUPPORTED, "unsupported" },
+        { MB_FAULT_EXCEPTION, "exception" },
+        { MB_FAULT_STALL, "stall" }
+    };
+    size_t i;
+
+    for (i = 0u; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        TEST_ASSERT_TRUE(strcmp(mb_fault_kind_name(kinds[i].kind),
+                                kinds[i].name) == 0);
+    }
+
+    {
+        mb_machine m;
+        FILE *file;
+        char json[4096];
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+        m.fault.step_index = 1234u;
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read non-fault document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"fault_kind\": \"none\"") != NULL);
+        TEST_ASSERT_TRUE(strstr(json, "\"step_index\": 1234") != NULL);
+    }
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -781,6 +841,7 @@ int main(int argc, char **argv)
         failures += constructed_layout();
         failures += constructed_boot_modes();
         failures += constructed_bios_identity();
+        failures += constructed_fault_kinds();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;

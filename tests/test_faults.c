@@ -114,6 +114,7 @@ static int test_unsupported_opcode(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, reason);
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
+    TEST_ASSERT_EQ(MB_FAULT_UNSUPPORTED, m.fault.kind);
     TEST_ASSERT_EQ(0x21D0, m.fault.instr_pc);
     TEST_ASSERT_EQ(1, m.fault.opcode_len);
     TEST_ASSERT_EQ(0x7C, m.fault.opcode[0]);
@@ -136,6 +137,7 @@ static int test_illegal_access(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, reason);
     TEST_ASSERT_EQ(MB_STOP_ILLEGAL_ACCESS, m.fault.reason);
+    TEST_ASSERT_EQ(MB_FAULT_DATA_WRITE, m.fault.kind);
     TEST_ASSERT_TRUE(m.fault.has_address);
     TEST_ASSERT_EQ(0x2200, m.fault.address);
     TEST_ASSERT_EQ(0x21D4, m.fault.instr_pc);

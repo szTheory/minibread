@@ -41,6 +41,13 @@
  * "size_ok", "vector_ok", "nintendo_ok") read from the stored detail struct,
  * and the extended first-fault context: "code_bank", "effective_address",
  * "effective_address_hex" and up to four opcode bytes.
+ *
+ * Schema 3 also carries "fault_kind" and "step_index" as fixed fields next to
+ * the fault context. fault_kind is a closed string ("none", "fetch",
+ * "data_read", "data_write", "unsupported", "exception", "stall") and is
+ * "none" for a non-fault stop; step_index is the number of instructions
+ * retired before the stop. The two fields are additive and do not change an
+ * existing field's meaning.
  */
 #define MB_JSON_SCHEMA_VERSION 3
 
@@ -51,6 +58,9 @@
 
 /* Fixed string for a stop reason; never NULL. */
 const char *mb_report_reason_name(mb_stop_reason reason);
+
+/* Fixed string for a fault kind; never NULL. A closed set. */
+const char *mb_fault_kind_name(mb_fault_kind kind);
 
 /*
  * The single authority for pass/check-failure/fault classification. A

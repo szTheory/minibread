@@ -479,9 +479,11 @@ static int test_stock_first_fault(void)
     (void)mb_machine_run(&m);
 
     TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, m.fault.reason);
+    TEST_ASSERT_EQ(MB_FAULT_UNSUPPORTED, m.fault.kind);
     TEST_ASSERT_EQ(MB_BIOS_RESET_WORD, m.fault.instr_pc);
     TEST_ASSERT_EQ(0xFE, m.fault.opcode[0]);
     TEST_ASSERT_EQ(m.fault.regs.cb, m.fault.code_bank);
+    TEST_ASSERT_TRUE(m.fault.step_index > 0u);
     TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "fault") == 0);
 
     file = tmpfile();
@@ -497,6 +499,8 @@ static int test_stock_first_fault(void)
     TEST_ASSERT_TRUE(strstr(json, "\"boot_mode\": \"stock\"") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"result\": \"stock\"") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"status\": \"fault\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_kind\": \"unsupported\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"step_index\":") != NULL);
     return 0;
 }
 
@@ -603,6 +607,8 @@ static int test_stock_budget_loop(void)
     mb_bios_identity_detail detail;
     size_t bios_len = 0u;
     size_t cart_len = 0u;
+    FILE *file;
+    char json[4096];
 
     if (load_file(MB_BUDGET_BIOS_FIXTURE, bios, sizeof(bios), &bios_len) != 0) {
         return 1;
@@ -630,6 +636,19 @@ static int test_stock_budget_loop(void)
     TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "stopped") == 0);
     TEST_ASSERT_EQ(MB_FAULT_NONE, m.fault.kind);
     TEST_ASSERT_TRUE(!m.fault.has_effective_address);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read budget document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"status\": \"stopped\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_kind\": \"none\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"effective_address\"") == NULL);
     return 0;
 }
 

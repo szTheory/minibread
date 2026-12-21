@@ -240,6 +240,12 @@ $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
                          | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) -fPIC -c src/libretro.c -o $@
 
+# The adapter embeds mb_machine, whose layout depends on the mb_cpu and mb_bus
+# structs. make does not parse #includes, so list them explicitly: a core
+# struct change (for example a new mb_cpu field) must rebuild the adapter or it
+# reads the old field offsets.
+$(PIC_BUILD)/libretro.o: include/minibread/cpu.h include/minibread/bus.h
+
 $(PIC_BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c fixtures/reset_witness_bytes.c -o $@
 
