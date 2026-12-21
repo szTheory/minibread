@@ -13,12 +13,14 @@
 ; community documentation; they are not a hardware-verified claim.
 ;
 ; The scene polls the PRC_RATE high nibble at $2081 and advances one scene
-; on each change. Frame 0 renders S2; frames 1-14 render S3, S6, S7, S8,
-; S9, S4, S5, S16, S10, S11, S12, S13, S14 and S15 in order. The visible
+; on each change. Frame 0 renders S0; frames 1-16 render S1, S2, S3, S6, S7,
+; S8, S9, S4, S5, S16, S10, S11, S12, S13, S14 and S15 in order. The visible
 ; results are documented in the scene comments below;
 ; tests/test_prc_probe.c asserts the per-frame CRC32 and the targeted
 ; pixels. Never update an expected hash without a second signal.
 ;
+;   S0  PRC_MODE 0 with a marker at $1000: copy gate closed, blank frame
+;   S1  PRC_MODE $08 (copy only): the marker appears at (0,0)
 ;   S2  mode 0, entry 0 = tile 1: two lit pixels at (0,0) and (1,0)
 ;   S3  mode 0 inverted: 6142 lit pixels
 ;   S6  mode 1 16x12, X scroll 8: tile 3's 2x2 block at (0,0)..(1,1)
@@ -60,8 +62,9 @@
 21AC: 00 ; zero fill to 0x21FF (84 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 
-; --- Scene code: 0x2200-0x2487 ---
+; --- Scene code: 0x2200-0x24A9 ---
 
+; _init at 0x2200: common bases, the S0 marker and scene 0.
 2200: B4 20 ; LD BR,#0x20 (register page)
 2202: B0 00 ; LD A,#0x00
 2204: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
@@ -75,15 +78,17 @@
 2214: 78 88 ; [0x2088] = 0x26 (PRC_SPR mid -> 0x2600)
 2216: B0 00 ; LD A,#0x00
 2218: 78 89 ; [0x2089] = 0x00 (PRC_SPR high)
-221A: B4 13 ; LD BR,#0x13 (map page)
-221C: B0 01 ; LD A,#0x01 (tile 1)
-221E: 78 60 ; [0x1360] = 1 (S2: map row 0, col 0)
+221A: B4 10 ; LD BR,#0x10 (frame buffer page)
+221C: B0 01 ; LD A,#0x01 (marker byte)
+221E: 78 00 ; [0x1000] = 1 (S0 marker)
 2220: B4 20 ; LD BR,#0x20 (register page)
-2222: B0 0A ; LD A,#0x0A (LCD | map, mode 0)
-2224: 78 80 ; [0x2080] = 0x0A (S2)
+2222: B0 00 ; LD A,#0x00
+2224: 78 80 ; [0x2080] = 0x00 (S0: copy gate closed)
 2226: B0 00 ; LD A,#0x00 (initial PRC_RATE high nibble)
 2228: 58 ; LD H,A (last frame counter)
 2229: B2 00 ; LD L,#0x00 (scene index)
+
+; _poll at 0x222B: wait for a PRC_RATE high-nibble change.
 222B: B4 20 ; LD BR,#0x20 (register page)
 222D: 44 81 ; LD A,[0x2081] (PRC_RATE)
 222F: 22 F0 ; AND A,#0xF0 (high nibble)
@@ -94,288 +99,323 @@
 2236: 42 ; LD A,L (scene index)
 2237: 80 ; INC A
 2238: 50 ; LD L,A
+
+; Dispatch at 0x2239: increment the scene index, then branch.
 2239: 32 01 ; CP A,#1
-223B: EE 45 00 ; JRL Z,_s3
+223B: EE 4F 00 ; JRL Z,_s1
 223E: 32 02 ; CP A,#2
-2240: EE 49 00 ; JRL Z,_s6
+2240: EE 53 00 ; JRL Z,_s2
 2243: 32 03 ; CP A,#3
-2245: EE 5B 00 ; JRL Z,_s7
+2245: EE 5D 00 ; JRL Z,_s3
 2248: 32 04 ; CP A,#4
-224A: EE 71 00 ; JRL Z,_s8
+224A: EE 61 00 ; JRL Z,_s6
 224D: 32 05 ; CP A,#5
-224F: EE 87 00 ; JRL Z,_s9
+224F: EE 73 00 ; JRL Z,_s7
 2252: 32 06 ; CP A,#6
-2254: EE A3 00 ; JRL Z,_s4
+2254: EE 89 00 ; JRL Z,_s8
 2257: 32 07 ; CP A,#7
-2259: EE C5 00 ; JRL Z,_s5
+2259: EE 9F 00 ; JRL Z,_s9
 225C: 32 08 ; CP A,#8
-225E: EE EF 00 ; JRL Z,_s16
+225E: EE BB 00 ; JRL Z,_s4
 2261: 32 09 ; CP A,#9
-2263: EE 21 01 ; JRL Z,_s10
+2263: EE DD 00 ; JRL Z,_s5
 2266: 32 0A ; CP A,#10
-2268: EE 47 01 ; JRL Z,_s11
+2268: EE 07 01 ; JRL Z,_s16
 226B: 32 0B ; CP A,#11
-226D: EE 6D 01 ; JRL Z,_s12
+226D: EE 39 01 ; JRL Z,_s10
 2270: 32 0C ; CP A,#12
-2272: EE 93 01 ; JRL Z,_s13
+2272: EE 5F 01 ; JRL Z,_s11
 2275: 32 0D ; CP A,#13
-2277: EE B9 01 ; JRL Z,_s14
+2277: EE 85 01 ; JRL Z,_s12
 227A: 32 0E ; CP A,#14
-227C: EE DF 01 ; JRL Z,_s15
-227F: F3 AA FF ; JRL _poll (no scene left)
-2282: B4 20 ; LD BR,#0x20 (register page)
-2284: B0 0B ; LD A,#0x0B (LCD | map | invert, mode 0)
-2286: 78 80 ; [0x2080] = 0x0B (S3: same map inverted)
-2288: F3 A1 FF ; JRL _poll
-228B: B4 13 ; LD BR,#0x13 (map page)
-228D: B0 03 ; LD A,#0x03 (tile 3)
-228F: 78 61 ; [0x1361] = 3 (mode 1 row 0, col 1)
-2291: B4 20 ; LD BR,#0x20 (register page)
-2293: B0 1A ; LD A,#0x1A (LCD | map, mode 1 16x12)
-2295: 78 80 ; [0x2080] = 0x1A (S6)
-2297: B0 00 ; LD A,#0x00
-2299: 78 85 ; [0x2085] = 0 (Y scroll)
-229B: B0 08 ; LD A,#0x08
-229D: 78 86 ; [0x2086] = 8 (X scroll, max 32)
-229F: F3 8A FF ; JRL _poll
-22A2: B4 13 ; LD BR,#0x13 (map page)
-22A4: B0 04 ; LD A,#0x04 (tile 4)
-22A6: 78 6C ; [0x136C] = 4 (mode 2 row 0, col 12)
-22A8: B0 05 ; LD A,#0x05 (tile 5)
-22AA: 78 77 ; [0x1377] = 5 (mode 2 row 0, col 23)
-22AC: B4 20 ; LD BR,#0x20 (register page)
-22AE: B0 2A ; LD A,#0x2A (LCD | map, mode 2 24x8)
-22B0: 78 80 ; [0x2080] = 0x2A (S7)
-22B2: B0 00 ; LD A,#0x00
-22B4: 78 85 ; [0x2085] = 0 (Y scroll, max 0)
-22B6: B0 60 ; LD A,#0x60
-22B8: 78 86 ; [0x2086] = 96 (X scroll, max 96)
-22BA: F3 6F FF ; JRL _poll
-22BD: B4 14 ; LD BR,#0x14 (map page for row 8)
-22BF: B0 04 ; LD A,#0x04 (tile 4)
-22C1: 78 2C ; [0x142C] = 4 (mode 3 row 8, col 12)
-22C3: B0 05 ; LD A,#0x05 (tile 5)
-22C5: 78 DF ; [0x14DF] = 5 (mode 3 row 15, col 23)
-22C7: B4 20 ; LD BR,#0x20 (register page)
-22C9: B0 3A ; LD A,#0x3A (LCD | map, mode 3 24x16)
-22CB: 78 80 ; [0x2080] = 0x3A (S8)
-22CD: B0 60 ; LD A,#0x60
-22CF: 78 86 ; [0x2086] = 96 (X scroll, max 96)
-22D1: B0 40 ; LD A,#0x40
-22D3: 78 85 ; [0x2085] = 64 (Y scroll, max 64)
-22D5: F3 54 FF ; JRL _poll
-22D8: B4 13 ; LD BR,#0x13 (map page)
-22DA: B0 00 ; LD A,#0x00
-22DC: 78 6C ; [0x136C] = 0 (clear S7 mode-1 col 12)
-22DE: 78 77 ; [0x1377] = 0 (clear S7 mode-1 row 1 col 7)
-22E0: B0 03 ; LD A,#0x03 (tile 3, the S6 baseline)
-22E2: 78 61 ; [0x1361] = 3 (mode 1 row 0, col 1)
-22E4: B4 20 ; LD BR,#0x20 (register page)
-22E6: B0 1A ; LD A,#0x1A (LCD | map, mode 1 16x12)
-22E8: 78 80 ; [0x2080] = 0x1A (S9)
-22EA: B0 00 ; LD A,#0x00
-22EC: 78 85 ; [0x2085] = 0 (restore Y scroll)
-22EE: B0 08 ; LD A,#0x08
-22F0: 78 86 ; [0x2086] = 8 (restore the S6 X origin)
-22F2: B0 C8 ; LD A,#0xC8
-22F4: 78 86 ; [0x2086] = 200 -> masked 72 > max 32, rejected
-22F6: F3 33 FF ; JRL _poll
-22F9: B4 20 ; LD BR,#0x20 (register page)
-22FB: B0 00 ; LD A,#0x00
-22FD: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-22FF: B0 28 ; LD A,#0x28
-2301: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-2303: B0 00 ; LD A,#0x00
-2305: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-2307: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-2309: 78 80 ; [0x2080] = 0x0E (S4: sprite only)
-230B: B4 13 ; LD BR,#0x13 (OAM page)
-230D: B0 10 ; LD A,#16
-230F: 78 00 ; [0x1300] = 16 (sprite 0 X)
-2311: B0 10 ; LD A,#16
-2313: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-2315: B0 00 ; LD A,#0
-2317: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-2319: B0 08 ; LD A,#0x08
-231B: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
-231D: F3 0C FF ; JRL _poll
-2320: B4 13 ; LD BR,#0x13 (map page)
-2322: B0 01 ; LD A,#0x01 (tile 1)
-2324: 78 60 ; [0x1360] = 1 (S5 map row 0, col 0)
-2326: B0 00 ; LD A,#0x00
-2328: 78 61 ; [0x1361] = 0 (clear S6's entry 1)
-232A: B4 20 ; LD BR,#0x20 (register page)
-232C: B0 00 ; LD A,#0x00
-232E: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-2330: B0 27 ; LD A,#0x27
-2332: 78 83 ; [0x2083] = 0x27 (PRC_MAP mid -> 0x2700)
-2334: B0 00 ; LD A,#0x00
-2336: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-2338: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-233A: 78 80 ; [0x2080] = 0x0E (S5: map plus sprite)
-233C: B4 13 ; LD BR,#0x13 (OAM page)
-233E: B0 10 ; LD A,#16
-2340: 78 00 ; [0x1300] = 16 (sprite 0 X)
-2342: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-2344: B0 01 ; LD A,#1
-2346: 78 02 ; [0x1302] = 1 (sprite 0 tile)
-2348: B0 08 ; LD A,#0x08
-234A: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
-234C: F3 DD FE ; JRL _poll
-234F: B4 20 ; LD BR,#0x20 (register page)
-2351: B0 00 ; LD A,#0x00
-2353: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-2355: B0 28 ; LD A,#0x28
-2357: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-2359: B0 00 ; LD A,#0x00
-235B: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-235D: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-235F: 78 80 ; [0x2080] = 0x0E (S16: sprite 0 wins)
-2361: B4 13 ; LD BR,#0x13 (OAM page)
-2363: B0 10 ; LD A,#16
-2365: 78 00 ; [0x1300] = 16 (sprite 0 X)
-2367: B0 10 ; LD A,#16
-2369: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-236B: B0 00 ; LD A,#0
-236D: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-236F: B0 08 ; LD A,#0x08
-2371: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
-2373: B0 10 ; LD A,#16
-2375: 78 04 ; [0x1304] = 16 (sprite 1 X)
-2377: B0 10 ; LD A,#16
-2379: 78 05 ; [0x1305] = 16 (sprite 1 Y)
-237B: B0 01 ; LD A,#1
-237D: 78 06 ; [0x1306] = 1 (sprite 1 tile)
-237F: B0 08 ; LD A,#0x08
-2381: 78 07 ; [0x1307] = 0x08 (sprite 1 flags)
-2383: F3 A6 FE ; JRL _poll
-2386: B4 20 ; LD BR,#0x20 (register page)
-2388: B0 00 ; LD A,#0x00
-238A: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-238C: B0 28 ; LD A,#0x28
-238E: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-2390: B0 00 ; LD A,#0x00
-2392: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-2394: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-2396: 78 80 ; [0x2080] = 0x0E (S10: H-flip)
-2398: B4 13 ; LD BR,#0x13 (OAM page)
-239A: B0 10 ; LD A,#16
-239C: 78 00 ; [0x1300] = 16 (sprite 0 X)
-239E: B0 10 ; LD A,#16
-23A0: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-23A2: B0 00 ; LD A,#0
-23A4: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-23A6: B0 09 ; LD A,#0x09
-23A8: 78 03 ; [0x1303] = 0x09 (sprite 0 flags)
+227C: EE AB 01 ; JRL Z,_s13
+227F: 32 0F ; CP A,#15
+2281: EE D1 01 ; JRL Z,_s14
+2284: 32 10 ; CP A,#16
+2286: EE F7 01 ; JRL Z,_s15
+2289: F3 A0 FF ; JRL _poll (no scene left)
+
+; Scene blocks.
+228C: B4 20 ; LD BR,#0x20 (register page)
+228E: B0 08 ; LD A,#0x08 (copy only)
+2290: 78 80 ; [0x2080] = 0x08 (S1: copy only)
+2292: F3 97 FF ; JRL _poll
+
+2295: B4 13 ; LD BR,#0x13 (map page)
+2297: B0 01 ; LD A,#0x01 (tile 1)
+2299: 78 60 ; [0x1360] = 1 (S2: map row 0, col 0)
+229B: B4 20 ; LD BR,#0x20 (register page)
+229D: B0 0A ; LD A,#0x0A (LCD | map, mode 0)
+229F: 78 80 ; [0x2080] = 0x0A (S2)
+22A1: F3 88 FF ; JRL _poll
+
+22A4: B4 20 ; LD BR,#0x20 (register page)
+22A6: B0 0B ; LD A,#0x0B (LCD | map | invert, mode 0)
+22A8: 78 80 ; [0x2080] = 0x0B (S3: same map inverted)
+22AA: F3 7F FF ; JRL _poll
+
+22AD: B4 13 ; LD BR,#0x13 (map page)
+22AF: B0 03 ; LD A,#0x03 (tile 3)
+22B1: 78 61 ; [0x1361] = 3 (mode 1 row 0, col 1)
+22B3: B4 20 ; LD BR,#0x20 (register page)
+22B5: B0 1A ; LD A,#0x1A (LCD | map, mode 1 16x12)
+22B7: 78 80 ; [0x2080] = 0x1A (S6)
+22B9: B0 00 ; LD A,#0x00
+22BB: 78 85 ; [0x2085] = 0 (Y scroll)
+22BD: B0 08 ; LD A,#0x08
+22BF: 78 86 ; [0x2086] = 8 (X scroll, max 32)
+22C1: F3 68 FF ; JRL _poll
+
+22C4: B4 13 ; LD BR,#0x13 (map page)
+22C6: B0 04 ; LD A,#0x04 (tile 4)
+22C8: 78 6C ; [0x136C] = 4 (mode 2 row 0, col 12)
+22CA: B0 05 ; LD A,#0x05 (tile 5)
+22CC: 78 77 ; [0x1377] = 5 (mode 2 row 0, col 23)
+22CE: B4 20 ; LD BR,#0x20 (register page)
+22D0: B0 2A ; LD A,#0x2A (LCD | map, mode 2 24x8)
+22D2: 78 80 ; [0x2080] = 0x2A (S7)
+22D4: B0 00 ; LD A,#0x00
+22D6: 78 85 ; [0x2085] = 0 (Y scroll, max 0)
+22D8: B0 60 ; LD A,#0x60
+22DA: 78 86 ; [0x2086] = 96 (X scroll, max 96)
+22DC: F3 4D FF ; JRL _poll
+
+22DF: B4 14 ; LD BR,#0x14 (map page for row 8)
+22E1: B0 04 ; LD A,#0x04 (tile 4)
+22E3: 78 2C ; [0x142C] = 4 (mode 3 row 8, col 12)
+22E5: B0 05 ; LD A,#0x05 (tile 5)
+22E7: 78 DF ; [0x14DF] = 5 (mode 3 row 15, col 23)
+22E9: B4 20 ; LD BR,#0x20 (register page)
+22EB: B0 3A ; LD A,#0x3A (LCD | map, mode 3 24x16)
+22ED: 78 80 ; [0x2080] = 0x3A (S8)
+22EF: B0 60 ; LD A,#0x60
+22F1: 78 86 ; [0x2086] = 96 (X scroll, max 96)
+22F3: B0 40 ; LD A,#0x40
+22F5: 78 85 ; [0x2085] = 64 (Y scroll, max 64)
+22F7: F3 32 FF ; JRL _poll
+
+22FA: B4 13 ; LD BR,#0x13 (map page)
+22FC: B0 00 ; LD A,#0x00
+22FE: 78 6C ; [0x136C] = 0 (clear S7 mode-1 col 12)
+2300: 78 77 ; [0x1377] = 0 (clear S7 mode-1 row 1 col 7)
+2302: B0 03 ; LD A,#0x03 (tile 3, the S6 baseline)
+2304: 78 61 ; [0x1361] = 3 (mode 1 row 0, col 1)
+2306: B4 20 ; LD BR,#0x20 (register page)
+2308: B0 1A ; LD A,#0x1A (LCD | map, mode 1 16x12)
+230A: 78 80 ; [0x2080] = 0x1A (S9)
+230C: B0 00 ; LD A,#0x00
+230E: 78 85 ; [0x2085] = 0 (restore Y scroll)
+2310: B0 08 ; LD A,#0x08
+2312: 78 86 ; [0x2086] = 8 (restore the S6 X origin)
+2314: B0 C8 ; LD A,#0xC8
+2316: 78 86 ; [0x2086] = 200 -> masked 72 > max 32, rejected
+2318: F3 11 FF ; JRL _poll
+
+231B: B4 20 ; LD BR,#0x20 (register page)
+231D: B0 00 ; LD A,#0x00
+231F: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+2321: B0 28 ; LD A,#0x28
+2323: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+2325: B0 00 ; LD A,#0x00
+2327: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+2329: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+232B: 78 80 ; [0x2080] = 0x0E (S4: sprite only)
+232D: B4 13 ; LD BR,#0x13 (OAM page)
+232F: B0 10 ; LD A,#16
+2331: 78 00 ; [0x1300] = 16 (sprite 0 X)
+2333: B0 10 ; LD A,#16
+2335: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+2337: B0 00 ; LD A,#0
+2339: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+233B: B0 08 ; LD A,#0x08
+233D: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+233F: F3 EA FE ; JRL _poll
+
+2342: B4 13 ; LD BR,#0x13 (map page)
+2344: B0 01 ; LD A,#0x01 (tile 1)
+2346: 78 60 ; [0x1360] = 1 (S5 map row 0, col 0)
+2348: B0 00 ; LD A,#0x00
+234A: 78 61 ; [0x1361] = 0 (clear S6's entry 1)
+234C: B4 20 ; LD BR,#0x20 (register page)
+234E: B0 00 ; LD A,#0x00
+2350: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+2352: B0 27 ; LD A,#0x27
+2354: 78 83 ; [0x2083] = 0x27 (PRC_MAP mid -> 0x2700)
+2356: B0 00 ; LD A,#0x00
+2358: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+235A: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+235C: 78 80 ; [0x2080] = 0x0E (S5: map plus sprite)
+235E: B4 13 ; LD BR,#0x13 (OAM page)
+2360: B0 10 ; LD A,#16
+2362: 78 00 ; [0x1300] = 16 (sprite 0 X)
+2364: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+2366: B0 01 ; LD A,#1
+2368: 78 02 ; [0x1302] = 1 (sprite 0 tile)
+236A: B0 08 ; LD A,#0x08
+236C: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+236E: F3 BB FE ; JRL _poll
+
+2371: B4 20 ; LD BR,#0x20 (register page)
+2373: B0 00 ; LD A,#0x00
+2375: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+2377: B0 28 ; LD A,#0x28
+2379: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+237B: B0 00 ; LD A,#0x00
+237D: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+237F: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+2381: 78 80 ; [0x2080] = 0x0E (S16: sprite 0 wins)
+2383: B4 13 ; LD BR,#0x13 (OAM page)
+2385: B0 10 ; LD A,#16
+2387: 78 00 ; [0x1300] = 16 (sprite 0 X)
+2389: B0 10 ; LD A,#16
+238B: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+238D: B0 00 ; LD A,#0
+238F: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+2391: B0 08 ; LD A,#0x08
+2393: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+2395: B0 10 ; LD A,#16
+2397: 78 04 ; [0x1304] = 16 (sprite 1 X)
+2399: B0 10 ; LD A,#16
+239B: 78 05 ; [0x1305] = 16 (sprite 1 Y)
+239D: B0 01 ; LD A,#1
+239F: 78 06 ; [0x1306] = 1 (sprite 1 tile)
+23A1: B0 08 ; LD A,#0x08
+23A3: 78 07 ; [0x1307] = 0x08 (sprite 1 flags)
+23A5: F3 84 FE ; JRL _poll
+
+23A8: B4 20 ; LD BR,#0x20 (register page)
 23AA: B0 00 ; LD A,#0x00
-23AC: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-23AE: F3 7B FE ; JRL _poll
-23B1: B4 20 ; LD BR,#0x20 (register page)
-23B3: B0 00 ; LD A,#0x00
-23B5: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-23B7: B0 28 ; LD A,#0x28
-23B9: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-23BB: B0 00 ; LD A,#0x00
-23BD: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-23BF: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-23C1: 78 80 ; [0x2080] = 0x0E (S11: V-flip)
-23C3: B4 13 ; LD BR,#0x13 (OAM page)
-23C5: B0 10 ; LD A,#16
-23C7: 78 00 ; [0x1300] = 16 (sprite 0 X)
-23C9: B0 10 ; LD A,#16
-23CB: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-23CD: B0 00 ; LD A,#0
-23CF: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-23D1: B0 0A ; LD A,#0x0A
-23D3: 78 03 ; [0x1303] = 0x0A (sprite 0 flags)
+23AC: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+23AE: B0 28 ; LD A,#0x28
+23B0: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+23B2: B0 00 ; LD A,#0x00
+23B4: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+23B6: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+23B8: 78 80 ; [0x2080] = 0x0E (S10: H-flip)
+23BA: B4 13 ; LD BR,#0x13 (OAM page)
+23BC: B0 10 ; LD A,#16
+23BE: 78 00 ; [0x1300] = 16 (sprite 0 X)
+23C0: B0 10 ; LD A,#16
+23C2: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+23C4: B0 00 ; LD A,#0
+23C6: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+23C8: B0 09 ; LD A,#0x09
+23CA: 78 03 ; [0x1303] = 0x09 (sprite 0 flags)
+23CC: B0 00 ; LD A,#0x00
+23CE: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+23D0: F3 59 FE ; JRL _poll
+
+23D3: B4 20 ; LD BR,#0x20 (register page)
 23D5: B0 00 ; LD A,#0x00
-23D7: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-23D9: F3 50 FE ; JRL _poll
-23DC: B4 20 ; LD BR,#0x20 (register page)
-23DE: B0 00 ; LD A,#0x00
-23E0: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-23E2: B0 28 ; LD A,#0x28
-23E4: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-23E6: B0 00 ; LD A,#0x00
-23E8: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-23EA: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-23EC: 78 80 ; [0x2080] = 0x0E (S12: invert)
-23EE: B4 13 ; LD BR,#0x13 (OAM page)
-23F0: B0 10 ; LD A,#16
-23F2: 78 00 ; [0x1300] = 16 (sprite 0 X)
-23F4: B0 10 ; LD A,#16
-23F6: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-23F8: B0 00 ; LD A,#0
-23FA: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-23FC: B0 0C ; LD A,#0x0C
-23FE: 78 03 ; [0x1303] = 0x0C (sprite 0 flags)
+23D7: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+23D9: B0 28 ; LD A,#0x28
+23DB: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+23DD: B0 00 ; LD A,#0x00
+23DF: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+23E1: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+23E3: 78 80 ; [0x2080] = 0x0E (S11: V-flip)
+23E5: B4 13 ; LD BR,#0x13 (OAM page)
+23E7: B0 10 ; LD A,#16
+23E9: 78 00 ; [0x1300] = 16 (sprite 0 X)
+23EB: B0 10 ; LD A,#16
+23ED: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+23EF: B0 00 ; LD A,#0
+23F1: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+23F3: B0 0A ; LD A,#0x0A
+23F5: 78 03 ; [0x1303] = 0x0A (sprite 0 flags)
+23F7: B0 00 ; LD A,#0x00
+23F9: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+23FB: F3 2E FE ; JRL _poll
+
+23FE: B4 20 ; LD BR,#0x20 (register page)
 2400: B0 00 ; LD A,#0x00
-2402: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-2404: F3 25 FE ; JRL _poll
-2407: B4 20 ; LD BR,#0x20 (register page)
-2409: B0 00 ; LD A,#0x00
-240B: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-240D: B0 28 ; LD A,#0x28
-240F: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-2411: B0 00 ; LD A,#0x00
-2413: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-2415: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-2417: 78 80 ; [0x2080] = 0x0E (S13: bit 6 only, no sprite)
-2419: B4 13 ; LD BR,#0x13 (OAM page)
-241B: B0 10 ; LD A,#16
-241D: 78 00 ; [0x1300] = 16 (sprite 0 X)
-241F: B0 10 ; LD A,#16
-2421: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-2423: B0 00 ; LD A,#0
-2425: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-2427: B0 40 ; LD A,#0x40
-2429: 78 03 ; [0x1303] = 0x40 (sprite 0 flags)
+2402: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+2404: B0 28 ; LD A,#0x28
+2406: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+2408: B0 00 ; LD A,#0x00
+240A: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+240C: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+240E: 78 80 ; [0x2080] = 0x0E (S12: invert)
+2410: B4 13 ; LD BR,#0x13 (OAM page)
+2412: B0 10 ; LD A,#16
+2414: 78 00 ; [0x1300] = 16 (sprite 0 X)
+2416: B0 10 ; LD A,#16
+2418: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+241A: B0 00 ; LD A,#0
+241C: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+241E: B0 0C ; LD A,#0x0C
+2420: 78 03 ; [0x1303] = 0x0C (sprite 0 flags)
+2422: B0 00 ; LD A,#0x00
+2424: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+2426: F3 03 FE ; JRL _poll
+
+2429: B4 20 ; LD BR,#0x20 (register page)
 242B: B0 00 ; LD A,#0x00
-242D: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-242F: F3 FA FD ; JRL _poll
-2432: B4 20 ; LD BR,#0x20 (register page)
-2434: B0 00 ; LD A,#0x00
-2436: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-2438: B0 28 ; LD A,#0x28
-243A: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-243C: B0 00 ; LD A,#0x00
-243E: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-2440: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-2442: 78 80 ; [0x2080] = 0x0E (S14: raw X 0)
-2444: B4 13 ; LD BR,#0x13 (OAM page)
-2446: B0 00 ; LD A,#0
-2448: 78 00 ; [0x1300] = 0 (sprite 0 X)
-244A: B0 10 ; LD A,#16
-244C: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-244E: B0 00 ; LD A,#0
-2450: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-2452: B0 08 ; LD A,#0x08
-2454: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+242D: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+242F: B0 28 ; LD A,#0x28
+2431: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+2433: B0 00 ; LD A,#0x00
+2435: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+2437: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+2439: 78 80 ; [0x2080] = 0x0E (S13: bit 6 only, no sprite)
+243B: B4 13 ; LD BR,#0x13 (OAM page)
+243D: B0 10 ; LD A,#16
+243F: 78 00 ; [0x1300] = 16 (sprite 0 X)
+2441: B0 10 ; LD A,#16
+2443: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+2445: B0 00 ; LD A,#0
+2447: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+2449: B0 40 ; LD A,#0x40
+244B: 78 03 ; [0x1303] = 0x40 (sprite 0 flags)
+244D: B0 00 ; LD A,#0x00
+244F: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+2451: F3 D8 FD ; JRL _poll
+
+2454: B4 20 ; LD BR,#0x20 (register page)
 2456: B0 00 ; LD A,#0x00
-2458: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-245A: F3 CF FD ; JRL _poll
-245D: B4 20 ; LD BR,#0x20 (register page)
-245F: B0 00 ; LD A,#0x00
-2461: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
-2463: B0 28 ; LD A,#0x28
-2465: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
-2467: B0 00 ; LD A,#0x00
-2469: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
-246B: B0 0E ; LD A,#0x0E (LCD | map | sprites)
-246D: 78 80 ; [0x2080] = 0x0E (S15: raw X 96)
-246F: B4 13 ; LD BR,#0x13 (OAM page)
-2471: B0 60 ; LD A,#96
-2473: 78 00 ; [0x1300] = 96 (sprite 0 X)
-2475: B0 10 ; LD A,#16
-2477: 78 01 ; [0x1301] = 16 (sprite 0 Y)
-2479: B0 00 ; LD A,#0
-247B: 78 02 ; [0x1302] = 0 (sprite 0 tile)
-247D: B0 08 ; LD A,#0x08
-247F: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+2458: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+245A: B0 28 ; LD A,#0x28
+245C: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+245E: B0 00 ; LD A,#0x00
+2460: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+2462: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+2464: 78 80 ; [0x2080] = 0x0E (S14: raw X 0)
+2466: B4 13 ; LD BR,#0x13 (OAM page)
+2468: B0 00 ; LD A,#0
+246A: 78 00 ; [0x1300] = 0 (sprite 0 X)
+246C: B0 10 ; LD A,#16
+246E: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+2470: B0 00 ; LD A,#0
+2472: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+2474: B0 08 ; LD A,#0x08
+2476: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+2478: B0 00 ; LD A,#0x00
+247A: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+247C: F3 AD FD ; JRL _poll
+
+247F: B4 20 ; LD BR,#0x20 (register page)
 2481: B0 00 ; LD A,#0x00
-2483: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
-2485: F3 A4 FD ; JRL _poll
-2488: 00 ; zero fill to 0x25FF (376 bytes)
+2483: 78 82 ; [0x2082] = 0x00 (PRC_MAP low)
+2485: B0 28 ; LD A,#0x28
+2487: 78 83 ; [0x2083] = 0x28 (PRC_MAP mid)
+2489: B0 00 ; LD A,#0x00
+248B: 78 84 ; [0x2084] = 0x00 (PRC_MAP high)
+248D: B0 0E ; LD A,#0x0E (LCD | map | sprites)
+248F: 78 80 ; [0x2080] = 0x0E (S15: raw X 96)
+2491: B4 13 ; LD BR,#0x13 (OAM page)
+2493: B0 60 ; LD A,#96
+2495: 78 00 ; [0x1300] = 96 (sprite 0 X)
+2497: B0 10 ; LD A,#16
+2499: 78 01 ; [0x1301] = 16 (sprite 0 Y)
+249B: B0 00 ; LD A,#0
+249D: 78 02 ; [0x1302] = 0 (sprite 0 tile)
+249F: B0 08 ; LD A,#0x08
+24A1: 78 03 ; [0x1303] = 0x08 (sprite 0 flags)
+24A3: B0 00 ; LD A,#0x00
+24A5: 78 07 ; [0x1307] = 0 (disable the S16 sprite 1)
+24A7: F3 82 FD ; JRL _poll
+
+24AA: 00 ; zero fill to 0x25FF (342 bytes)
 
 ; --- Sprite groups: 0x2600-0x267F (PRC_SPR = 0x2600) ---
 ; Each group is eight 8-byte tiles: mask/data top-left, mask/data

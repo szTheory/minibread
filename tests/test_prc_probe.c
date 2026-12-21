@@ -1,13 +1,17 @@
 /*
- * Authored PRC probe: four map sizes, the latched scroll clamp, inversion and
- * the sprite stage.
+ * Authored PRC probe: the copy gate, four map sizes, the latched scroll
+ * clamp, inversion and the sprite stage.
  *
  * The probe polls the PRC_RATE high nibble and advances one scene per declared
- * frame. Frame 0 renders S2, then S3, S6, S7, S8, S9, S4, S5, S16, S10, S11,
- * S12, S13, S14 and S15 in order. The expected CRC32 values below are
- * documented in fixtures/prc_probe.asm and were generated once from the
+ * frame. Frame 0 renders S0, then S1, S2, S3, S6, S7, S8, S9, S4, S5, S16,
+ * S10, S11, S12, S13, S14 and S15 in order. The expected CRC32 values below
+ * are documented in fixtures/prc_probe.asm and were generated once from the
  * reviewed implementation; never update one without a second signal. The
  * targeted pixel probes are the independent check on the small scenes.
+ *
+ * S0 and S1 prove the bit-3 copy gate in both directions: S0 keeps the gate
+ * closed while the guest writes a marker at $1000, so the logical frame stays
+ * blank; S1 opens copy-only mode and the same marker appears at (0,0).
  *
  * This test reads the tracked fixture with fopen (test-only host I/O). The
  * fixture is original, synthetic and redistributable.
@@ -29,6 +33,8 @@ extern uint8_t mb_fixture_bios_reset_witness[];
 #define PRC_PROBE_SIZE 2048u
 
 /* Documented per-scene CRC32 of the 768-byte logical frame. */
+#define S0_HASH 0xF5A0F415u
+#define S1_HASH 0xE4EC4E9Bu
 #define S2_HASH 0xEC4A13DCu
 #define S3_HASH 0xE054AF35u
 #define S6_HASH 0x006EF635u
@@ -104,7 +110,31 @@ static int test_probe_scenes(void)
     }
     mb_machine_reset(&m);
 
-    /* Frame 0: S2, the mode-0 map with two lit pixels. */
+    /*
+     * Frame 0: S0, PRC_MODE 0 with the marker at $1000. The copy gate is
+     * closed, so nothing copies and the logical frame stays blank.
+     */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S0_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S0_HASH, m.frame_hashes[0]);
+
+    /*
+     * Frame 1: S1, copy only. The same guest byte at $1000 maps to (0,0) and
+     * appears in the logical frame at that coordinate.
+     */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 1u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S1_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S1_HASH, m.frame_hashes[1]);
+    TEST_ASSERT_TRUE(S1_HASH != S0_HASH);
+
+    /* Frame 2: S2, the mode-0 map with two lit pixels. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
@@ -112,18 +142,18 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S2_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S2_HASH, m.frame_hashes[0]);
+    TEST_ASSERT_EQ(S2_HASH, m.frame_hashes[2]);
 
-    /* Frame 1: S3, the same map inverted: 6144 - 2 lit pixels. */
+    /* Frame 3: S3, the same map inverted: 6144 - 2 lit pixels. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(6142u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S3_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S3_HASH, m.frame_hashes[1]);
+    TEST_ASSERT_EQ(S3_HASH, m.frame_hashes[3]);
 
-    /* Frame 2: S6, mode 1 with X scroll 8: tile 3's 2x2 block at the left. */
+    /* Frame 4: S6, mode 1 with X scroll 8: tile 3's 2x2 block at the left. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
@@ -133,10 +163,10 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S6_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[2]);
+    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[4]);
     TEST_ASSERT_TRUE(S6_HASH != S2_HASH);
 
-    /* Frame 3: S7, mode 2 with X scroll 96: the right-edge window. */
+    /* Frame 5: S7, mode 2 with X scroll 96: the right-edge window. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
@@ -144,9 +174,9 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
     TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S7_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S7_HASH, m.frame_hashes[3]);
+    TEST_ASSERT_EQ(S7_HASH, m.frame_hashes[5]);
 
-    /* Frame 4: S8, mode 3 with X 96 and Y 64: the bottom-right corner. */
+    /* Frame 6: S8, mode 3 with X 96 and Y 64: the bottom-right corner. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
@@ -154,17 +184,17 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
     TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S8_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S8_HASH, m.frame_hashes[4]);
+    TEST_ASSERT_EQ(S8_HASH, m.frame_hashes[6]);
 
-    /* Frame 5: S9, an out-of-range X write, must equal S6 exactly. */
+    /* Frame 7: S9, an out-of-range X write, must equal S6 exactly. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S9_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S9_HASH, m.frame_hashes[5]);
-    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[5]);
+    TEST_ASSERT_EQ(S9_HASH, m.frame_hashes[7]);
+    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[7]);
 
-    /* Frame 6: S4, a sprite-only scene at raw (16,16): three lit pixels. */
+    /* Frame 8: S4, a sprite-only scene at raw (16,16): three lit pixels. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
@@ -173,10 +203,10 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S4_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[6]);
+    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[8]);
 
     /*
-     * Frame 7: S5, the map plus a sprite. The map lights (0,0) and (1,0); the
+     * Frame 9: S5, the map plus a sprite. The map lights (0,0) and (1,0); the
      * sprite clears (0,0) and lights (1,0) and (2,0), so (0,0) is clear and
      * the sprite has composited over the map result.
      */
@@ -187,10 +217,10 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S5_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S5_HASH, m.frame_hashes[7]);
+    TEST_ASSERT_EQ(S5_HASH, m.frame_hashes[9]);
 
     /*
-     * Frame 8: S16, two sprites at the same position with indices 0 and 1.
+     * Frame 10: S16, two sprites at the same position with indices 0 and 1.
      * Sprite 0 is drawn last, so its opaque data fully determines the box and
      * the frame equals S4 rather than the sprite-1 pattern.
      */
@@ -202,11 +232,11 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 15u, 15u));
     TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S16_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S16_HASH, m.frame_hashes[8]);
-    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[8]);
+    TEST_ASSERT_EQ(S16_HASH, m.frame_hashes[10]);
+    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[10]);
 
     /*
-     * Frame 9: S10, the whole-sprite H-flip. Tile 0's (0,0) moves to (15,0)
+     * Frame 11: S10, the whole-sprite H-flip. Tile 0's (0,0) moves to (15,0)
      * and (1,0) to (14,0), not to the per-tile (7,0)/(6,0); (15,15) moves to
      * (0,15).
      */
@@ -218,10 +248,10 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 7u, 0u));
     TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S10_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S10_HASH, m.frame_hashes[9]);
+    TEST_ASSERT_EQ(S10_HASH, m.frame_hashes[11]);
 
     /*
-     * Frame 10: S11, the whole-sprite V-flip. (0,0) moves to (0,15) and
+     * Frame 12: S11, the whole-sprite V-flip. (0,0) moves to (0,15) and
      * (1,0) to (1,15), not to the per-tile (0,7); (15,15) moves to (15,0).
      */
     reason = mb_machine_step_frame(&m);
@@ -232,36 +262,36 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 7u));
     TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S11_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S11_HASH, m.frame_hashes[10]);
+    TEST_ASSERT_EQ(S11_HASH, m.frame_hashes[12]);
 
-    /* Frame 11: S12, invert swaps the data bit: 256 - 3 = 253 lit. */
+    /* Frame 13: S12, invert swaps the data bit: 256 - 3 = 253 lit. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 0u));
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
     TEST_ASSERT_EQ(253u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S12_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S12_HASH, m.frame_hashes[11]);
+    TEST_ASSERT_EQ(S12_HASH, m.frame_hashes[13]);
 
     /*
-     * Frame 12: S13, flag 0x40 (bit 6 only). Bit 6 does not enable a sprite,
+     * Frame 14: S13, flag 0x40 (bit 6 only). Bit 6 does not enable a sprite,
      * so the frame is the blank sprite-disabled frame.
      */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S13_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S13_HASH, m.frame_hashes[12]);
+    TEST_ASSERT_EQ(S13_HASH, m.frame_hashes[14]);
 
-    /* Frame 13: S14, raw X 0: the sprite is entirely off the left edge. */
+    /* Frame 15: S14, raw X 0: the sprite is entirely off the left edge. */
     reason = mb_machine_step_frame(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S14_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S13_HASH, m.frame_hashes[13]);
+    TEST_ASSERT_EQ(S13_HASH, m.frame_hashes[15]);
 
     /*
-     * Frame 14: S15, raw X 96: the box sits at x 80..95 and its three lit
+     * Frame 16: S15, raw X 96: the box sits at x 80..95 and its three lit
      * pixels survive, which the coarse 0 < x < 96 rule would drop.
      */
     reason = mb_machine_step_frame(&m);
@@ -271,10 +301,10 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 95u, 15u));
     TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
     TEST_ASSERT_EQ(S15_HASH, mb_display_frame_hash(&m.display));
-    TEST_ASSERT_EQ(S15_HASH, m.frame_hashes[14]);
+    TEST_ASSERT_EQ(S15_HASH, m.frame_hashes[16]);
 
-    TEST_ASSERT_EQ(15u, m.frame_hash_count);
-    for (frame = 0u; frame < 15u; frame++) {
+    TEST_ASSERT_EQ(17u, m.frame_hash_count);
+    for (frame = 0u; frame < 17u; frame++) {
         TEST_ASSERT_TRUE(m.frame_hashes[frame] != 0u);
     }
     return 0;
@@ -292,7 +322,7 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: authored PRC probe scenes S2-S5, S6-S16\n");
+    printf("PASS: authored PRC probe scenes S0-S5, S6-S16\n");
     return 0;
 }
 
