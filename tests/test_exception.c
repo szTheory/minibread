@@ -109,7 +109,7 @@ static int test_exception_entry_push_order(void)
                    mb_cpu_service_irq(&g_machine.cpu, &g_machine.bus, &fault,
                                       &cost, &delivered));
     TEST_ASSERT_TRUE(delivered);
-    TEST_ASSERT_EQ(6u, cost);
+    TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, cost);
 
     /* SP = $1FF0 - 4; the bytes are SC, PC(L), PC(H), CB. */
     TEST_ASSERT_EQ(0x1FECu, g_machine.cpu.sp);
@@ -531,6 +531,95 @@ static int test_protected_sc_forms(void)
     return 0;
 }
 
+/*
+ * The declared acceptance cost excludes the handler's first fetch. The
+ * service call charges exactly MB_EXCEPTION_ENTRY_BUS_CYCLES, then the
+ * handler's first instruction adds its own documented cost (NOP = 2), so the
+ * fetch is never double-counted.
+ */
+static int test_exception_cost_excludes_handler_fetch(void)
+{
+    static const uint8_t nop[] = { 0xFFu };
+    mb_fault fault;
+    uint32_t cost = 0u;
+    bool delivered = false;
+
+    TEST_ASSERT_EQ(6u, MB_EXCEPTION_ENTRY_BUS_CYCLES);
+    TEST_ASSERT_EQ(0, setup());
+    poke(0x1008u, nop, sizeof(nop));
+    g_bios[0x20] = 0x08u;
+    g_bios[0x21] = 0x10u; /* handler PC = $1008 */
+    g_machine.cpu.sc = 0xC0u;
+    inject(0x20u, 0u);
+
+    memset(&fault, 0, sizeof(fault));
+    TEST_ASSERT_EQ(MB_STOP_NONE,
+                   mb_cpu_service_irq(&g_machine.cpu, &g_machine.bus, &fault,
+                                      &cost, &delivered));
+    TEST_ASSERT_TRUE(delivered);
+    TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, cost);
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+
+    /* The handler's first instruction pays its own documented 2 cycles. */
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x1009u, g_machine.cpu.pc);
+    return 0;
+}
+
+/*
+ * The protected interval after an SC ALU write (AND SC,#nn) defers a request
+ * latched after that write until the following instruction has completed.
+ */
+static int test_protected_after_sc_alu(void)
+{
+    static const uint8_t code[] = {
+        0x9Cu, 0x40u, /* AND SC,#$40 */
+        0xFFu,        /* NOP (the following instruction) */
+        0xCEu, 0xAEu  /* HALT */
+    };
+    static const uint8_t nop[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup());
+    poke(0x1000u, code, sizeof(code));
+    poke(0x1008u, nop, sizeof(nop));
+    g_bios[0x20] = 0x08u;
+    g_bios[0x21] = 0x10u; /* handler PC = $1008 */
+    g_machine.cpu.cb = 0x01u;
+    g_machine.cpu.nb = 0x03u;
+    g_machine.cpu.sc = 0xC0u;
+
+    /* Step only AND SC; the protected flag is set. */
+    g_machine.budget = 3u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    TEST_ASSERT_EQ(0x40u, g_machine.cpu.sc);
+
+    /* The request arrives after the ALU write. */
+    mb_machine_inject_irq(&g_machine, 0x20u, 1u); /* IRQ2 -> 01 */
+
+    /* One following instruction executes; the request is not accepted yet. */
+    g_machine.budget = 5u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1003u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, g_machine.cpu.cb);
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_pending);
+    TEST_ASSERT_TRUE(!g_machine.cpu.irq_deferred);
+
+    /* A later run accepts it in the NB bank. */
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(13u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x1009u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x03u, g_machine.cpu.cb);
+    TEST_ASSERT_EQ(0x40u, g_machine.cpu.sc & 0xC0u);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
 /* HALT idle advances by the documented cost until the budget stops it. */
 static int test_halt_idle_advances(void)
 {
@@ -606,6 +695,8 @@ static int run_tests(void)
     failures += test_protected_after_ld_nb();
     failures += test_protected_after_ld_sc();
     failures += test_protected_sc_forms();
+    failures += test_exception_cost_excludes_handler_fetch();
+    failures += test_protected_after_sc_alu();
     failures += test_halt_idle_advances();
     failures += test_halt_and_slp_wake();
 

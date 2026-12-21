@@ -165,6 +165,18 @@
 /* MB_CYCLES_PER_SECOND: bus cycles per second, derived from the frame unit. */
 #define MB_CYCLES_PER_SECOND (MB_BUS_CYCLES_PER_FRAME * MB_FPS)
 
+/*
+ * External exception acceptance cost (declared profile, D-01). Epson S1C88
+ * Core CPU Manual section 3.5.4 (Figs. 3.5.4.2-3.5.4.5) shows the acceptance
+ * sequence as four push bus cycles (CB, PC(H), PC(L), SC) plus two
+ * vector-read bus cycles, for six bus cycles. The handler's first instruction
+ * fetch is excluded from this constant and is charged as that instruction's
+ * own cost, so a handler NOP adds its documented 2 bus cycles on top. The
+ * value is a declared constant to verify against the REF differential or
+ * hardware; it is not a hardware-verified count.
+ */
+#define MB_EXCEPTION_ENTRY_BUS_CYCLES 6u
+
 /* Declared audio output: signed 16-bit mono with headroom below full scale. */
 /* MB_AUDIO_RATE: samples per second (declared profile). */
 #define MB_AUDIO_RATE 22050u

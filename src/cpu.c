@@ -50,13 +50,11 @@
     (MB_SC_FLAG_Z | MB_SC_FLAG_C | MB_SC_FLAG_V | MB_SC_FLAG_N)
 
 /*
- * External exception acceptance cost (manual section 3.5.4, Figs. 3.5.4.2-
- * 3.5.4.5): four push bus cycles plus two vector-read bus cycles. The
- * handler's first fetch is excluded and is charged as that instruction's own
- * cost. This is a declared constant, not a hardware-verified count; plan
- * 05-08 promotes it to the named profile constant and verifies it.
+ * External exception acceptance cost. The declared profile constant
+ * MB_EXCEPTION_ENTRY_BUS_CYCLES excludes the handler's first fetch, which is
+ * charged as that instruction's own cost (include/minibread/profile.h, manual
+ * section 3.5.4).
  */
-#define MB_EXCEPTION_ENTRY_BUS_CYCLES 6u
 
 typedef struct {
     mb_cpu *cpu;
