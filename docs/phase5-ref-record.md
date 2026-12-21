@@ -88,8 +88,9 @@ Run date: 2026-12-20.
 
 - Images run: 3 (opaque IDs img-01, img-02, img-03; img-02 is the selected
   title, img-01 and img-03 are controls).
-- BIOS first fault class: cycle_budget_exhausted (the documented budget stop
-  in the delay loop, not an unsupported opcode).
+- BIOS first fault class: cycle_budget_exhausted. The BIOS leg runs the real
+  BIOS against the synthetic clean boot cart; this is a cycle-budget stop, not
+  a proven device or IRQ wait.
 - Title first fault class: cycle_budget_exhausted.
 - Control first fault classes: cycle_budget_exhausted, cycle_budget_exhausted.
 - Unsupported-opcode count: 0.
@@ -97,7 +98,10 @@ Run date: 2026-12-20.
   budget, not on a frame limit).
 - Core artifact: build/libminibread.a (static library). Its hash is carried by
   the public claims table, not by this record.
-- 5A exit evidence: the authored delay-loop fixture stops at the budget with
-  no unsupported opcode; the real BIOS and all three images stop at the budget
-  with no unsupported opcode. The first fault is the documented budget stop in
-  the delay loop, not an unsupported opcode.
+- 5A exit evidence: the signal is the zero unsupported-opcode count on the
+  BIOS, selected title and controls path. The observed stop class is
+  cycle_budget_exhausted. A cycle-budget stop cannot distinguish a device/IRQ
+  wait from an infinite loop, so this record does not claim a device wait: the
+  named IRQ/device wait needs the Phase 6 interrupt controller. The CI-safe
+  part of 5A is the authored delay-loop fixture, which stops inside the
+  `0x0AB9`/`0x0ABA` loop under two budgets with no unsupported opcode.

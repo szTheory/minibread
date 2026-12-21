@@ -202,6 +202,15 @@ run_image() {
     return 0
 }
 
+# An image ID is printed verbatim, so it must be opaque. A mis-authored map
+# that carries a title or filename fails here instead of leaking.
+valid_id() {
+    case "$1" in
+    img-[0-9][0-9]) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
 mode_report() {
     if [ ! -d "$local_root" ] || [ ! -f "$bios_path" ]; then
         printf '%s\n' "NOT RUN"
@@ -217,6 +226,11 @@ mode_report() {
         while IFS="$(printf '\t')" read -r id filename; do
             [ -n "$id" ] || continue
             [ -n "$filename" ] || continue
+            if ! valid_id "$id"; then
+                printf '%s\n' \
+                    "FAIL: nomination map ID is not opaque (expected img-NN)" >&2
+                exit 2
+            fi
             [ -f "$carts_dir/$filename" ] || continue
             images=$((images + 1))
         done < "$map_file"
@@ -249,6 +263,11 @@ mode_report() {
         while IFS="$(printf '\t')" read -r id filename; do
             [ -n "$id" ] || continue
             [ -n "$filename" ] || continue
+            if ! valid_id "$id"; then
+                printf '%s\n' \
+                    "FAIL: nomination map ID is not opaque (expected img-NN)" >&2
+                exit 2
+            fi
             path=$carts_dir/$filename
             [ -f "$path" ] || continue
             if run_image "$id" "$path"; then
