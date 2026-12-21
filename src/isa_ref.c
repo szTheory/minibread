@@ -336,40 +336,47 @@ static uint8_t alu8_sub(mb_ref_state *s, uint8_t a, uint8_t b, uint8_t borrow)
     return result;
 }
 
-static void exec_alu(mb_ref_state *s, uint8_t family, uint8_t operand)
+static uint8_t ref_alu_apply(mb_ref_state *s, uint8_t family, uint8_t dest,
+                             uint8_t operand)
 {
-    uint8_t a = s->a;
     uint8_t carry = (uint8_t)(((s->sc & REF_SC_FLAG_C) != 0u) ? 1u : 0u);
+    uint8_t result = dest;
 
     switch (family) {
     case 0x00u:
-        s->a = alu8_add(s, a, operand, 0u);
+        result = alu8_add(s, dest, operand, 0u);
         break;
     case 0x08u:
-        s->a = alu8_add(s, a, operand, carry);
+        result = alu8_add(s, dest, operand, carry);
         break;
     case 0x10u:
-        s->a = alu8_sub(s, a, operand, 0u);
+        result = alu8_sub(s, dest, operand, 0u);
         break;
     case 0x18u:
-        s->a = alu8_sub(s, a, operand, carry);
+        result = alu8_sub(s, dest, operand, carry);
         break;
     case 0x20u:
-        s->a = (uint8_t)(a & operand);
-        apply_zn(s, s->a);
+        result = (uint8_t)(dest & operand);
+        apply_zn(s, result);
         break;
     case 0x28u:
-        s->a = (uint8_t)(a | operand);
-        apply_zn(s, s->a);
+        result = (uint8_t)(dest | operand);
+        apply_zn(s, result);
         break;
     case 0x30u:
-        apply_arith_flags(s, sub_flags(a, operand, 0u));
+        apply_arith_flags(s, sub_flags(dest, operand, 0u));
         break;
     default:
-        s->a = (uint8_t)(a ^ operand);
-        apply_zn(s, s->a);
+        result = (uint8_t)(dest ^ operand);
+        apply_zn(s, result);
         break;
     }
+    return result;
+}
+
+static void exec_alu(mb_ref_state *s, uint8_t family, uint8_t operand)
+{
+    s->a = ref_alu_apply(s, family, s->a, operand);
 }
 
 typedef enum {
@@ -601,6 +608,89 @@ static uint32_t ref_addr_iy_dd(const mb_ref_state *s, uint8_t dd)
     return ((uint32_t)s->yp << 16) | (uint32_t)base;
 }
 
+static uint32_t ref_addr_ix_l(const mb_ref_state *s)
+{
+    return ((uint32_t)s->xp << 16) | (uint32_t)(uint16_t)(s->ix + s->l);
+}
+
+static uint32_t ref_addr_iy_l(const mb_ref_state *s)
+{
+    return ((uint32_t)s->yp << 16) | (uint32_t)(uint16_t)(s->iy + s->l);
+}
+
+/* MB_STACK_PAGE is zero in the declared profile, so the stack page is zero. */
+static uint32_t ref_addr_sp_dd(const mb_ref_state *s, uint8_t dd)
+{
+    return (uint32_t)(uint16_t)(s->sp + (uint16_t)(int8_t)dd);
+}
+
+static bool ref_condition_ext(const mb_ref_state *s, uint8_t cc)
+{
+    bool n = (s->sc & REF_SC_FLAG_N) != 0u;
+    bool v = (s->sc & REF_SC_FLAG_V) != 0u;
+    bool z = (s->sc & REF_SC_FLAG_Z) != 0u;
+    bool nv = (n != v);
+
+    switch (cc & 0x0Fu) {
+    case 0x0u:
+        return nv;
+    case 0x1u:
+        return z || nv;
+    case 0x2u:
+        return !z && !nv;
+    case 0x3u:
+        return !nv;
+    case 0x4u:
+        return v;
+    case 0x5u:
+        return !v;
+    case 0x6u:
+        return !n;
+    case 0x7u:
+        return n;
+    default: {
+        bool set = ((s->cc >> (cc & 0x03u)) & 1u) != 0u;
+
+        return (cc < 0x0Cu) ? set : !set;
+    }
+    }
+}
+
+static void ref_exec_alu16(mb_ref_state *s, uint8_t kind, uint8_t dest_code,
+                           uint16_t operand)
+{
+    uint16_t dest = (dest_code == 4u) ? s->sp : read_reg16(s, dest_code);
+    uint8_t carry = (uint8_t)(((s->sc & REF_SC_FLAG_C) != 0u) ? 1u : 0u);
+    uint16_t result;
+
+    switch (kind) {
+    case 0u:
+        apply_arith_flags(s, add16_flags(dest, operand, 0u));
+        result = (uint16_t)(dest + operand);
+        break;
+    case 1u:
+        apply_arith_flags(s, add16_flags(dest, operand, carry));
+        result = (uint16_t)(dest + operand + carry);
+        break;
+    case 2u:
+        apply_arith_flags(s, sub16_flags(dest, operand, 0u));
+        result = (uint16_t)(dest - operand);
+        break;
+    case 3u:
+        apply_arith_flags(s, sub16_flags(dest, operand, carry));
+        result = (uint16_t)(dest - operand - carry);
+        break;
+    default:
+        apply_arith_flags(s, sub16_flags(dest, operand, 0u));
+        return;
+    }
+    if (dest_code == 4u) {
+        s->sp = result;
+    } else {
+        write_reg16(s, dest_code, result);
+    }
+}
+
 static bool ref_read8(mb_ref_result *result, const mb_ref_state *s,
                       uint32_t addr, uint8_t *out)
 {
@@ -701,6 +791,785 @@ static void finish(mb_ref_result *result, mb_ref_state *s, uint16_t start,
     s->pc = (uint16_t)(start + length);
     result->cycles = cycles;
     result->state = *s;
+}
+
+/* CE subtable, independent of the decoder. */
+static void ref_exec_ce(mb_ref_result *result, mb_ref_state *s,
+                        const uint8_t *code, size_t len, uint16_t start)
+{
+    uint8_t sub = code[1];
+
+    if (sub <= 0x3Fu) {
+        uint8_t family = (uint8_t)(sub & 0xF8u);
+        uint8_t form = (uint8_t)(sub & 0x07u);
+        uint8_t dest = 0u;
+        uint8_t operand = 0u;
+        uint32_t addr;
+
+        if (form <= 1u) {
+            if (len < 3u) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+                return;
+            }
+            addr = (form == 0u) ? ref_addr_ix_dd(s, code[2])
+                                : ref_addr_iy_dd(s, code[2]);
+            if (!ref_read8(result, s, addr, &operand)) {
+                return;
+            }
+            s->a = ref_alu_apply(s, family, s->a, operand);
+            finish(result, s, start, 3u, 4u);
+        } else if (form <= 3u) {
+            addr = (form == 2u) ? ref_addr_ix_l(s) : ref_addr_iy_l(s);
+            if (!ref_read8(result, s, addr, &operand)) {
+                return;
+            }
+            s->a = ref_alu_apply(s, family, s->a, operand);
+            finish(result, s, start, 2u, 4u);
+        } else {
+            uint8_t result_byte;
+
+            addr = ref_addr_hl(s);
+            if (form == 5u) {
+                if (len < 3u) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                    return;
+                }
+                operand = code[2];
+            } else if (form >= 6u) {
+                uint32_t src = (form == 6u) ? ref_addr_ix(s) : ref_addr_iy(s);
+
+                if (!ref_read8(result, s, src, &operand)) {
+                    return;
+                }
+            } else {
+                operand = s->a;
+            }
+            if (!ref_read8(result, s, addr, &dest)) {
+                return;
+            }
+            result_byte = ref_alu_apply(s, family, dest, operand);
+            if (family != 0x30u &&
+                !ref_write8(result, s, addr, result_byte)) {
+                return;
+            }
+            {
+                uint16_t length = (form == 5u) ? 3u : 2u;
+                uint32_t cycles;
+
+                if (family == 0x30u) {
+                    cycles = (form == 4u) ? 3u : 4u;
+                } else {
+                    cycles = (form >= 5u) ? 5u : 4u;
+                }
+                finish(result, s, start, length, cycles);
+            }
+        }
+        return;
+    }
+
+    if (sub >= 0x40u && sub <= 0x5Fu) {
+        uint8_t reg = (uint8_t)((sub >> 3) & 0x03u);
+        uint8_t mode = (uint8_t)(sub & 0x03u);
+        bool store = (sub & 0x04u) != 0u;
+        uint8_t value = 0u;
+        uint32_t addr;
+        uint16_t length = 2u;
+
+        if (mode <= 1u) {
+            if (len < 3u) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+                return;
+            }
+            addr = (mode == 0u) ? ref_addr_ix_dd(s, code[2])
+                                : ref_addr_iy_dd(s, code[2]);
+            length = 3u;
+        } else {
+            addr = (mode == 2u) ? ref_addr_ix_l(s) : ref_addr_iy_l(s);
+        }
+        if (store) {
+            if (!ref_write8(result, s, addr, read_reg8(s, reg))) {
+                return;
+            }
+        } else {
+            if (!ref_read8(result, s, addr, &value)) {
+                return;
+            }
+            write_reg8(s, reg, value);
+        }
+        finish(result, s, start, length, 4u);
+        return;
+    }
+
+    if ((sub >= 0x60u && sub <= 0x63u) ||
+        (sub >= 0x68u && sub <= 0x6Bu) ||
+        (sub >= 0x78u && sub <= 0x7Bu)) {
+        uint8_t mode = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+        uint32_t dst;
+        uint32_t src;
+        uint16_t length = 2u;
+
+        if (sub < 0x68u) {
+            dst = ref_addr_hl(s);
+        } else if (sub < 0x78u) {
+            dst = ref_addr_ix(s);
+        } else {
+            dst = ref_addr_iy(s);
+        }
+        if (mode <= 1u) {
+            if (len < 3u) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+                return;
+            }
+            src = (mode == 0u) ? ref_addr_ix_dd(s, code[2])
+                               : ref_addr_iy_dd(s, code[2]);
+            length = 3u;
+        } else {
+            src = (mode == 2u) ? ref_addr_ix_l(s) : ref_addr_iy_l(s);
+        }
+        if (!ref_read8(result, s, src, &value)) {
+            return;
+        }
+        if (!ref_write8(result, s, dst, value)) {
+            return;
+        }
+        finish(result, s, start, length, 5u);
+        return;
+    }
+
+    if (sub >= 0x80u && sub <= 0x9Fu) {
+        ref_shift_kind kind = (ref_shift_kind)((sub - 0x80u) >> 2);
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (form == 0u) {
+            s->a = exec_shift(s, kind, s->a);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 1u) {
+            s->b = exec_shift(s, kind, s->b);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 2u) {
+            if (len < 3u ||
+                !ref_read8(result, s, ref_addr_br_ll(s, code[2]), &value)) {
+                if (result->stop == MB_REF_STOP_NONE) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                }
+                return;
+            }
+            value = exec_shift(s, kind, value);
+            if (!ref_write8(result, s, ref_addr_br_ll(s, code[2]), value)) {
+                return;
+            }
+            finish(result, s, start, 3u, 5u);
+        } else {
+            if (!ref_read8(result, s, ref_addr_hl(s), &value)) {
+                return;
+            }
+            value = exec_shift(s, kind, value);
+            if (!ref_write8(result, s, ref_addr_hl(s), value)) {
+                return;
+            }
+            finish(result, s, start, 2u, 4u);
+        }
+        return;
+    }
+
+    if (sub >= 0xA0u && sub <= 0xA3u) {
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (form == 0u) {
+            s->a = (uint8_t)~s->a;
+            apply_zn(s, s->a);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 1u) {
+            s->b = (uint8_t)~s->b;
+            apply_zn(s, s->b);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 2u) {
+            if (len < 3u ||
+                !ref_read8(result, s, ref_addr_br_ll(s, code[2]), &value)) {
+                if (result->stop == MB_REF_STOP_NONE) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                }
+                return;
+            }
+            value = (uint8_t)~value;
+            if (!ref_write8(result, s, ref_addr_br_ll(s, code[2]), value)) {
+                return;
+            }
+            apply_zn(s, value);
+            finish(result, s, start, 3u, 5u);
+        } else {
+            if (!ref_read8(result, s, ref_addr_hl(s), &value)) {
+                return;
+            }
+            value = (uint8_t)~value;
+            if (!ref_write8(result, s, ref_addr_hl(s), value)) {
+                return;
+            }
+            apply_zn(s, value);
+            finish(result, s, start, 2u, 4u);
+        }
+        return;
+    }
+
+    if (sub >= 0xA4u && sub <= 0xA7u) {
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (form == 0u) {
+            s->a = exec_neg(s, s->a);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 1u) {
+            s->b = exec_neg(s, s->b);
+            finish(result, s, start, 2u, 3u);
+        } else if (form == 2u) {
+            if (len < 3u ||
+                !ref_read8(result, s, ref_addr_br_ll(s, code[2]), &value)) {
+                if (result->stop == MB_REF_STOP_NONE) {
+                    result->stop = MB_REF_STOP_ILLEGAL;
+                }
+                return;
+            }
+            value = exec_neg(s, value);
+            if (!ref_write8(result, s, ref_addr_br_ll(s, code[2]), value)) {
+                return;
+            }
+            finish(result, s, start, 3u, 5u);
+        } else {
+            if (!ref_read8(result, s, ref_addr_hl(s), &value)) {
+                return;
+            }
+            value = exec_neg(s, value);
+            if (!ref_write8(result, s, ref_addr_hl(s), value)) {
+                return;
+            }
+            finish(result, s, start, 2u, 4u);
+        }
+        return;
+    }
+
+    if (sub == 0xA8u) {
+        s->b = (uint8_t)(((s->a & 0x80u) != 0u) ? 0xFFu : 0x00u);
+        finish(result, s, start, 2u, 3u);
+        return;
+    }
+    if (sub == 0xAEu || sub == 0xAFu) {
+        /* HALT/SLP: the standby transition is outside the CPU register model. */
+        finish(result, s, start, 2u, 3u);
+        return;
+    }
+
+    if ((sub >= 0xB0u && sub <= 0xB2u) || (sub >= 0xB4u && sub <= 0xB6u) ||
+        (sub >= 0xB8u && sub <= 0xBAu) || (sub >= 0xBCu && sub <= 0xBFu)) {
+        uint8_t imm;
+
+        if (len < 3u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        imm = code[2];
+        if (sub <= 0xB2u) {
+            uint8_t reg = (uint8_t)(sub - 0xB0u + 1u);
+            uint8_t value = (uint8_t)(read_reg8(s, reg) & imm);
+
+            write_reg8(s, reg, value);
+            apply_zn(s, value);
+        } else if (sub <= 0xB6u) {
+            uint8_t reg = (uint8_t)(sub - 0xB4u + 1u);
+            uint8_t value = (uint8_t)(read_reg8(s, reg) | imm);
+
+            write_reg8(s, reg, value);
+            apply_zn(s, value);
+        } else if (sub <= 0xBAu) {
+            uint8_t reg = (uint8_t)(sub - 0xB8u + 1u);
+            uint8_t value = (uint8_t)(read_reg8(s, reg) ^ imm);
+
+            write_reg8(s, reg, value);
+            apply_zn(s, value);
+        } else if (sub <= 0xBEu) {
+            uint8_t reg = (uint8_t)(sub - 0xBCu + 1u);
+
+            apply_arith_flags(s, sub_flags(read_reg8(s, reg), imm, 0u));
+        } else {
+            apply_arith_flags(s, sub_flags(s->br, imm, 0u));
+        }
+        finish(result, s, start, 3u, 3u);
+        return;
+    }
+
+    if (sub >= 0xC0u && sub <= 0xCFu) {
+        switch (sub) {
+        case 0xC0u:
+            s->a = s->br;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xC1u:
+            s->a = s->sc;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xC2u:
+            s->br = s->a;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xC3u:
+            s->sc = s->a;
+            finish(result, s, start, 2u, 3u);
+            break;
+        case 0xC4u:
+        case 0xC5u:
+        case 0xC6u:
+        case 0xC7u:
+            if (len < 3u) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+                break;
+            }
+            if (sub == 0xC4u) {
+                s->nb = code[2];
+            } else if (sub == 0xC5u) {
+                s->ep = code[2];
+            } else if (sub == 0xC6u) {
+                s->xp = code[2];
+            } else {
+                s->yp = code[2];
+            }
+            finish(result, s, start, 3u, sub == 0xC4u ? 4u : 3u);
+            break;
+        case 0xC8u:
+            s->a = s->nb;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xC9u:
+            s->a = s->ep;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xCAu:
+            s->a = s->xp;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xCBu:
+            s->a = s->yp;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xCCu:
+            s->nb = s->a;
+            finish(result, s, start, 2u, 3u);
+            break;
+        case 0xCDu:
+            s->ep = s->a;
+            finish(result, s, start, 2u, 2u);
+            break;
+        case 0xCEu:
+            s->xp = s->a;
+            finish(result, s, start, 2u, 2u);
+            break;
+        default:
+            s->yp = s->a;
+            finish(result, s, start, 2u, 2u);
+            break;
+        }
+        return;
+    }
+
+    if (sub >= 0xD0u && sub <= 0xD7u) {
+        uint8_t value = 0u;
+
+        if (len < 4u ||
+            !ref_read8(result, s,
+                       ref_addr_hhll(s, (uint16_t)((uint16_t)code[2] |
+                                                   ((uint16_t)code[3] << 8))),
+                       &value)) {
+            if (result->stop == MB_REF_STOP_NONE) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+            }
+            return;
+        }
+        write_reg8(s, (uint8_t)(sub - 0xD0u), value);
+        finish(result, s, start, 4u, 5u);
+        return;
+    }
+
+    if (sub == 0xD8u) {
+        exec_mlt(s);
+        finish(result, s, start, 2u, 12u);
+        return;
+    }
+    if (sub == 0xD9u) {
+        uint16_t dividend = read_hl(s);
+        uint32_t quotient;
+        uint8_t remainder;
+        uint8_t flags = 0u;
+
+        if (s->a == 0u) {
+            result->stop = MB_REF_STOP_UNSUPPORTED;
+            return;
+        }
+        quotient = (uint32_t)dividend / (uint32_t)s->a;
+        remainder = (uint8_t)((uint32_t)dividend % (uint32_t)s->a);
+        if (quotient > 0xFFu) {
+            flags |= REF_SC_FLAG_V;
+            if ((quotient & 0x80u) != 0u) {
+                flags |= REF_SC_FLAG_N;
+            }
+        } else {
+            write_hl(s, (uint16_t)(((uint16_t)remainder << 8) |
+                                   (uint16_t)quotient));
+            if (quotient == 0u) {
+                flags |= REF_SC_FLAG_Z;
+            }
+            if ((quotient & 0x80u) != 0u) {
+                flags |= REF_SC_FLAG_N;
+            }
+        }
+        apply_arith_flags(s, flags);
+        finish(result, s, start, 2u, 13u);
+        return;
+    }
+
+    if (sub >= 0xE0u && sub <= 0xEFu) {
+        uint8_t rr;
+        bool taken;
+
+        if (len < 3u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        rr = code[2];
+        taken = ref_condition_ext(s, (uint8_t)(sub & 0x0Fu));
+        if (taken) {
+            ref_branch_taken(s,
+                             (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
+        } else {
+            ref_branch_not_taken(s);
+            s->pc = (uint16_t)(start + 3u);
+        }
+        finish(result, s, s->pc, 0u, 3u);
+        return;
+    }
+
+    if (sub >= 0xF0u && sub <= 0xFFu) {
+        uint8_t rr;
+        bool taken;
+
+        if (len < 3u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        rr = code[2];
+        taken = ref_condition_ext(s, (uint8_t)(sub & 0x0Fu));
+        if (taken) {
+            uint16_t ret = (uint16_t)(start + 3u);
+
+            if (!ref_push8(result, s, s->cb) ||
+                !ref_push16(result, s, ret)) {
+                return;
+            }
+            ref_branch_taken(s,
+                             (uint16_t)(start + 2u + (uint16_t)(int8_t)rr));
+            finish(result, s, s->pc, 0u, 6u);
+        } else {
+            ref_branch_not_taken(s);
+            s->pc = (uint16_t)(start + 3u);
+            finish(result, s, s->pc, 0u, 3u);
+        }
+        return;
+    }
+
+    result->stop = MB_REF_STOP_UNSUPPORTED;
+}
+
+/* CF subtable, independent of the decoder. */
+static void ref_exec_cf(mb_ref_result *result, mb_ref_state *s,
+                        const uint8_t *code, size_t len, uint16_t start)
+{
+    uint8_t sub = code[1];
+
+    if (sub <= 0x0Fu) {
+        uint8_t kind = (uint8_t)((sub >> 2) & 0x03u);
+
+        ref_exec_alu16(s, kind, 0u, read_reg16(s, (uint8_t)(sub & 0x03u)));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x18u && sub <= 0x1Bu) {
+        ref_exec_alu16(s, 4u, 0u, read_reg16(s, (uint8_t)(sub & 0x03u)));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x20u && sub <= 0x2Fu) {
+        uint8_t kind = (uint8_t)((sub >> 2) & 0x03u);
+
+        ref_exec_alu16(s, kind, 1u, read_reg16(s, (uint8_t)(sub & 0x03u)));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x38u && sub <= 0x3Bu) {
+        ref_exec_alu16(s, 4u, 1u, read_reg16(s, (uint8_t)(sub & 0x03u)));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x40u && sub <= 0x45u) {
+        uint8_t dest = (sub <= 0x41u) ? 2u : (sub <= 0x43u ? 3u : 4u);
+        uint8_t src = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+
+        ref_exec_alu16(s, 0u, dest, read_reg16(s, src));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x48u && sub <= 0x4Du) {
+        uint8_t dest = (sub <= 0x49u) ? 2u : (sub <= 0x4Bu ? 3u : 4u);
+        uint8_t src = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+
+        ref_exec_alu16(s, 2u, dest, read_reg16(s, src));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub == 0x5Cu || sub == 0x5Du) {
+        ref_exec_alu16(s, 4u, 4u,
+                       read_reg16(s, (uint8_t)((sub & 0x01u) ? 1u : 0u)));
+        finish(result, s, start, 2u, 4u);
+        return;
+    }
+    if (sub >= 0x60u && sub <= 0x63u) {
+        uint8_t kind = (sub <= 0x61u) ? 1u : 3u;
+        uint8_t dest = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+        uint16_t operand;
+
+        if (len < 4u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        operand = (uint16_t)((uint16_t)code[2] |
+                             ((uint16_t)code[3] << 8));
+        ref_exec_alu16(s, kind, dest, operand);
+        finish(result, s, start, 4u, 4u);
+        return;
+    }
+    if (sub == 0x68u || sub == 0x6Au || sub == 0x6Cu || sub == 0x6Eu) {
+        uint16_t operand;
+
+        if (len < 4u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        operand = (uint16_t)((uint16_t)code[2] |
+                             ((uint16_t)code[3] << 8));
+        if (sub == 0x68u) {
+            ref_exec_alu16(s, 0u, 4u, operand);
+        } else if (sub == 0x6Au) {
+            ref_exec_alu16(s, 2u, 4u, operand);
+        } else if (sub == 0x6Cu) {
+            ref_exec_alu16(s, 4u, 4u, operand);
+        } else {
+            s->sp = operand;
+        }
+        finish(result, s, start, 4u, 4u);
+        return;
+    }
+    if (sub >= 0x70u && sub <= 0x77u) {
+        uint8_t code_reg = (uint8_t)(sub & 0x03u);
+        bool store = sub >= 0x74u;
+        uint32_t addr;
+        uint16_t value = 0u;
+
+        if (len < 3u) {
+            result->stop = MB_REF_STOP_ILLEGAL;
+            return;
+        }
+        addr = ref_addr_sp_dd(s, code[2]);
+        if (store) {
+            if (!ref_write16(result, s, addr, read_reg16(s, code_reg))) {
+                return;
+            }
+        } else {
+            if (!ref_read16(result, s, addr, &value)) {
+                return;
+            }
+            write_reg16(s, code_reg, value);
+        }
+        finish(result, s, start, 3u, 6u);
+        return;
+    }
+    if (sub == 0x78u) {
+        uint16_t value = 0u;
+
+        if (len < 4u ||
+            !ref_read16(result, s,
+                        ref_addr_hhll(s, (uint16_t)((uint16_t)code[2] |
+                                                    ((uint16_t)code[3] << 8))),
+                        &value)) {
+            if (result->stop == MB_REF_STOP_NONE) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+            }
+            return;
+        }
+        s->sp = value;
+        finish(result, s, start, 4u, 6u);
+        return;
+    }
+    if (sub == 0x7Cu) {
+        if (len < 4u ||
+            !ref_write16(result, s,
+                         ref_addr_hhll(s, (uint16_t)((uint16_t)code[2] |
+                                                     ((uint16_t)code[3] << 8))),
+                         s->sp)) {
+            if (result->stop == MB_REF_STOP_NONE) {
+                result->stop = MB_REF_STOP_ILLEGAL;
+            }
+            return;
+        }
+        finish(result, s, start, 4u, 6u);
+        return;
+    }
+
+    if ((sub >= 0xB0u && sub <= 0xB9u) ||
+        (sub >= 0xBCu && sub <= 0xBDu)) {
+        switch (sub) {
+        case 0xB0u:
+        case 0xB1u:
+        case 0xB2u:
+        case 0xB3u:
+            if (!ref_push8(result, s,
+                           read_reg8(s, (uint8_t)(sub - 0xB0u)))) {
+                return;
+            }
+            finish(result, s, start, 2u, 3u);
+            break;
+        case 0xB4u:
+        case 0xB5u:
+        case 0xB6u:
+        case 0xB7u: {
+            uint8_t value = 0u;
+
+            if (!ref_pop8(result, s, &value)) {
+                return;
+            }
+            write_reg8(s, (uint8_t)(sub - 0xB4u), value);
+            finish(result, s, start, 2u, 3u);
+            break;
+        }
+        case 0xB8u:
+        case 0xB9u:
+            if (!ref_push16(result, s, read_ba(s)) ||
+                !ref_push16(result, s, read_hl(s)) ||
+                !ref_push16(result, s, s->ix) ||
+                !ref_push16(result, s, s->iy) ||
+                !ref_push8(result, s, s->br)) {
+                return;
+            }
+            if (sub == 0xB9u) {
+                if (!ref_push8(result, s, s->ep) ||
+                    !ref_push16(result, s,
+                                (uint16_t)(((uint16_t)s->xp << 8) |
+                                           (uint16_t)s->yp))) {
+                    return;
+                }
+            }
+            finish(result, s, start, 2u, sub == 0xB9u ? 15u : 12u);
+            break;
+        default: /* 0xBC POP ALL, 0xBD POP ALE */
+            if (sub == 0xBDu) {
+                uint16_t ip = 0u;
+
+                if (!ref_pop16(result, s, &ip)) {
+                    return;
+                }
+                s->yp = (uint8_t)(ip & 0xFFu);
+                s->xp = (uint8_t)(ip >> 8);
+                if (!ref_pop8(result, s, &s->ep)) {
+                    return;
+                }
+            }
+            if (!ref_pop8(result, s, &s->br)) {
+                return;
+            }
+            {
+                uint16_t value = 0u;
+
+                if (!ref_pop16(result, s, &value)) {
+                    return;
+                }
+                s->iy = value;
+                if (!ref_pop16(result, s, &value)) {
+                    return;
+                }
+                s->ix = value;
+                if (!ref_pop16(result, s, &value)) {
+                    return;
+                }
+                write_hl(s, value);
+                if (!ref_pop16(result, s, &value)) {
+                    return;
+                }
+                write_ba(s, value);
+            }
+            finish(result, s, start, 2u, sub == 0xBDu ? 14u : 11u);
+            break;
+        }
+        return;
+    }
+
+    if ((sub >= 0xC0u && sub <= 0xC7u) || (sub >= 0xD0u && sub <= 0xDFu)) {
+        uint8_t code_reg = (uint8_t)(sub & 0x03u);
+        bool store = (sub & 0x04u) != 0u;
+        uint32_t addr;
+        uint16_t value = 0u;
+
+        if (sub <= 0xC7u) {
+            addr = ref_addr_hl(s);
+        } else if (sub <= 0xD7u) {
+            addr = ref_addr_ix(s);
+        } else {
+            addr = ref_addr_iy(s);
+        }
+        if (store) {
+            if (!ref_write16(result, s, addr, read_reg16(s, code_reg))) {
+                return;
+            }
+        } else {
+            if (!ref_read16(result, s, addr, &value)) {
+                return;
+            }
+            write_reg16(s, code_reg, value);
+        }
+        finish(result, s, start, 2u, 5u);
+        return;
+    }
+
+    if (sub >= 0xE0u && sub <= 0xEFu) {
+        uint8_t dest = (uint8_t)((sub >> 2) & 0x03u);
+        uint8_t src = (uint8_t)(sub & 0x03u);
+
+        write_reg16(s, dest, read_reg16(s, src));
+        finish(result, s, start, 2u, 2u);
+        return;
+    }
+    if (sub >= 0xF0u && sub <= 0xF3u) {
+        s->sp = read_reg16(s, (uint8_t)(sub & 0x03u));
+        finish(result, s, start, 2u, 2u);
+        return;
+    }
+    if (sub == 0xF4u || sub == 0xF5u || sub == 0xF8u || sub == 0xF9u ||
+        sub == 0xFAu || sub == 0xFEu) {
+        if (sub == 0xF4u) {
+            write_hl(s, s->sp);
+        } else if (sub == 0xF5u) {
+            write_hl(s, (uint16_t)(start + 2u));
+        } else if (sub == 0xF8u) {
+            write_ba(s, s->sp);
+        } else if (sub == 0xF9u) {
+            write_ba(s, (uint16_t)(start + 2u));
+        } else if (sub == 0xFAu) {
+            s->ix = s->sp;
+        } else {
+            s->iy = s->sp;
+        }
+        finish(result, s, start, 2u, 2u);
+        return;
+    }
+
+    result->stop = MB_REF_STOP_UNSUPPORTED;
 }
 
 mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
@@ -1293,381 +2162,19 @@ mb_ref_result mb_ref_step(mb_ref_state *state, const uint8_t *code, size_t len,
         break;
     }
     case 0xCEu: {
-        uint8_t sub;
-
         if (len < 2u) {
             result.stop = MB_REF_STOP_ILLEGAL;
             break;
         }
-        sub = code[1];
-        switch (sub) {
-        case 0xC4u:
-        case 0xC5u:
-        case 0xC6u:
-        case 0xC7u:
-            if (len < 3u) {
-                result.stop = MB_REF_STOP_ILLEGAL;
-                break;
-            }
-            if (sub == 0xC4u) {
-                s->nb = code[2];
-            } else if (sub == 0xC5u) {
-                s->ep = code[2];
-            } else if (sub == 0xC6u) {
-                s->xp = code[2];
-            } else {
-                s->yp = code[2];
-            }
-            finish(&result, s, start, 3u,
-                   sub == 0xC4u ? 4u : 3u);
-            break;
-        case 0x40u:
-        case 0x41u:
-        case 0x44u:
-        case 0x45u: {
-            uint8_t value = 0u;
-
-            if (len < 3u) {
-                result.stop = MB_REF_STOP_ILLEGAL;
-                break;
-            }
-            if (sub == 0x40u) {
-                if (!ref_read8(&result, s, ref_addr_ix_dd(s, code[2]),
-                               &value)) {
-                    break;
-                }
-                s->a = value;
-            } else if (sub == 0x41u) {
-                if (!ref_read8(&result, s, ref_addr_iy_dd(s, code[2]),
-                               &value)) {
-                    break;
-                }
-                s->a = value;
-            } else if (sub == 0x44u) {
-                if (!ref_write8(&result, s, ref_addr_ix_dd(s, code[2]),
-                                s->a)) {
-                    break;
-                }
-            } else {
-                if (!ref_write8(&result, s, ref_addr_iy_dd(s, code[2]),
-                                s->a)) {
-                    break;
-                }
-            }
-            finish(&result, s, start, 3u, 4u);
-            break;
-        }
-        case 0x80u:
-        case 0x81u:
-        case 0x82u:
-        case 0x83u:
-        case 0x84u:
-        case 0x85u:
-        case 0x86u:
-        case 0x87u:
-        case 0x88u:
-        case 0x89u:
-        case 0x8Au:
-        case 0x8Bu:
-        case 0x8Cu:
-        case 0x8Du:
-        case 0x8Eu:
-        case 0x8Fu:
-        case 0x90u:
-        case 0x91u:
-        case 0x92u:
-        case 0x93u:
-        case 0x94u:
-        case 0x95u:
-        case 0x96u:
-        case 0x97u:
-        case 0x98u:
-        case 0x99u:
-        case 0x9Au:
-        case 0x9Bu:
-        case 0x9Cu:
-        case 0x9Du:
-        case 0x9Eu:
-        case 0x9Fu: {
-            ref_shift_kind kind = (ref_shift_kind)((sub - 0x80u) >> 2);
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (form == 0u) {
-                s->a = exec_shift(s, kind, s->a);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 1u) {
-                s->b = exec_shift(s, kind, s->b);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 2u) {
-                if (len < 3u ||
-                    !ref_read8(&result, s, ref_addr_br_ll(s, code[2]),
-                               &value)) {
-                    if (result.stop == MB_REF_STOP_NONE) {
-                        result.stop = MB_REF_STOP_ILLEGAL;
-                    }
-                    break;
-                }
-                value = exec_shift(s, kind, value);
-                if (!ref_write8(&result, s, ref_addr_br_ll(s, code[2]),
-                                value)) {
-                    break;
-                }
-                finish(&result, s, start, 3u, 5u);
-            } else {
-                if (!ref_read8(&result, s, ref_addr_hl(s), &value)) {
-                    break;
-                }
-                value = exec_shift(s, kind, value);
-                if (!ref_write8(&result, s, ref_addr_hl(s), value)) {
-                    break;
-                }
-                finish(&result, s, start, 2u, 4u);
-            }
-            break;
-        }
-        case 0xA0u:
-        case 0xA1u:
-        case 0xA2u:
-        case 0xA3u: {
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (form == 0u) {
-                s->a = (uint8_t)~s->a;
-                apply_zn(s, s->a);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 1u) {
-                s->b = (uint8_t)~s->b;
-                apply_zn(s, s->b);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 2u) {
-                if (len < 3u ||
-                    !ref_read8(&result, s, ref_addr_br_ll(s, code[2]),
-                               &value)) {
-                    if (result.stop == MB_REF_STOP_NONE) {
-                        result.stop = MB_REF_STOP_ILLEGAL;
-                    }
-                    break;
-                }
-                value = (uint8_t)~value;
-                if (!ref_write8(&result, s, ref_addr_br_ll(s, code[2]),
-                                value)) {
-                    break;
-                }
-                apply_zn(s, value);
-                finish(&result, s, start, 3u, 5u);
-            } else {
-                if (!ref_read8(&result, s, ref_addr_hl(s), &value)) {
-                    break;
-                }
-                value = (uint8_t)~value;
-                if (!ref_write8(&result, s, ref_addr_hl(s), value)) {
-                    break;
-                }
-                apply_zn(s, value);
-                finish(&result, s, start, 2u, 4u);
-            }
-            break;
-        }
-        case 0xA4u:
-        case 0xA5u:
-        case 0xA6u:
-        case 0xA7u: {
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (form == 0u) {
-                s->a = exec_neg(s, s->a);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 1u) {
-                s->b = exec_neg(s, s->b);
-                finish(&result, s, start, 2u, 3u);
-            } else if (form == 2u) {
-                if (len < 3u ||
-                    !ref_read8(&result, s, ref_addr_br_ll(s, code[2]),
-                               &value)) {
-                    if (result.stop == MB_REF_STOP_NONE) {
-                        result.stop = MB_REF_STOP_ILLEGAL;
-                    }
-                    break;
-                }
-                value = exec_neg(s, value);
-                if (!ref_write8(&result, s, ref_addr_br_ll(s, code[2]),
-                                value)) {
-                    break;
-                }
-                finish(&result, s, start, 3u, 5u);
-            } else {
-                if (!ref_read8(&result, s, ref_addr_hl(s), &value)) {
-                    break;
-                }
-                value = exec_neg(s, value);
-                if (!ref_write8(&result, s, ref_addr_hl(s), value)) {
-                    break;
-                }
-                finish(&result, s, start, 2u, 4u);
-            }
-            break;
-        }
-        case 0xA8u:
-            s->b = (uint8_t)(((s->a & 0x80u) != 0u) ? 0xFFu : 0x00u);
-            finish(&result, s, start, 2u, 3u);
-            break;
-        case 0xD8u:
-            exec_mlt(s);
-            finish(&result, s, start, 2u, 12u);
-            break;
-        case 0xD9u: {
-            uint16_t dividend = read_hl(s);
-            uint32_t quotient;
-            uint8_t remainder;
-            uint8_t flags = 0u;
-
-            if (s->a == 0u) {
-                result.stop = MB_REF_STOP_UNSUPPORTED;
-                break;
-            }
-            quotient = (uint32_t)dividend / (uint32_t)s->a;
-            remainder = (uint8_t)((uint32_t)dividend % (uint32_t)s->a);
-            if (quotient > 0xFFu) {
-                flags |= REF_SC_FLAG_V;
-                if ((quotient & 0x80u) != 0u) {
-                    flags |= REF_SC_FLAG_N;
-                }
-            } else {
-                write_hl(s, (uint16_t)(((uint16_t)remainder << 8) |
-                                       (uint16_t)quotient));
-                if (quotient == 0u) {
-                    flags |= REF_SC_FLAG_Z;
-                }
-                if ((quotient & 0x80u) != 0u) {
-                    flags |= REF_SC_FLAG_N;
-                }
-            }
-            apply_arith_flags(s, flags);
-            finish(&result, s, start, 2u, 13u);
-            break;
-        }
-        default:
-            result.stop = MB_REF_STOP_UNSUPPORTED;
-            break;
-        }
+        ref_exec_ce(&result, s, code, len, start);
         break;
     }
     case 0xCFu: {
-        uint8_t sub;
-
         if (len < 2u) {
             result.stop = MB_REF_STOP_ILLEGAL;
             break;
         }
-        sub = code[1];
-        switch (sub) {
-        case 0x6Eu:
-            if (len < 4u) {
-                result.stop = MB_REF_STOP_ILLEGAL;
-                break;
-            }
-            s->sp = (uint16_t)((uint16_t)code[2] |
-                               ((uint16_t)code[3] << 8));
-            finish(&result, s, start, 4u, 4u);
-            break;
-        case 0xB0u:
-        case 0xB1u:
-        case 0xB2u:
-        case 0xB3u:
-            if (!ref_push8(&result, s,
-                           read_reg8(s, (uint8_t)(sub - 0xB0u)))) {
-                break;
-            }
-            finish(&result, s, start, 2u, 3u);
-            break;
-        case 0xB4u:
-        case 0xB5u:
-        case 0xB6u:
-        case 0xB7u: {
-            uint8_t value = 0u;
-
-            if (!ref_pop8(&result, s, &value)) {
-                break;
-            }
-            write_reg8(s, (uint8_t)(sub - 0xB4u), value);
-            finish(&result, s, start, 2u, 3u);
-            break;
-        }
-        case 0xB8u:
-        case 0xB9u:
-            if (!ref_push16(&result, s, read_ba(s))) {
-                break;
-            }
-            if (!ref_push16(&result, s, read_hl(s))) {
-                break;
-            }
-            if (!ref_push16(&result, s, s->ix)) {
-                break;
-            }
-            if (!ref_push16(&result, s, s->iy)) {
-                break;
-            }
-            if (!ref_push8(&result, s, s->br)) {
-                break;
-            }
-            if (sub == 0xB9u) {
-                if (!ref_push8(&result, s, s->ep)) {
-                    break;
-                }
-                if (!ref_push16(&result, s,
-                                (uint16_t)(((uint16_t)s->xp << 8) |
-                                           (uint16_t)s->yp))) {
-                    break;
-                }
-            }
-            finish(&result, s, start, 2u, sub == 0xB9u ? 15u : 12u);
-            break;
-        case 0xBCu:
-        case 0xBDu:
-            if (sub == 0xBDu) {
-                uint16_t ip = 0u;
-
-                if (!ref_pop16(&result, s, &ip)) {
-                    break;
-                }
-                s->yp = (uint8_t)(ip & 0xFFu);
-                s->xp = (uint8_t)(ip >> 8);
-                if (!ref_pop8(&result, s, &s->ep)) {
-                    break;
-                }
-            }
-            if (!ref_pop8(&result, s, &s->br)) {
-                break;
-            }
-            {
-                uint16_t value = 0u;
-
-                if (!ref_pop16(&result, s, &value)) {
-                    break;
-                }
-                s->iy = value;
-                if (!ref_pop16(&result, s, &value)) {
-                    break;
-                }
-                s->ix = value;
-                if (!ref_pop16(&result, s, &value)) {
-                    break;
-                }
-                write_hl(s, value);
-                if (!ref_pop16(&result, s, &value)) {
-                    break;
-                }
-                write_ba(s, value);
-            }
-            finish(&result, s, start, 2u, sub == 0xBDu ? 14u : 11u);
-            break;
-        default:
-            result.stop = MB_REF_STOP_UNSUPPORTED;
-            break;
-        }
+        ref_exec_cf(&result, s, code, len, start);
         break;
     }
     case 0xD0u:

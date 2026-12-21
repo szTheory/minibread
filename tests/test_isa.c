@@ -33,7 +33,8 @@
 #define MB_SYN_VECTOR_PATH "tests/vectors/s1c88_syn.vec"
 #define MB_FLAT_SIZE (16u * 1024u * 1024u)
 #define MB_FLAT_WINDOW 0x10000u
-#define MB_MAX_MEM_PAIRS 16u
+/* PUSH ALE writes a twelve-byte frame; leave room above it. */
+#define MB_MAX_MEM_PAIRS 20u
 
 typedef struct {
     uint8_t a;
@@ -499,6 +500,49 @@ static int test_lookup(void)
     return 0;
 }
 
+/*
+ * Structural coverage for one subtable: every valid cell has an exec vector,
+ * every undefined cell has a fault vector, and neither direction is inverted.
+ */
+static int check_subtable_coverage(uint8_t prefix, const bool *exec_seen,
+                                   const bool *fault_seen, const char *name)
+{
+    unsigned b;
+    int failures = 0;
+
+    for (b = 0u; b < 256u; b++) {
+        const mb_isa_row *row = mb_isa_lookup(prefix, (uint8_t)b);
+
+        if (row == NULL) {
+            fprintf(stderr,
+                    "FAIL: %s cell 0x%02X is missing from the fact table\n",
+                    name, b);
+            failures++;
+            continue;
+        }
+        if (row->valid) {
+            if (!exec_seen[b]) {
+                fprintf(stderr,
+                        "FAIL: valid %s cell 0x%02X has no exec vector\n",
+                        name, b);
+                failures++;
+            }
+            if (fault_seen[b]) {
+                fprintf(stderr,
+                        "FAIL: valid %s cell 0x%02X has a fault vector\n",
+                        name, b);
+                failures++;
+            }
+        } else if (!fault_seen[b]) {
+            fprintf(stderr,
+                    "FAIL: undefined %s cell 0x%02X has no fault vector\n",
+                    name, b);
+            failures++;
+        }
+    }
+    return failures;
+}
+
 static int run_tests(int argc, char **argv)
 {
     const char *path = (argc > 1) ? argv[1] : MB_SYN_VECTOR_PATH;
@@ -508,6 +552,10 @@ static int run_tests(int argc, char **argv)
     bool header_seen = false;
     bool exec_seen[256] = { false };
     bool fault_seen[256] = { false };
+    bool exec_seen_ce[256] = { false };
+    bool fault_seen_ce[256] = { false };
+    bool exec_seen_cf[256] = { false };
+    bool fault_seen_cf[256] = { false };
     int failures = 0;
 
     if (test_lookup() != 0) {
@@ -643,12 +691,58 @@ static int run_tests(int argc, char **argv)
                     exec_seen[b] = true;
                 }
             }
+        } else if (strcmp(kind, "exec") == 0 && notes != NULL &&
+                   strncmp(notes, "cell=CE:", 8u) == 0) {
+            unsigned long b = strtoul(notes + 8, NULL, 16);
+
+            if (b < 256u) {
+                const mb_isa_row *row = mb_isa_lookup(0xCEu, (uint8_t)b);
+
+                if (row == NULL || !row->valid) {
+                    fprintf(stderr,
+                            "FAIL: undefined CE cell 0x%02lX has an exec "
+                            "vector\n", b);
+                    failures++;
+                } else {
+                    exec_seen_ce[b] = true;
+                }
+            }
+        } else if (strcmp(kind, "exec") == 0 && notes != NULL &&
+                   strncmp(notes, "cell=CF:", 8u) == 0) {
+            unsigned long b = strtoul(notes + 8, NULL, 16);
+
+            if (b < 256u) {
+                const mb_isa_row *row = mb_isa_lookup(0xCFu, (uint8_t)b);
+
+                if (row == NULL || !row->valid) {
+                    fprintf(stderr,
+                            "FAIL: undefined CF cell 0x%02lX has an exec "
+                            "vector\n", b);
+                    failures++;
+                } else {
+                    exec_seen_cf[b] = true;
+                }
+            }
         }
         if (strcmp(kind, "fault") == 0 && strchr(bytes_text, ' ') == NULL) {
             unsigned long b = strtoul(bytes_text, NULL, 16);
 
             if (b < 256u) {
                 fault_seen[b] = true;
+            }
+        } else if (strcmp(kind, "fault") == 0 &&
+                   strncmp(bytes_text, "CE ", 3u) == 0) {
+            unsigned long b = strtoul(bytes_text + 3, NULL, 16);
+
+            if (b < 256u) {
+                fault_seen_ce[b] = true;
+            }
+        } else if (strcmp(kind, "fault") == 0 &&
+                   strncmp(bytes_text, "CF ", 3u) == 0) {
+            unsigned long b = strtoul(bytes_text + 3, NULL, 16);
+
+            if (b < 256u) {
+                fault_seen_cf[b] = true;
             }
         }
         if (run_vector(name, kind, bytes_text, initial_text, mem_text,
@@ -702,6 +796,10 @@ static int run_tests(int argc, char **argv)
             }
         }
     }
+    failures += check_subtable_coverage(0xCEu, exec_seen_ce, fault_seen_ce,
+                                        "CE");
+    failures += check_subtable_coverage(0xCFu, exec_seen_cf, fault_seen_cf,
+                                        "CF");
     if (failures != 0) {
         fprintf(stderr, "FAIL: isa suite had %d failing vector(s)\n",
                 failures);

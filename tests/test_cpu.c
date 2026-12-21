@@ -1304,6 +1304,172 @@ static int test_special_families(void)
     return 0;
 }
 
+/*
+ * CE subtable KATs: the three page-register loads, one [HL]-destination ALU
+ * form and one indexed transfer. Expected values are hand-computed from the
+ * manual's instruction pages.
+ */
+static int test_ce_subtable(void)
+{
+    static const uint8_t code_ep[] = { 0xCEu, 0xCDu }; /* LD EP,A */
+    static const uint8_t code_xp[] = { 0xCEu, 0xCEu }; /* LD XP,A */
+    static const uint8_t code_yp[] = { 0xCEu, 0xCFu }; /* LD YP,A */
+    static const uint8_t code_add_hl[] = { 0xCEu, 0x04u }; /* ADD [HL],A */
+    static const uint8_t code_ld_ix_dd[] = { 0xCEu, 0x40u, 0x02u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* CE CD: EP <- A. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_ep, sizeof(code_ep));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x12u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x12u, m.cpu.ep);
+    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+
+    /* CE CE: XP <- A. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_xp, sizeof(code_xp));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x34u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x34u, m.cpu.xp);
+
+    /* CE CF: YP <- A. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_yp, sizeof(code_yp));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x56u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x56u, m.cpu.yp);
+
+    /* CE 04: [HL] <- [HL] + A. 0x30 + 0x50 = 0x80; N set, C/V/Z clear. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_add_hl, sizeof(code_add_hl));
+    poke(&m, 0x1100u, (const uint8_t[]){ 0x30u }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x50u;
+    m.cpu.h = 0x11u;
+    m.cpu.l = 0x00u;
+    m.cpu.ep = 0x00u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x80u, peek(&m, 0x1100u));
+    /* 0x30 + 0x50 = 0x80 also overflows signed 8-bit, so N and V are set. */
+    TEST_ASSERT_EQ(MB_SC_FLAG_N | MB_SC_FLAG_V,
+                   m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                               MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    /* CE 40: A <- [IX+2]. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_ld_ix_dd, sizeof(code_ld_ix_dd));
+    poke(&m, 0x1202u, (const uint8_t[]){ 0x5Au }, 1u);
+    m.cpu.pc = 0x1000u;
+    m.cpu.ix = 0x1200u;
+    m.cpu.xp = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x5Au, m.cpu.a);
+    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    return 0;
+}
+
+/*
+ * CF subtable KATs: the three 16-bit loads the BIOS uses, one 16-bit ALU
+ * form, LD SC,#nn and CARL with its pushed frame and return address.
+ */
+static int test_cf_subtable(void)
+{
+    static const uint8_t code_hl_ba[] = { 0xCFu, 0xE4u }; /* LD HL,BA */
+    static const uint8_t code_ix_ba[] = { 0xCFu, 0xE8u }; /* LD IX,BA */
+    static const uint8_t code_iy_ba[] = { 0xCFu, 0xECu }; /* LD IY,BA */
+    static const uint8_t code_add_ba_hl[] = { 0xCFu, 0x01u }; /* ADD BA,HL */
+    static const uint8_t code_ld_sc[] = { 0x9Fu, 0xC0u };
+    static const uint8_t code_carl[] = { 0xF2u, 0x00u, 0x01u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* CF E4/E8/EC: HL/IX/IY <- BA. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_hl_ba, sizeof(code_hl_ba));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x34u;
+    m.cpu.b = 0x12u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x1234u, ((uint16_t)m.cpu.h << 8) | m.cpu.l);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_ix_ba, sizeof(code_ix_ba));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x34u;
+    m.cpu.b = 0x12u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x1234u, m.cpu.ix);
+
+    prepare(&m);
+    poke(&m, 0x1000u, code_iy_ba, sizeof(code_iy_ba));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x34u;
+    m.cpu.b = 0x12u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(2u, cost);
+    TEST_ASSERT_EQ(0x1234u, m.cpu.iy);
+
+    /* CF 01: BA <- BA + HL. 0x1000 + 0x0234 = 0x1234; every flag clear. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_add_ba_hl, sizeof(code_add_ba_hl));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x00u;
+    m.cpu.b = 0x10u;
+    m.cpu.l = 0x34u;
+    m.cpu.h = 0x02u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(4u, cost);
+    TEST_ASSERT_EQ(0x34u, m.cpu.a);
+    TEST_ASSERT_EQ(0x12u, m.cpu.b);
+    TEST_ASSERT_EQ(0u, m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                   MB_SC_FLAG_V | MB_SC_FLAG_N));
+
+    /* 9F: SC <- #nn. */
+    prepare(&m);
+    poke(&m, 0x1000u, code_ld_sc, sizeof(code_ld_sc));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sc = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(3u, cost);
+    TEST_ASSERT_EQ(0xC0u, m.cpu.sc);
+
+    /*
+     * F2 CARL: start 0x1000, qqrr = 0x0100 -> PC = 0x1000 + 0x0100 + 2 =
+     * 0x1102. The frame is CB, PC(H)=0x10, PC(L)=0x03 at 0x1FEF..0x1FED.
+     */
+    prepare(&m);
+    poke(&m, 0x1000u, code_carl, sizeof(code_carl));
+    m.cpu.pc = 0x1000u;
+    m.cpu.sp = 0x1FF0u;
+    m.cpu.cb = 0x01u;
+    m.cpu.nb = 0x02u;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(6u, cost);
+    TEST_ASSERT_EQ(0x1102u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x02u, m.cpu.cb);
+    TEST_ASSERT_EQ(0x1FEDu, m.cpu.sp);
+    TEST_ASSERT_EQ(0x01u, peek(&m, 0x1FEFu));
+    TEST_ASSERT_EQ(0x10u, peek(&m, 0x1FEEu));
+    TEST_ASSERT_EQ(0x03u, peek(&m, 0x1FEDu));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -1332,6 +1498,8 @@ static int run_tests(void)
     failures += test_16bit_alu_and_transfer();
     failures += test_decimal_and_unpack_modes();
     failures += test_special_families();
+    failures += test_ce_subtable();
+    failures += test_cf_subtable();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
 

@@ -14,7 +14,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MB_REF_MAX_DIFF 8
+/*
+ * PUSH ALL/ALE writes twelve bytes (PUSH ALE writes BA, HL, IX, IY, BR, EP
+ * and the XP/YP pair), so the differential needs room for the full stack
+ * frame instead of reporting a spurious overflow.
+ */
+#define MB_REF_MAX_DIFF 20
 
 typedef struct {
     uint8_t a;

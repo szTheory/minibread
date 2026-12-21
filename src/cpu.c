@@ -368,6 +368,25 @@ static uint32_t addr_iy(const mb_cpu *cpu)
     return ((uint32_t)cpu->yp << 16) | (uint32_t)cpu->iy;
 }
 
+/* [IX+L] and [IY+L]: the low byte of HL is added to the index register. */
+static uint32_t addr_ix_l(const mb_cpu *cpu)
+{
+    return ((uint32_t)cpu->xp << 16) | (uint32_t)(uint16_t)(cpu->ix + cpu->l);
+}
+
+static uint32_t addr_iy_l(const mb_cpu *cpu)
+{
+    return ((uint32_t)cpu->yp << 16) | (uint32_t)(uint16_t)(cpu->iy + cpu->l);
+}
+
+/* [SP+dd]: the stack page extends SP (MB_STACK_PAGE is zero in this profile). */
+static uint32_t addr_sp_dd(const mb_cpu *cpu, uint8_t dd)
+{
+    uint16_t base = (uint16_t)(cpu->sp + (uint16_t)(int8_t)dd);
+
+    return ((uint32_t)MB_STACK_PAGE << 16) | (uint32_t)base;
+}
+
 /* --- Flag helpers ----------------------------------------------------- */
 
 /* Z, C, V and N are the arithmetic result flags; D, U and I0/I1 survive. */
@@ -623,41 +642,53 @@ static uint8_t alu8_sub(mb_cpu *cpu, uint8_t a, uint8_t b, uint8_t borrow)
     return result;
 }
 
-/* Family is the high five bits: 00 ADD, 08 ADC, ... 30 CP, 38 XOR. */
-static void exec_alu(mb_cpu *cpu, uint8_t family, uint8_t operand)
+/*
+ * Apply one 8-bit ALU family to a destination byte and an operand. The
+ * first-byte forms use A as the destination; the CE subtable also uses this
+ * for [HL],A / [HL],#nn / [HL],[IX] / [HL],[IY]. CP writes no result.
+ * Family is the high five bits: 00 ADD, 08 ADC, ... 30 CP, 38 XOR.
+ */
+static uint8_t alu8_apply(mb_cpu *cpu, uint8_t family, uint8_t dest,
+                          uint8_t operand)
 {
-    uint8_t a = cpu->a;
     uint8_t carry = (uint8_t)(((cpu->sc & MB_SC_FLAG_C) != 0u) ? 1u : 0u);
+    uint8_t result = dest;
 
     switch (family) {
     case 0x00u: /* ADD */
-        cpu->a = alu8_add(cpu, a, operand, 0u);
+        result = alu8_add(cpu, dest, operand, 0u);
         break;
     case 0x08u: /* ADC */
-        cpu->a = alu8_add(cpu, a, operand, carry);
+        result = alu8_add(cpu, dest, operand, carry);
         break;
     case 0x10u: /* SUB */
-        cpu->a = alu8_sub(cpu, a, operand, 0u);
+        result = alu8_sub(cpu, dest, operand, 0u);
         break;
     case 0x18u: /* SBC */
-        cpu->a = alu8_sub(cpu, a, operand, carry);
+        result = alu8_sub(cpu, dest, operand, carry);
         break;
     case 0x20u: /* AND */
-        cpu->a = (uint8_t)(a & operand);
-        apply_zn(cpu, cpu->a);
+        result = (uint8_t)(dest & operand);
+        apply_zn(cpu, result);
         break;
     case 0x28u: /* OR */
-        cpu->a = (uint8_t)(a | operand);
-        apply_zn(cpu, cpu->a);
+        result = (uint8_t)(dest | operand);
+        apply_zn(cpu, result);
         break;
-    case 0x30u: /* CP: flags only, A is unchanged; CP has no D/U mode */
-        apply_arith_flags(cpu, sub_flags(a, operand, 0u));
+    case 0x30u: /* CP: flags only; CP has no D/U mode */
+        apply_arith_flags(cpu, sub_flags(dest, operand, 0u));
         break;
     default: /* 0x38 XOR */
-        cpu->a = (uint8_t)(a ^ operand);
-        apply_zn(cpu, cpu->a);
+        result = (uint8_t)(dest ^ operand);
+        apply_zn(cpu, result);
         break;
     }
+    return result;
+}
+
+static void exec_alu(mb_cpu *cpu, uint8_t family, uint8_t operand)
+{
+    cpu->a = alu8_apply(cpu, family, cpu->a, operand);
 }
 
 static void exec_inc(mb_cpu *cpu, uint8_t code)
@@ -958,6 +989,968 @@ static uint32_t row_cost_cond(const mb_isa_row *row, bool taken)
     cost = taken ? (uint32_t)row->cycles_taken
                  : (uint32_t)row->cycles_not_taken;
     return cost != 0u ? cost : (uint32_t)row->cycles_max;
+}
+
+/* --- CE/CF subtable helpers ------------------------------------------- */
+
+/*
+ * Extended branch condition codes, CE E0-FF. The low four codes are the
+ * signed comparisons; 8-B read the customize condition flag bits F0-F3 and
+ * C-F their complements (manual section 2.2.3, Fig. 2.2.3.2).
+ */
+static bool condition_ext(const mb_cpu *cpu, uint8_t cc)
+{
+    bool n = (cpu->sc & MB_SC_FLAG_N) != 0u;
+    bool v = (cpu->sc & MB_SC_FLAG_V) != 0u;
+    bool z = (cpu->sc & MB_SC_FLAG_Z) != 0u;
+    bool nv = (n != v);
+
+    switch (cc & 0x0Fu) {
+    case 0x0u:
+        return nv;            /* LT: N xor V = 1 */
+    case 0x1u:
+        return z || nv;       /* LE: Z or N xor V = 1 */
+    case 0x2u:
+        return !z && !nv;     /* GT: Z = 0 and N xor V = 0 */
+    case 0x3u:
+        return !nv;           /* GE: N xor V = 0 */
+    case 0x4u:
+        return v;             /* V */
+    case 0x5u:
+        return !v;            /* NV */
+    case 0x6u:
+        return !n;            /* P */
+    case 0x7u:
+        return n;             /* M */
+    default: {
+        bool set = ((cpu->cc >> (cc & 0x03u)) & 1u) != 0u;
+
+        return (cc < 0x0Cu) ? set : !set; /* F0-F3 or NF0-NF3 */
+    }
+    }
+}
+
+/*
+ * 16-bit ALU for the CF subtable. kind: 0 ADD, 1 ADC, 2 SUB, 3 SBC, 4 CP.
+ * dest_code: 0 BA, 1 HL, 2 IX, 3 IY, 4 SP. CP writes no register.
+ */
+static void exec_alu16(mb_cpu *cpu, uint8_t kind, uint8_t dest_code,
+                       uint16_t operand)
+{
+    uint16_t dest = (dest_code == 4u) ? cpu->sp
+                                      : read_reg16(cpu, dest_code);
+    uint8_t carry = (uint8_t)(((cpu->sc & MB_SC_FLAG_C) != 0u) ? 1u : 0u);
+    uint16_t result;
+
+    switch (kind) {
+    case 0u:
+        apply_arith_flags(cpu, add16_flags(dest, operand, 0u));
+        result = (uint16_t)(dest + operand);
+        break;
+    case 1u:
+        apply_arith_flags(cpu, add16_flags(dest, operand, carry));
+        result = (uint16_t)(dest + operand + carry);
+        break;
+    case 2u:
+        apply_arith_flags(cpu, sub16_flags(dest, operand, 0u));
+        result = (uint16_t)(dest - operand);
+        break;
+    case 3u:
+        apply_arith_flags(cpu, sub16_flags(dest, operand, carry));
+        result = (uint16_t)(dest - operand - carry);
+        break;
+    default: /* CP */
+        apply_arith_flags(cpu, sub16_flags(dest, operand, 0u));
+        return;
+    }
+    if (dest_code == 4u) {
+        cpu->sp = result;
+    } else {
+        write_reg16(cpu, dest_code, result);
+    }
+}
+
+/* The CE subtable. The prefix and second byte were already fetched. */
+static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
+                                  uint32_t *cost_out)
+{
+    mb_cpu *cpu = ctx->cpu;
+
+    /* 00-3F: 8-bit ALU with indexed and [HL] destinations. */
+    if (sub <= 0x3Fu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t family = (uint8_t)(sub & 0xF8u);
+        uint8_t form = (uint8_t)(sub & 0x07u);
+        uint8_t dd = 0u;
+        uint8_t dest = 0u;
+        uint8_t operand = 0u;
+        uint8_t result = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (form <= 3u) {
+            uint32_t addr;
+
+            if (form <= 1u) {
+                if (!fetch8(ctx, &dd)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                addr = (form == 0u) ? addr_ix_dd(cpu, dd)
+                                    : addr_iy_dd(cpu, dd);
+            } else {
+                addr = (form == 2u) ? addr_ix_l(cpu) : addr_iy_l(cpu);
+            }
+            if (!read8(ctx, addr, &operand)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            cpu->a = alu8_apply(cpu, family, cpu->a, operand);
+        } else {
+            uint32_t addr = addr_hl(cpu);
+
+            if (form == 5u) {
+                if (!fetch8(ctx, &operand)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+            } else if (form >= 6u) {
+                uint32_t src = (form == 6u) ? addr_ix(cpu) : addr_iy(cpu);
+
+                if (!read8(ctx, src, &operand)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+            } else {
+                operand = cpu->a; /* [HL],A */
+            }
+            if (!read8(ctx, addr, &dest)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            result = alu8_apply(cpu, family, dest, operand);
+            if (family != 0x30u && !write8(ctx, addr, result)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 40-5F: register <-> indexed memory transfers. */
+    if (sub >= 0x40u && sub <= 0x5Fu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t reg = (uint8_t)((sub >> 3) & 0x03u);
+        uint8_t mode = (uint8_t)(sub & 0x03u);
+        bool store = (sub & 0x04u) != 0u;
+        uint8_t dd = 0u;
+        uint8_t value = 0u;
+        uint32_t addr;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (mode <= 1u) {
+            if (!fetch8(ctx, &dd)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            addr = (mode == 0u) ? addr_ix_dd(cpu, dd) : addr_iy_dd(cpu, dd);
+        } else {
+            addr = (mode == 2u) ? addr_ix_l(cpu) : addr_iy_l(cpu);
+        }
+        if (store) {
+            if (!write8(ctx, addr, read_reg8(cpu, reg))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        } else {
+            if (!read8(ctx, addr, &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            write_reg8(cpu, reg, value);
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 60-63, 68-6B, 78-7B: memory <-> indexed memory transfers. */
+    if ((sub >= 0x60u && sub <= 0x63u) ||
+        (sub >= 0x68u && sub <= 0x6Bu) ||
+        (sub >= 0x78u && sub <= 0x7Bu)) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t mode = (uint8_t)(sub & 0x03u);
+        uint8_t dd = 0u;
+        uint8_t value = 0u;
+        uint32_t dst;
+        uint32_t src;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (sub < 0x68u) {
+            dst = addr_hl(cpu);
+        } else if (sub < 0x78u) {
+            dst = addr_ix(cpu);
+        } else {
+            dst = addr_iy(cpu);
+        }
+        if (mode <= 1u) {
+            if (!fetch8(ctx, &dd)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            src = (mode == 0u) ? addr_ix_dd(cpu, dd) : addr_iy_dd(cpu, dd);
+        } else {
+            src = (mode == 2u) ? addr_ix_l(cpu) : addr_iy_l(cpu);
+        }
+        if (!read8(ctx, src, &value)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!write8(ctx, dst, value)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 80-9F: shifts and rotates. */
+    if (sub >= 0x80u && sub <= 0x9Fu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        mb_shift_kind kind = (mb_shift_kind)((sub - 0x80u) >> 2);
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (form == 0u) {
+            cpu->a = exec_shift(cpu, kind, cpu->a);
+        } else if (form == 1u) {
+            cpu->b = exec_shift(cpu, kind, cpu->b);
+        } else if (form == 2u) {
+            uint8_t ll = 0u;
+
+            if (!fetch8(ctx, &ll)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!read8(ctx, addr_br_ll(cpu, ll), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = exec_shift(cpu, kind, value);
+            if (!write8(ctx, addr_br_ll(cpu, ll), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        } else {
+            if (!read8(ctx, addr_hl(cpu), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = exec_shift(cpu, kind, value);
+            if (!write8(ctx, addr_hl(cpu), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* A0-A3: CPL. */
+    if (sub >= 0xA0u && sub <= 0xA3u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (form == 0u) {
+            cpu->a = (uint8_t)~cpu->a;
+            apply_zn(cpu, cpu->a);
+        } else if (form == 1u) {
+            cpu->b = (uint8_t)~cpu->b;
+            apply_zn(cpu, cpu->b);
+        } else if (form == 2u) {
+            uint8_t ll = 0u;
+
+            if (!fetch8(ctx, &ll)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!read8(ctx, addr_br_ll(cpu, ll), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = (uint8_t)~value;
+            if (!write8(ctx, addr_br_ll(cpu, ll), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            apply_zn(cpu, value);
+        } else {
+            if (!read8(ctx, addr_hl(cpu), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = (uint8_t)~value;
+            if (!write8(ctx, addr_hl(cpu), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            apply_zn(cpu, value);
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* A4-A7: NEG. */
+    if (sub >= 0xA4u && sub <= 0xA7u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t form = (uint8_t)(sub & 0x03u);
+        uint8_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (form == 0u) {
+            cpu->a = exec_neg(cpu, cpu->a);
+        } else if (form == 1u) {
+            cpu->b = exec_neg(cpu, cpu->b);
+        } else if (form == 2u) {
+            uint8_t ll = 0u;
+
+            if (!fetch8(ctx, &ll)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!read8(ctx, addr_br_ll(cpu, ll), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = exec_neg(cpu, value);
+            if (!write8(ctx, addr_br_ll(cpu, ll), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        } else {
+            if (!read8(ctx, addr_hl(cpu), &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            value = exec_neg(cpu, value);
+            if (!write8(ctx, addr_hl(cpu), value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    if (sub == 0xA8u) { /* SEP: sign-extend A into B. */
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        cpu->b = (uint8_t)(((cpu->a & 0x80u) != 0u) ? 0xFFu : 0x00u);
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /*
+     * AE/AF: HALT and SLP. The standby transition belongs to the machine and
+     * the Phase 6 interrupt controller; at the CPU level the instruction
+     * retires with the documented cost and changes no register.
+     */
+    if (sub == 0xAEu || sub == 0xAFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* B0-BF: immediate logic and compare on B/L/H, plus CP BR,#hh. */
+    if (sub >= 0xB0u && sub <= 0xBFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t imm = 0u;
+        uint8_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch8(ctx, &imm)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (sub <= 0xB2u) {
+            uint8_t reg = (uint8_t)(sub - 0xB0u + 1u);
+
+            value = (uint8_t)(read_reg8(cpu, reg) & imm);
+            write_reg8(cpu, reg, value);
+            apply_zn(cpu, value);
+        } else if (sub <= 0xB6u) {
+            uint8_t reg = (uint8_t)(sub - 0xB4u + 1u);
+
+            value = (uint8_t)(read_reg8(cpu, reg) | imm);
+            write_reg8(cpu, reg, value);
+            apply_zn(cpu, value);
+        } else if (sub <= 0xBAu) {
+            uint8_t reg = (uint8_t)(sub - 0xB8u + 1u);
+
+            value = (uint8_t)(read_reg8(cpu, reg) ^ imm);
+            write_reg8(cpu, reg, value);
+            apply_zn(cpu, value);
+        } else if (sub <= 0xBEu) {
+            uint8_t reg = (uint8_t)(sub - 0xBCu + 1u);
+
+            apply_arith_flags(cpu, sub_flags(read_reg8(cpu, reg), imm, 0u));
+        } else { /* BF: CP BR,#hh */
+            apply_arith_flags(cpu, sub_flags(cpu->br, imm, 0u));
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* C0-CF: BR/SC/NB/EP/XP/YP transfers. */
+    if (sub >= 0xC0u && sub <= 0xCFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t imm = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        switch (sub) {
+        case 0xC0u:
+            cpu->a = cpu->br;
+            break;
+        case 0xC1u:
+            cpu->a = cpu->sc;
+            break;
+        case 0xC2u:
+            cpu->br = cpu->a;
+            break;
+        case 0xC3u:
+            cpu->sc = cpu->a;
+            break;
+        case 0xC4u:
+        case 0xC5u:
+        case 0xC6u:
+        case 0xC7u:
+            if (!fetch8(ctx, &imm)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (sub == 0xC4u) {
+                cpu->nb = imm;
+            } else if (sub == 0xC5u) {
+                cpu->ep = imm;
+            } else if (sub == 0xC6u) {
+                cpu->xp = imm;
+            } else {
+                cpu->yp = imm;
+            }
+            break;
+        case 0xC8u:
+            cpu->a = cpu->nb;
+            break;
+        case 0xC9u:
+            cpu->a = cpu->ep;
+            break;
+        case 0xCAu:
+            cpu->a = cpu->xp;
+            break;
+        case 0xCBu:
+            cpu->a = cpu->yp;
+            break;
+        case 0xCCu:
+            cpu->nb = cpu->a;
+            break;
+        case 0xCDu:
+            cpu->ep = cpu->a;
+            break;
+        case 0xCEu:
+            cpu->xp = cpu->a;
+            break;
+        default: /* CF: LD YP,A */
+            cpu->yp = cpu->a;
+            break;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* D0-D7: LD reg,[hhll]. */
+    if (sub >= 0xD0u && sub <= 0xD7u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint16_t hhll = 0u;
+        uint8_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch16(ctx, &hhll)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!read8(ctx, addr_hhll(cpu, hhll), &value)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        write_reg8(cpu, (uint8_t)(sub - 0xD0u), value);
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    if (sub == 0xD8u) { /* MLT */
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_mlt(cpu);
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+    if (sub == 0xD9u) { /* DIV */
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        mb_stop_reason reason;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        reason = exec_div(ctx);
+        if (reason != MB_STOP_NONE) {
+            return reason;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* E0-EF: extended-condition relative jumps. */
+    if (sub >= 0xE0u && sub <= 0xEFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t rr = 0u;
+        bool taken;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch8(ctx, &rr)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        taken = condition_ext(cpu, (uint8_t)(sub & 0x0Fu));
+        if (taken) {
+            branch_taken(cpu,
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+        } else {
+            branch_not_taken(cpu);
+        }
+        *cost_out = row_cost_cond(row, taken);
+        return MB_STOP_NONE;
+    }
+
+    /* F0-FF: extended-condition relative subroutine calls. */
+    if (sub >= 0xF0u && sub <= 0xFFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
+        uint8_t rr = 0u;
+        bool taken;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch8(ctx, &rr)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        taken = condition_ext(cpu, (uint8_t)(sub & 0x0Fu));
+        if (taken) {
+            uint16_t ret = cpu->pc;
+
+            if (!push8(ctx, cpu->cb)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!push16(ctx, ret)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            branch_taken(cpu,
+                         (uint16_t)(cpu->pc + (uint16_t)(int8_t)rr - 1u));
+        } else {
+            branch_not_taken(cpu);
+        }
+        *cost_out = row_cost_cond(row, taken);
+        return MB_STOP_NONE;
+    }
+
+    return record_unsupported(ctx);
+}
+
+/* The CF subtable. The prefix and second byte were already fetched. */
+static mb_stop_reason exec_cf_sub(mb_exec_ctx *ctx, uint8_t sub,
+                                  uint32_t *cost_out)
+{
+    mb_cpu *cpu = ctx->cpu;
+
+    /* 00-0F: ADD/ADC/SUB/SBC BA,rr. */
+    if (sub <= 0x0Fu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t kind = (uint8_t)((sub >> 2) & 0x03u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, kind, 0u, read_reg16(cpu, (uint8_t)(sub & 0x03u)));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 18-1B: CP BA,rr. */
+    if (sub >= 0x18u && sub <= 0x1Bu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, 4u, 0u, read_reg16(cpu, (uint8_t)(sub & 0x03u)));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 20-2F: ADD/ADC/SUB/SBC HL,rr. */
+    if (sub >= 0x20u && sub <= 0x2Fu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t kind = (uint8_t)((sub >> 2) & 0x03u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, kind, 1u, read_reg16(cpu, (uint8_t)(sub & 0x03u)));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 38-3B: CP HL,rr. */
+    if (sub >= 0x38u && sub <= 0x3Bu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, 4u, 1u, read_reg16(cpu, (uint8_t)(sub & 0x03u)));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 40-45: ADD IX/IY/SP,BA/HL. */
+    if (sub >= 0x40u && sub <= 0x45u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t dest = (sub <= 0x41u) ? 2u : (sub <= 0x43u ? 3u : 4u);
+        uint8_t src = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, 0u, dest, read_reg16(cpu, src));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 48-4D: SUB IX/IY/SP,BA/HL. */
+    if (sub >= 0x48u && sub <= 0x4Du) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t dest = (sub <= 0x49u) ? 2u : (sub <= 0x4Bu ? 3u : 4u);
+        uint8_t src = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, 2u, dest, read_reg16(cpu, src));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 5C-5D: CP SP,BA/HL. */
+    if (sub == 0x5Cu || sub == 0x5Du) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        exec_alu16(cpu, 4u, 4u,
+                   read_reg16(cpu, (uint8_t)((sub & 0x01u) ? 1u : 0u)));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 60-63: ADC/SBC BA/HL,#mmnn. */
+    if (sub >= 0x60u && sub <= 0x63u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint16_t operand = 0u;
+        uint8_t kind = (sub <= 0x61u) ? 1u : 3u;
+        uint8_t dest = (uint8_t)((sub & 0x01u) ? 1u : 0u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch16(ctx, &operand)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        exec_alu16(cpu, kind, dest, operand);
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 68/6A/6C/6E: SP immediate arithmetic and load. */
+    if (sub == 0x68u || sub == 0x6Au || sub == 0x6Cu || sub == 0x6Eu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint16_t operand = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch16(ctx, &operand)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (sub == 0x68u) {
+            exec_alu16(cpu, 0u, 4u, operand);
+        } else if (sub == 0x6Au) {
+            exec_alu16(cpu, 2u, 4u, operand);
+        } else if (sub == 0x6Cu) {
+            exec_alu16(cpu, 4u, 4u, operand);
+        } else {
+            cpu->sp = operand;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* 70-77: 16-bit transfers through [SP+dd]. */
+    if (sub >= 0x70u && sub <= 0x77u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t code = (uint8_t)(sub & 0x03u);
+        bool store = sub >= 0x74u;
+        uint8_t dd = 0u;
+        uint16_t value = 0u;
+        uint32_t addr;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch8(ctx, &dd)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        addr = addr_sp_dd(cpu, dd);
+        if (store) {
+            if (!write16(ctx, addr, read_reg16(cpu, code))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        } else {
+            if (!read16(ctx, addr, &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            write_reg16(cpu, code, value);
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    if (sub == 0x78u) { /* LD SP,[hhll] */
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint16_t hhll = 0u;
+        uint16_t value = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch16(ctx, &hhll)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!read16(ctx, addr_hhll(cpu, hhll), &value)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        cpu->sp = value;
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+    if (sub == 0x7Cu) { /* LD [hhll],SP */
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint16_t hhll = 0u;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (!fetch16(ctx, &hhll)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        if (!write16(ctx, addr_hhll(cpu, hhll), cpu->sp)) {
+            return MB_STOP_ILLEGAL_ACCESS;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* B0-BF: push and pop. */
+    if (sub >= 0xB0u && sub <= 0xBFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        switch (sub) {
+        case 0xB0u:
+        case 0xB1u:
+        case 0xB2u:
+        case 0xB3u:
+            if (!push8(ctx, read_reg8(cpu, (uint8_t)(sub - 0xB0u)))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            break;
+        case 0xB4u:
+        case 0xB5u:
+        case 0xB6u:
+        case 0xB7u: {
+            uint8_t value = 0u;
+
+            if (!pop8(ctx, &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            write_reg8(cpu, (uint8_t)(sub - 0xB4u), value);
+            break;
+        }
+        case 0xB8u:
+        case 0xB9u:
+            if (!push16(ctx, read_ba(cpu))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!push16(ctx, read_hl(cpu))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!push16(ctx, cpu->ix)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!push16(ctx, cpu->iy)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (!push8(ctx, cpu->br)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            if (sub == 0xB9u) {
+                if (!push8(ctx, cpu->ep)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                if (!push16(ctx,
+                            (uint16_t)(((uint16_t)cpu->xp << 8) |
+                                       (uint16_t)cpu->yp))) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+            }
+            break;
+        default: /* 0xBC POP ALL, 0xBD POP ALE */
+            if (sub == 0xBDu) {
+                uint16_t ip = 0u;
+
+                if (!pop16(ctx, &ip)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                cpu->yp = (uint8_t)(ip & 0xFFu);
+                cpu->xp = (uint8_t)(ip >> 8);
+                if (!pop8(ctx, &cpu->ep)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+            }
+            if (!pop8(ctx, &cpu->br)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            {
+                uint16_t value = 0u;
+
+                if (!pop16(ctx, &value)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                cpu->iy = value;
+                if (!pop16(ctx, &value)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                cpu->ix = value;
+                if (!pop16(ctx, &value)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                write_hl(cpu, value);
+                if (!pop16(ctx, &value)) {
+                    return MB_STOP_ILLEGAL_ACCESS;
+                }
+                write_ba(cpu, value);
+            }
+            break;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* C0-C7, D0-D7, D8-DF: 16-bit transfers through [HL], [IX] and [IY]. */
+    if (sub >= 0xC0u && sub <= 0xDFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t code = (uint8_t)(sub & 0x03u);
+        bool store = (sub & 0x04u) != 0u;
+        uint16_t value = 0u;
+        uint32_t addr;
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (sub <= 0xC7u) {
+            addr = addr_hl(cpu);
+        } else if (sub <= 0xD7u) {
+            addr = addr_ix(cpu);
+        } else {
+            addr = addr_iy(cpu);
+        }
+        if (store) {
+            if (!write16(ctx, addr, read_reg16(cpu, code))) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+        } else {
+            if (!read16(ctx, addr, &value)) {
+                return MB_STOP_ILLEGAL_ACCESS;
+            }
+            write_reg16(cpu, code, value);
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* E0-EF: 16-bit register transfers. */
+    if (sub >= 0xE0u && sub <= 0xEFu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+        uint8_t dest = (uint8_t)((sub >> 2) & 0x03u);
+        uint8_t src = (uint8_t)(sub & 0x03u);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        write_reg16(cpu, dest, read_reg16(cpu, src));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* F0-F3: LD SP,rr. */
+    if (sub >= 0xF0u && sub <= 0xF3u) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        cpu->sp = read_reg16(cpu, (uint8_t)(sub & 0x03u));
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    /* F4/F5/F8/F9/FA/FE: SP and PC reads. */
+    if (sub == 0xF4u || sub == 0xF5u || sub == 0xF8u || sub == 0xF9u ||
+        sub == 0xFAu || sub == 0xFEu) {
+        const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
+
+        if (row == NULL || !row->valid) {
+            return record_unsupported(ctx);
+        }
+        if (sub == 0xF4u) {
+            write_hl(cpu, cpu->sp);
+        } else if (sub == 0xF5u) {
+            write_hl(cpu, cpu->pc); /* PC+2: the fetched prefix and sub byte */
+        } else if (sub == 0xF8u) {
+            write_ba(cpu, cpu->sp);
+        } else if (sub == 0xF9u) {
+            write_ba(cpu, cpu->pc);
+        } else if (sub == 0xFAu) {
+            cpu->ix = cpu->sp;
+        } else {
+            cpu->iy = cpu->sp;
+        }
+        *cost_out = row_cost(row);
+        return MB_STOP_NONE;
+    }
+
+    return record_unsupported(ctx);
 }
 
 /* --- Reset ------------------------------------------------------------ */
@@ -1670,270 +2663,7 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch8(&ctx, &sub)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        switch (sub) {
-        case 0xC4u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!fetch8(&ctx, &value)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            cpu->nb = value;
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xC5u:
-        case 0xC6u:
-        case 0xC7u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!fetch8(&ctx, &value)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (sub == 0xC5u) {
-                cpu->ep = value;
-            } else if (sub == 0xC6u) {
-                cpu->xp = value;
-            } else {
-                cpu->yp = value;
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0x40u:
-        case 0x41u:
-        case 0x44u:
-        case 0x45u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            uint8_t dd = 0u;
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!fetch8(&ctx, &dd)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (sub == 0x40u || sub == 0x41u) {
-                uint32_t addr = (sub == 0x40u) ? addr_ix_dd(cpu, dd)
-                                               : addr_iy_dd(cpu, dd);
-
-                if (!read8(&ctx, addr, &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                cpu->a = value;
-            } else {
-                uint32_t addr = (sub == 0x44u) ? addr_ix_dd(cpu, dd)
-                                               : addr_iy_dd(cpu, dd);
-
-                if (!write8(&ctx, addr, cpu->a)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        /* Shift and rotate instructions, 80..9F. */
-        case 0x80u:
-        case 0x81u:
-        case 0x82u:
-        case 0x83u:
-        case 0x84u:
-        case 0x85u:
-        case 0x86u:
-        case 0x87u:
-        case 0x88u:
-        case 0x89u:
-        case 0x8Au:
-        case 0x8Bu:
-        case 0x8Cu:
-        case 0x8Du:
-        case 0x8Eu:
-        case 0x8Fu:
-        case 0x90u:
-        case 0x91u:
-        case 0x92u:
-        case 0x93u:
-        case 0x94u:
-        case 0x95u:
-        case 0x96u:
-        case 0x97u:
-        case 0x98u:
-        case 0x99u:
-        case 0x9Au:
-        case 0x9Bu:
-        case 0x9Cu:
-        case 0x9Du:
-        case 0x9Eu:
-        case 0x9Fu: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            mb_shift_kind kind = (mb_shift_kind)((sub - 0x80u) >> 2);
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (form == 0u) {
-                value = exec_shift(cpu, kind, cpu->a);
-                cpu->a = value;
-            } else if (form == 1u) {
-                value = exec_shift(cpu, kind, cpu->b);
-                cpu->b = value;
-            } else if (form == 2u) {
-                uint8_t ll = 0u;
-
-                if (!fetch8(&ctx, &ll)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                if (!read8(&ctx, addr_br_ll(cpu, ll), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = exec_shift(cpu, kind, value);
-                if (!write8(&ctx, addr_br_ll(cpu, ll), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            } else {
-                if (!read8(&ctx, addr_hl(cpu), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = exec_shift(cpu, kind, value);
-                if (!write8(&ctx, addr_hl(cpu), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        /* CPL, NEG and SEP. */
-        case 0xA0u:
-        case 0xA1u:
-        case 0xA2u:
-        case 0xA3u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (form == 0u) {
-                cpu->a = (uint8_t)~cpu->a;
-                apply_zn(cpu, cpu->a);
-            } else if (form == 1u) {
-                cpu->b = (uint8_t)~cpu->b;
-                apply_zn(cpu, cpu->b);
-            } else if (form == 2u) {
-                uint8_t ll = 0u;
-
-                if (!fetch8(&ctx, &ll)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                if (!read8(&ctx, addr_br_ll(cpu, ll), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = (uint8_t)~value;
-                if (!write8(&ctx, addr_br_ll(cpu, ll), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                apply_zn(cpu, value);
-            } else {
-                if (!read8(&ctx, addr_hl(cpu), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = (uint8_t)~value;
-                if (!write8(&ctx, addr_hl(cpu), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                apply_zn(cpu, value);
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xA4u:
-        case 0xA5u:
-        case 0xA6u:
-        case 0xA7u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            uint8_t form = (uint8_t)(sub & 0x03u);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (form == 0u) {
-                cpu->a = exec_neg(cpu, cpu->a);
-            } else if (form == 1u) {
-                cpu->b = exec_neg(cpu, cpu->b);
-            } else if (form == 2u) {
-                uint8_t ll = 0u;
-
-                if (!fetch8(&ctx, &ll)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                if (!read8(&ctx, addr_br_ll(cpu, ll), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = exec_neg(cpu, value);
-                if (!write8(&ctx, addr_br_ll(cpu, ll), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            } else {
-                if (!read8(&ctx, addr_hl(cpu), &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                value = exec_neg(cpu, value);
-                if (!write8(&ctx, addr_hl(cpu), value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xA8u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            cpu->b = (uint8_t)(((cpu->a & 0x80u) != 0u) ? 0xFFu : 0x00u);
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xD8u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            exec_mlt(cpu);
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xD9u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
-            mb_stop_reason reason;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            reason = exec_div(&ctx);
-            if (reason != MB_STOP_NONE) {
-                return reason;
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        default:
-            return record_unsupported(&ctx);
-        }
+        return exec_ce_sub(&ctx, sub, cost_out);
     }
     case 0xCFu: {
         uint8_t sub = 0u;
@@ -1941,136 +2671,7 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         if (!fetch8(&ctx, &sub)) {
             return MB_STOP_ILLEGAL_ACCESS;
         }
-        switch (sub) {
-        case 0x6Eu: {
-            const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
-            uint16_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!fetch16(&ctx, &value)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            cpu->sp = value;
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xB0u:
-        case 0xB1u:
-        case 0xB2u:
-        case 0xB3u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!push8(&ctx, read_reg8(cpu, (uint8_t)(sub - 0xB0u)))) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xB4u:
-        case 0xB5u:
-        case 0xB6u:
-        case 0xB7u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
-            uint8_t value = 0u;
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!pop8(&ctx, &value)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            write_reg8(cpu, (uint8_t)(sub - 0xB4u), value);
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xB8u:
-        case 0xB9u: {
-            const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (!push16(&ctx, read_ba(cpu))) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (!push16(&ctx, read_hl(cpu))) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (!push16(&ctx, cpu->ix)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (!push16(&ctx, cpu->iy)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (!push8(&ctx, cpu->br)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            if (sub == 0xB9u) {
-                if (!push8(&ctx, cpu->ep)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                if (!push16(&ctx,
-                            (uint16_t)(((uint16_t)cpu->xp << 8) |
-                                       (uint16_t)cpu->yp))) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        case 0xBCu:
-        case 0xBDu: {
-            const mb_isa_row *row = mb_isa_lookup(0xCFu, sub);
-
-            if (row == NULL || !row->valid) {
-                return record_unsupported(&ctx);
-            }
-            if (sub == 0xBDu) {
-                uint16_t ip = 0u;
-
-                if (!pop16(&ctx, &ip)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                cpu->yp = (uint8_t)(ip & 0xFFu);
-                cpu->xp = (uint8_t)(ip >> 8);
-                if (!pop8(&ctx, &cpu->ep)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-            }
-            if (!pop8(&ctx, &cpu->br)) {
-                return MB_STOP_ILLEGAL_ACCESS;
-            }
-            {
-                uint16_t value = 0u;
-
-                if (!pop16(&ctx, &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                cpu->iy = value;
-                if (!pop16(&ctx, &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                cpu->ix = value;
-                if (!pop16(&ctx, &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                write_hl(cpu, value);
-                if (!pop16(&ctx, &value)) {
-                    return MB_STOP_ILLEGAL_ACCESS;
-                }
-                write_ba(cpu, value);
-            }
-            *cost_out = row_cost(row);
-            return MB_STOP_NONE;
-        }
-        default:
-            return record_unsupported(&ctx);
-        }
+        return exec_cf_sub(&ctx, sub, cost_out);
     }
     /* D0..DF: 16-bit immediate subtraction/compare, memory-immediate ALU,
      * PACK and UPCK. */
