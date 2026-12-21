@@ -31,8 +31,9 @@ fi
 LC_ALL=C
 export LC_ALL
 
-corpus=${MINIBREAD_SWEEP_DIR:-.local/carts}
-map_file=${MINIBREAD_SWEEP_MAP:-.local/sweep-map.txt}
+local_root=${MINIBREAD_LOCAL_ROOT:-.local}
+corpus=${MINIBREAD_SWEEP_DIR:-$local_root/carts}
+map_file=${MINIBREAD_SWEEP_MAP:-$local_root/sweep-map.txt}
 # The per-image JSON documents live beside the mapping file. This keeps a
 # fixture map under build/sweep-fixture/ writing build/sweep-fixture/img-NN.json
 # without a hardcoded scratch directory.
@@ -44,8 +45,10 @@ fi
 usage() {
     printf 'Usage: %s [--help]\n' "${0##*/}"
     printf 'Scans the local cartridge corpus with the fast-boot diagnostic.\n'
-    printf '  MINIBREAD_SWEEP_DIR  corpus root (default .local/carts)\n'
-    printf '  MINIBREAD_SWEEP_MAP  mapping file (default .local/sweep-map.txt)\n'
+    printf '  MINIBREAD_SWEEP_DIR  corpus root (default %s/carts)\n' \
+        "$local_root"
+    printf '  MINIBREAD_SWEEP_MAP  mapping file (default %s/sweep-map.txt)\n' \
+        "$local_root"
 }
 
 case "${1:-}" in
@@ -66,7 +69,7 @@ case "${1:-}" in
 esac
 
 # An empty or missing corpus is a successful zero-image run. Never create the
-# corpus root or the private .local/ root.
+# corpus root or the private local root.
 have_images=0
 for path in "$corpus"/*.min; do
     if [ -f "$path" ]; then

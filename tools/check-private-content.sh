@@ -91,6 +91,17 @@ while IFS= read -r path; do
         exit 1
     fi
 
+    # A specific file under the ignored local root is a private path, even
+    # when it is relative. A bare `.local/` root (as in the declared ignore
+    # rule) is not; this pattern requires a filename with an extension.
+    if matches=$(grep -nE '\.local/[^[:space:]]*\.[A-Za-z0-9]+' \
+            -- "$path" 2>/dev/null); then
+        printf '%s\n' \
+            "FAIL: private-content gate found a local private path in $path:" >&2
+        printf '%s\n' "$matches" >&2
+        exit 1
+    fi
+
     file_hash=$($hash_cmd "$path" | awk '{print $1}')
     if [ "$file_hash" = "$manual_pdf_sha256" ]; then
         printf '%s\n' \

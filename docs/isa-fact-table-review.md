@@ -20,9 +20,10 @@ cross-check that the scan cannot perform.
   resolved by the map plus detailed page over the instruction list, as the
   manual's own cross-references disagree in two places.
 
-The two read passes were performed on the manual at the path held under
-`.local/reference/`; neither the PDF nor extracted text is tracked. A second
-human reader is still recommended before the first public release.
+The two read passes were performed on the manual held under the ignored local
+root named by `MINIBREAD_LOCAL_ROOT`; neither the PDF nor extracted text is
+tracked. A second human reader is still recommended before the first public
+release.
 
 ## Spot check (30 rows)
 

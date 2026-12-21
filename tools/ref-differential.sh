@@ -13,10 +13,10 @@
 #   --fallback    describe the whole-run frame-hash fallback; manual-only
 #   --help        usage
 #
-# The default differential needs a local harness at .local/ref/mame-ref.lua,
-# a local ROM set at .local/ref/roms/pokemini, and MAME 0.289 with the minx
-# CPU and pokemini driver on PATH. It prints only counts and the pin: never a
-# BIOS/ROM hash, a path, a filename or a title.
+# The default differential needs a local harness, a local ROM set and MAME
+# 0.289 with the minx CPU and pokemini driver on PATH, all under the ignored
+# local root (`MINIBREAD_LOCAL_ROOT`, default `.local`). It prints only counts
+# and the pin: never a BIOS/ROM hash, a path, a filename or a title.
 #
 # The fallback compares a per-frame logical-framebuffer CRC32 stream for a
 # fixed frame budget. It can prove that the whole-run trajectory agrees at a

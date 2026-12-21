@@ -181,7 +181,7 @@ printf 'cartridge candidate-1.min\n' > "$rom_name"
 printf '%s\n' "$(printf '\116\111\116\124\105\116\104\117')" > "$firmware"
 printf 'digest %064d\n' 0 > "$hash_record"
 printf 'caf\303\251\n' > "$non_ascii"
-printf 'mapping .local/map.txt\n' > "$private_root"
+printf 'mapping .local/map\n' > "$private_root"
 
 case7_ok=1
 if ! MINIBREAD_RECORD="$clean" tools/phase4-private-inputs.sh \

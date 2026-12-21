@@ -51,6 +51,7 @@ secret="$dir/secret.txt"
 no_git_worktree="$dir/no-git-worktree"
 manual_marker="$dir/manual_marker.txt"
 clean_file="$dir/clean.txt"
+local_private_path="$dir/local_private_path.txt"
 
 cat > "$private_path" <<'EOF'
 owner home: /Users/example/private
@@ -84,6 +85,7 @@ EOF
 } > "$manual_marker"
 
 printf '%s\n' 'clean synthetic text' > "$clean_file"
+printf '%s\n' 'artifact .local/reference/private.pdf' > "$local_private_path"
 
 # --- Direction 1: the clean tracked tree is accepted. ---
 if tools/check-private-content.sh >/dev/null; then
@@ -97,6 +99,12 @@ if tools/check-private-content.sh "$private_path" >/dev/null 2>&1; then
     fail "planted private path accepted"
 else
     pass "planted private path rejected"
+fi
+
+if tools/check-private-content.sh "$local_private_path" >/dev/null 2>&1; then
+    fail "planted local private path accepted"
+else
+    pass "planted local private path rejected"
 fi
 
 if tools/check-private-content.sh "$bios_signature" >/dev/null 2>&1; then
@@ -129,17 +137,26 @@ else
     fail "clean file rejected"
 fi
 
-# The manual PDF is private and stays under .local/. When it is present, the
-# hash check must reject it; CI and a fresh checkout legitimately skip.
-manual_pdf=.local/reference/s1c88_core_cpu_manual.pdf
-if [ -f "$manual_pdf" ]; then
-    if tools/check-private-content.sh "$manual_pdf" >/dev/null 2>&1; then
-        fail "local manual PDF accepted"
-    else
-        pass "local manual PDF rejected by its SHA-256"
+# The reference manual is private and stays under the ignored local root.
+# When a reference artifact is present, the hash check must reject it; CI and
+# a fresh checkout legitimately skip. The filename is never named here.
+local_root=${MINIBREAD_LOCAL_ROOT:-.local}
+manual_dir=$local_root/reference
+manual_found=0
+manual_rejected=0
+for manual_file in "$manual_dir"/*; do
+    [ -f "$manual_file" ] || continue
+    manual_found=1
+    if ! tools/check-private-content.sh "$manual_file" >/dev/null 2>&1; then
+        manual_rejected=1
     fi
+done
+if [ "$manual_found" -eq 0 ]; then
+    printf '%s\n' "SKIP: local reference artifact absent (NOT RUN)"
+elif [ "$manual_rejected" -eq 1 ]; then
+    pass "local reference artifact rejected by its SHA-256"
 else
-    printf '%s\n' "SKIP: local manual PDF absent (NOT RUN)"
+    fail "local reference artifact accepted"
 fi
 
 # --- Direction 3: a clean fixture carrying the discriminator is accepted. ---

@@ -12,13 +12,13 @@ after the repository root is resolved: a fixed refusal line goes to stderr
 and the process exits 2 before any directory is read. A CI run therefore
 never touches the private corpus.
 
-The corpus root is `$MINIBREAD_SWEEP_DIR`, defaulting to `.local/carts`.
-Only `*.min` files are considered, in `LC_ALL=C` sorted filename order. The
-sweep emits opaque sequential identifiers `img-01`, `img-02`, ... in that
-order.
+The corpus root is `$MINIBREAD_SWEEP_DIR`, defaulting to `$local_root/carts`,
+where `$local_root` is the ignored local root. Only `*.min` files are
+considered, in `LC_ALL=C` sorted filename order. The sweep emits opaque
+sequential identifiers `img-01`, `img-02`, ... in that order.
 
 The mapping file is `$MINIBREAD_SWEEP_MAP`, defaulting to
-`.local/sweep-map.txt`. It is the only place a filename is written, it is
+`$local_root/sweep-map.txt`. It is the only place a filename is written, it is
 rewritten on every non-empty run, and it is never tracked. An empty or
 missing corpus exits before truncation, so a mapping from an earlier run is
 left in place. The per-image JSON documents are written beside it, in
