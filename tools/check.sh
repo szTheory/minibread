@@ -67,6 +67,13 @@ tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
     src/machine.c src/display.c src/input.c src/audio.c src/eeprom.c \
     src/libretro.c
 sh tests/test_core_purity.sh
+
+# CPU conformance gates: the coverage manifest and the mutant matrix fail
+# early with a clear line, before the slower full check. cpu-smoke is the fast
+# lane; cpu-mutant-check is the full planted-variant matrix.
+make cpu-smoke
+make cpu-mutant-check
+
 tools/check-fast.sh
 make check
 make planted-fault-check

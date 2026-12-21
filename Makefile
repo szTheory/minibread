@@ -477,7 +477,9 @@ check-fast: $(BUILD)/test_tracer $(BUILD)/test_bus $(BUILD)/test_loader \
 
 # Also compile and link the shipped runner so the host boundary (file-size and
 # CLI validation in src/main.c) is covered by the advertised check target.
-check: test-unit test-integration $(BUILD)/minibread
+# The fast CPU lane joins here; the slower mutant matrix stays out of check and
+# runs from tools/check.sh and make cpu-mutant-check.
+check: cpu-smoke test-unit test-integration $(BUILD)/minibread
 
 # Local-only cartridge sweep: it reads the owner's private corpus under
 # .local/ and is deliberately absent from check, check-fast and tools/check.sh.
