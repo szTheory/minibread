@@ -41,8 +41,9 @@ static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
                  "[--boot MODE] [--cycles N] [--frames N] [--stop-at handoff] "
-                 "[--input PATH] [--frame-out PATH] [--audio-out PATH] "
-                 "[--save PATH] [--rtc SECONDS] [--json] [--version] [--help]\n",
+                 "[--input PATH] [--frame-out PATH] [--frame-hashes PATH] "
+                 "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
+                 "[--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
@@ -57,6 +58,8 @@ static void usage(FILE *out, const char *program)
                  "(requires --frames)\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a "
                  "P6 PPM (requires --frames)\n");
+    fprintf(out, "  --frame-hashes PATH  write one CRC32 frame hash per "
+                 "retained frame (requires --frames)\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
     fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
     fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
@@ -476,12 +479,52 @@ static int write_wav(const char *path, const mb_audio *audio)
     return 0;
 }
 
+/*
+ * Write one "frame <n> <8 lowercase hex>" line per retained frame in
+ * chronological order. The ring retains at most MB_FRAME_HASH_CAP entries, so
+ * the stream starts at frame_hash_count - MB_FRAME_HASH_CAP when older frames
+ * have been dropped. The path is a %s argument, never a format string, and the
+ * file is opened only here at the host boundary.
+ */
+static int write_frame_hashes(const char *path, const mb_machine *m)
+{
+    FILE *file;
+    uint32_t start;
+    uint32_t n;
+
+    file = fopen(path, "w");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open frame hash output %s\n", path);
+        return -1;
+    }
+    start = m->frame_hash_count > MB_FRAME_HASH_CAP
+                ? m->frame_hash_count - MB_FRAME_HASH_CAP
+                : 0u;
+    for (n = start; n < m->frame_hash_count; n++) {
+        uint32_t hash = m->frame_hashes[n % MB_FRAME_HASH_CAP];
+
+        if (fprintf(file, "frame %u %08x\n", (unsigned)n,
+                    (unsigned)hash) < 0) {
+            fprintf(stderr, "error: cannot write frame hash output %s\n",
+                    path);
+            fclose(file);
+            return -1;
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "error: cannot close frame hash output %s\n", path);
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *bios_path = "fixtures/bios_reset_witness.bin";
     const char *cart_path = "fixtures/reset_witness.min";
     const char *input_path = NULL;
     const char *frame_out_path = NULL;
+    const char *frame_hashes_path = NULL;
     const char *audio_out_path = NULL;
     const char *save_path = NULL;
     uint64_t budget = MB_DEFAULT_CYCLE_BUDGET;
@@ -646,6 +689,12 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             frame_out_path = argv[++i];
+        } else if (strcmp(arg, "--frame-hashes") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --frame-hashes requires a path\n");
+                return MB_EXIT_USAGE;
+            }
+            frame_hashes_path = argv[++i];
         } else if (strcmp(arg, "--audio-out") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --audio-out requires a path\n");
@@ -713,6 +762,15 @@ int main(int argc, char **argv)
      */
     if (frame_out_path != NULL && !frames_limited) {
         fprintf(stderr, "error: --frame-out requires --frames\n");
+        return MB_EXIT_USAGE;
+    }
+
+    /*
+     * --frame-hashes needs the frame tick that fills the ring, so it requires
+     * the same frame bound as --frame-out.
+     */
+    if (frame_hashes_path != NULL && !frames_limited) {
+        fprintf(stderr, "error: --frame-hashes requires --frames\n");
         return MB_EXIT_USAGE;
     }
 
@@ -944,6 +1002,12 @@ int main(int argc, char **argv)
             mb_machine_render_now(&machine);
         }
         if (write_ppm(frame_out_path, &machine.display) != 0) {
+            return MB_EXIT_USAGE;
+        }
+    }
+
+    if (frame_hashes_path != NULL) {
+        if (write_frame_hashes(frame_hashes_path, &machine) != 0) {
             return MB_EXIT_USAGE;
         }
     }

@@ -145,3 +145,29 @@ uint8_t mb_prc_origin_y(const mb_prc *p)
 {
     return p->origin_y;
 }
+
+void mb_prc_oam_histogram(const uint8_t *ram, uint32_t histogram[16],
+                          uint32_t *bit6_set)
+{
+    uint32_t i;
+
+    memset(histogram, 0, 16u * sizeof(histogram[0]));
+    if (bit6_set != NULL) {
+        *bit6_set = 0u;
+    }
+    if (ram == NULL) {
+        return;
+    }
+
+    for (i = 0u; i < MB_OAM_ENTRIES; i++) {
+        size_t offset = (size_t)(MB_OAM_BASE - MB_RAM_BASE) +
+                        (size_t)i * MB_OAM_ENTRY_BYTES +
+                        (size_t)MB_OAM_ENTRY_BYTES - 1u;
+        uint8_t flags = ram[offset];
+
+        histogram[flags & 0x0Fu]++;
+        if ((flags & 0x40u) != 0u && bit6_set != NULL) {
+            (*bit6_set)++;
+        }
+    }
+}

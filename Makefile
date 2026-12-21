@@ -577,8 +577,9 @@ phase6-handoff-check: $(BUILD)/minibread $(BUILD)/test_handoff $(BUILD)/test_rep
 	sh tests/test_private_content.sh
 
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
-                   $(BUILD)/test_scenario
+                   $(BUILD)/test_scenario $(BUILD)/minibread
 	./tests/run_tests.sh
+	sh tests/prc_scene.sh
 
 # Build the clean and mutant runners, then prove every injected defect,
 # including the deliberate CPU mutation, turns the expected check red.

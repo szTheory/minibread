@@ -95,6 +95,7 @@ tools/check-fast.sh
 make check
 make planted-fault-check
 sh tests/play_scenario.sh
+sh tests/prc_scene.sh
 
 # --- R0-R3 on the packaged artifact and the claims gate --------------------
 make libretro test-libretro

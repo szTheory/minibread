@@ -72,6 +72,47 @@ static const char *fault_phase_name(const mb_machine *m)
     return "bios";
 }
 
+/* Retained per-frame hash entries: the ring never holds more than the cap. */
+static uint32_t retained_frame_count(const mb_machine *m)
+{
+    return m->frame_hash_count < MB_FRAME_HASH_CAP ? m->frame_hash_count
+                                                   : MB_FRAME_HASH_CAP;
+}
+
+/* Distinct CRC32 values over the retained ring window. */
+static uint32_t distinct_frame_hashes(const mb_machine *m)
+{
+    uint32_t count = retained_frame_count(m);
+    uint32_t distinct = 0u;
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0u; i < count; i++) {
+        bool seen = false;
+
+        for (j = 0u; j < i; j++) {
+            if (m->frame_hashes[i] == m->frame_hashes[j]) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            distinct++;
+        }
+    }
+    return distinct;
+}
+
+/* Assemble a 24-bit little-endian value from the device's last[] values. */
+static uint32_t prc_last24(const mb_prc *prc, uint32_t addr)
+{
+    uint32_t index = addr - MB_PRC_BASE;
+
+    return (uint32_t)prc->last[index] |
+           ((uint32_t)prc->last[index + 1u] << 8) |
+           ((uint32_t)prc->last[index + 2u] << 16);
+}
+
 /*
  * Declared stock handoff expectations (D-09). These are the observed stock
  * values, not the fast-boot profile constants: the stock SC is $80, while the
@@ -181,9 +222,37 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "fault_kind: %s\n", mb_fault_kind_name(f->kind));
     fprintf(out, "step_index: %" PRIu64 "\n", f->step_index);
     fprintf(out, "frames: %u\n", (unsigned)m->frame_index);
-    fprintf(out, "display: lit_pixels=%lu width=%u height=%u\n",
-            (unsigned long)mb_display_lit_pixels(&m->display),
-            (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
+    {
+        uint32_t histogram[16];
+        uint32_t bit6 = 0u;
+
+        mb_prc_oam_histogram(m->ram, histogram, &bit6);
+        fprintf(out,
+                "display: lit_pixels=%lu width=%u height=%u "
+                "frame_hash=0x%08X distinct=%u\n",
+                (unsigned long)mb_display_lit_pixels(&m->display),
+                (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT,
+                (unsigned)mb_display_frame_hash(&m->display),
+                (unsigned)distinct_frame_hashes(m));
+        fprintf(out,
+                "prc: mode_writes=%u mode_last=0x%02X rate_writes=%u "
+                "rate_last=0x%02X scroll_x_writes=%u scroll_y_writes=%u "
+                "scroll_x_last=0x%02X scroll_y_last=0x%02X origin_x=%u "
+                "origin_y=%u map_base_last=0x%06X sprite_base_last=0x%06X "
+                "oam_bit6_set=%u\n",
+                (unsigned)m->prc.writes[MB_PRC_MODE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_MODE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_RATE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_RATE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_SCROLL_X_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_SCROLL_Y_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_SCROLL_X_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_SCROLL_Y_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.origin_x, (unsigned)m->prc.origin_y,
+                (unsigned)prc_last24(&m->prc, MB_PRC_MAP_ADDR),
+                (unsigned)prc_last24(&m->prc, MB_PRC_SPR_ADDR),
+                (unsigned)bit6);
+    }
     fprintf(out, "rtc: %u\n", (unsigned)m->rtc.seconds);
     fprintf(out, "audio: samples=%" PRIu64 " rate=%u peak=%d clipped=%s\n",
             m->audio.generated, (unsigned)MB_AUDIO_RATE,
@@ -306,9 +375,48 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "  \"frames\": %u,\n", (unsigned)m->frame_index);
     fprintf(out,
             "  \"display\": {\"lit_pixels\": %lu, \"width\": %u, "
-            "\"height\": %u},\n",
+            "\"height\": %u, \"frame_hash\": %u, \"frame_hash_count\": %u, "
+            "\"distinct_frame_hashes\": %u},\n",
             (unsigned long)mb_display_lit_pixels(&m->display),
-            (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
+            (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT,
+            (unsigned)mb_display_frame_hash(&m->display),
+            (unsigned)retained_frame_count(m),
+            (unsigned)distinct_frame_hashes(m));
+    {
+        uint32_t histogram[16];
+        uint32_t bit6 = 0u;
+
+        mb_prc_oam_histogram(m->ram, histogram, &bit6);
+        fprintf(out,
+                "  \"prc\": {\"mode_writes\": %u, \"mode_last\": %u, "
+                "\"rate_writes\": %u, \"rate_last\": %u, "
+                "\"scroll_x_writes\": %u, \"scroll_y_writes\": %u, "
+                "\"scroll_x_last\": %u, \"scroll_y_last\": %u, "
+                "\"origin_x\": %u, \"origin_y\": %u, "
+                "\"map_base_last\": %u, \"sprite_base_last\": %u, "
+                "\"oam_flag_histogram\": [%u, %u, %u, %u, %u, %u, %u, %u, "
+                "%u, %u, %u, %u, %u, %u, %u, %u], \"oam_bit6_set\": %u},\n",
+                (unsigned)m->prc.writes[MB_PRC_MODE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_MODE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_RATE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_RATE_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_SCROLL_X_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.writes[MB_PRC_SCROLL_Y_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_SCROLL_X_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.last[MB_PRC_SCROLL_Y_ADDR - MB_PRC_BASE],
+                (unsigned)m->prc.origin_x, (unsigned)m->prc.origin_y,
+                (unsigned)prc_last24(&m->prc, MB_PRC_MAP_ADDR),
+                (unsigned)prc_last24(&m->prc, MB_PRC_SPR_ADDR),
+                (unsigned)histogram[0], (unsigned)histogram[1],
+                (unsigned)histogram[2], (unsigned)histogram[3],
+                (unsigned)histogram[4], (unsigned)histogram[5],
+                (unsigned)histogram[6], (unsigned)histogram[7],
+                (unsigned)histogram[8], (unsigned)histogram[9],
+                (unsigned)histogram[10], (unsigned)histogram[11],
+                (unsigned)histogram[12], (unsigned)histogram[13],
+                (unsigned)histogram[14], (unsigned)histogram[15],
+                (unsigned)bit6);
+    }
     fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc.seconds);
     fprintf(out,
             "  \"audio\": {\"samples\": %" PRIu64 ", \"rate\": %u, "

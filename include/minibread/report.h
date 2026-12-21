@@ -63,8 +63,18 @@
  * stop: "bios" before the handoff was reached, "none" for the handoff stop
  * itself, and "game" after the handoff was reached. The handoff stop is a
  * success stop: reason "handoff_reached" and status "pass".
+ *
+ * Schema 5 adds three fields to the "display" object: "frame_hash" (the CRC32
+ * of the current 768-byte logical frame), "frame_hash_count" (the number of
+ * retained entries in the per-frame ring, bounded by MB_FRAME_HASH_CAP) and
+ * "distinct_frame_hashes" (the distinct count over the retained window). It
+ * also adds the top-level "prc" object: counts and fixed register values only
+ * (mode/rate/scroll write counts and last values, the latched origin, the last
+ * 24-bit map and sprite bases, and the 16-bin OAM flag histogram plus the
+ * bit-6 count). No path, filename, hash-of-private-content or title is ever
+ * emitted in the prc object.
  */
-#define MB_JSON_SCHEMA_VERSION 4
+#define MB_JSON_SCHEMA_VERSION 5
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1

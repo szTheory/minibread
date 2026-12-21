@@ -199,6 +199,34 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key(json, "frames") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "display") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "lit_pixels") != NULL);
+    /*
+     * Schema 5: the display hash fields and the top-level prc evidence object.
+     * The prc object is counts and fixed register values only.
+     */
+    {
+        static const char *const prc_keys[] = {
+            "mode_writes", "mode_last", "rate_writes", "rate_last",
+            "scroll_x_writes", "scroll_y_writes", "scroll_x_last",
+            "scroll_y_last", "origin_x", "origin_y", "map_base_last",
+            "sprite_base_last", "oam_bit6_set"
+        };
+        long long value = -1;
+        size_t k;
+
+        TEST_ASSERT_TRUE(find_key(json, "frame_hash") != NULL);
+        TEST_ASSERT_EQ(0, json_int(json, "frame_hash_count", &value));
+        TEST_ASSERT_TRUE(value >= 0);
+        TEST_ASSERT_EQ(0, json_int(json, "distinct_frame_hashes", &value));
+        TEST_ASSERT_TRUE(value >= 0);
+        TEST_ASSERT_TRUE(find_key(json, "prc") != NULL);
+        for (k = 0u; k < sizeof(prc_keys) / sizeof(prc_keys[0]); k++) {
+            TEST_ASSERT_EQ(0,
+                           json_int_in(json, "\"prc\"", prc_keys[k], &value));
+            TEST_ASSERT_TRUE(value >= 0);
+        }
+        TEST_ASSERT_TRUE(find_key_in(json, "\"prc\"",
+                                     "oam_flag_histogram") != NULL);
+    }
     /* Schema 3: every document states the resolved cartridge layout. */
     TEST_ASSERT_EQ(0, json_string(json, "cart_layout", cart_layout,
                                   sizeof(cart_layout)));

@@ -48,4 +48,12 @@ mb_dev_result mb_prc_write(void *ctx, uint32_t addr, uint8_t value);
 uint8_t mb_prc_origin_x(const mb_prc *p);
 uint8_t mb_prc_origin_y(const mb_prc *p);
 
+/*
+ * Count the OAM flag bytes at $1300 over the 24 entries: histogram[flags & 0x0F]
+ * and the number of entries with bit 6 set. ram is the machine's 4 KiB RAM
+ * base. The OAM layout stays in this module; the caller only sees counts.
+ */
+void mb_prc_oam_histogram(const uint8_t *ram, uint32_t histogram[16],
+                          uint32_t *bit6_set);
+
 #endif /* MB_PRC_H */
