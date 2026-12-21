@@ -499,6 +499,7 @@ RETRO_API void retro_run(void)
          */
         if (reason == MB_STOP_UNSUPPORTED_OPCODE ||
             reason == MB_STOP_ILLEGAL_ACCESS ||
+            reason == MB_STOP_ZERO_DIVISION ||
             reason == MB_STOP_CYCLE_BUDGET_EXHAUSTED) {
             g.fault = reason;
         }

@@ -70,7 +70,8 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
 static bool is_real_fault(mb_stop_reason reason)
 {
     return reason == MB_STOP_UNSUPPORTED_OPCODE ||
-           reason == MB_STOP_ILLEGAL_ACCESS;
+           reason == MB_STOP_ILLEGAL_ACCESS ||
+           reason == MB_STOP_ZERO_DIVISION;
 }
 
 /*

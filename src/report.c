@@ -26,6 +26,8 @@ const char *mb_report_reason_name(mb_stop_reason reason)
         return "cycle_budget_exhausted";
     case MB_STOP_FRAMES_ELAPSED:
         return "frames_elapsed";
+    case MB_STOP_ZERO_DIVISION:
+        return "zero_division";
     }
     return "unknown";
 }

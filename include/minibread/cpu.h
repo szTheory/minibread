@@ -12,7 +12,14 @@ typedef enum {
     MB_STOP_UNSUPPORTED_OPCODE,
     MB_STOP_ILLEGAL_ACCESS,
     MB_STOP_CYCLE_BUDGET_EXHAUSTED,
-    MB_STOP_FRAMES_ELAPSED
+    MB_STOP_FRAMES_ELAPSED,
+    /*
+     * A zero divisor on CE:D9 DIV. The hardware raises its zero-division
+     * exception (vector 0002); the interrupt controller that completes that
+     * entry is Phase 6, so this closed reason names the stop without
+     * classifying a valid instruction as an unsupported opcode.
+     */
+    MB_STOP_ZERO_DIVISION
 } mb_stop_reason;
 
 /*

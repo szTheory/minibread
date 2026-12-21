@@ -208,6 +208,29 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx)
     return MB_STOP_UNSUPPORTED_OPCODE;
 }
 
+static mb_stop_reason record_zero_division(mb_exec_ctx *ctx)
+{
+    ctx->fault->reason = MB_STOP_ZERO_DIVISION;
+    ctx->fault->kind = MB_FAULT_EXCEPTION;
+    ctx->fault->step_index = ctx->cpu->step_index;
+    ctx->fault->instr_pc = ctx->instr;
+    ctx->fault->opcode[0] = ctx->opcode[0];
+    ctx->fault->opcode[1] = ctx->opcode[1];
+    ctx->fault->opcode[2] = ctx->opcode[2];
+    ctx->fault->opcode[3] = ctx->opcode[3];
+    ctx->fault->opcode_len = ctx->opcode_len;
+    ctx->fault->address = ctx->instr;
+    ctx->fault->has_address = true;
+    ctx->fault->is_fetch = true;
+#ifdef MB_TEST_MUTATE_FAULT_BANK
+    /* Test-only mutant: omit the code bank from the fault record. */
+    ctx->fault->code_bank = 0u;
+#else
+    ctx->fault->code_bank = ctx->cpu->cb;
+#endif
+    return MB_STOP_ZERO_DIVISION;
+}
+
 /* --- Bus helpers ------------------------------------------------------ */
 
 static bool read8(mb_exec_ctx *ctx, uint32_t addr, uint8_t *out)
@@ -1075,9 +1098,10 @@ static void exec_mlt(mb_cpu *cpu)
 
 /*
  * DIV divides HL by A. A zero divisor raises the hardware's zero-division
- * exception, whose entry is outside this plan; report it as an unsupported
- * stop with the full context rather than inventing a result. A quotient
- * wider than 8 bits leaves HL untouched and sets V, per the manual.
+ * exception, whose entry needs the Phase 6 interrupt controller; report a
+ * named zero_division stop with the full context rather than classifying a
+ * valid instruction as an unsupported opcode. A quotient wider than 8 bits
+ * leaves HL untouched and sets V, per the manual.
  */
 static mb_stop_reason exec_div(mb_exec_ctx *ctx)
 {
@@ -1088,7 +1112,7 @@ static mb_stop_reason exec_div(mb_exec_ctx *ctx)
     uint8_t flags = 0u;
 
     if (cpu->a == 0u) {
-        return record_unsupported(ctx);
+        return record_zero_division(ctx);
     }
     quotient = (uint32_t)dividend / (uint32_t)cpu->a;
     remainder = (uint8_t)((uint32_t)dividend % (uint32_t)cpu->a);

@@ -1487,6 +1487,37 @@ static int test_cf_subtable(void)
 }
 
 /*
+ * A zero divisor is a named zero_division stop, not an unsupported opcode.
+ * The dividend and divisor are left in place because the Phase 6 controller
+ * owns the exception entry.
+ */
+static int test_div_zero_reason(void)
+{
+    static const uint8_t div_code[] = { 0xCEu, 0xD9u };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    prepare(&m);
+    poke(&m, 0x1000u, div_code, sizeof(div_code));
+    m.cpu.pc = 0x1000u;
+    m.cpu.h = 0x12u;
+    m.cpu.l = 0x34u;
+    m.cpu.a = 0x00u;
+    TEST_ASSERT_EQ(MB_STOP_ZERO_DIVISION, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(MB_FAULT_EXCEPTION, fault.kind);
+    TEST_ASSERT_EQ(0x1000u, fault.instr_pc);
+    TEST_ASSERT_EQ(2u, fault.opcode_len);
+    TEST_ASSERT_EQ(0xCEu, fault.opcode[0]);
+    TEST_ASSERT_EQ(0xD9u, fault.opcode[1]);
+    TEST_ASSERT_TRUE(fault.has_address);
+    TEST_ASSERT_TRUE(fault.is_fetch);
+    TEST_ASSERT_EQ(0x12u, m.cpu.h);
+    TEST_ASSERT_EQ(0x34u, m.cpu.l);
+    return 0;
+}
+
+/*
  * Fact-table flag KATs for the shifts whose rows do not list V (SRA) or N
  * (SRL). Those flags are unaffected, so an incoming value must survive.
  */
@@ -1695,6 +1726,7 @@ static int run_tests(void)
     failures += test_cf_subtable();
     failures += test_ce_hhll_load_store_direction();
     failures += test_shift_unaffected_flags();
+    failures += test_div_zero_reason();
     failures += test_relative_branch_base();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
