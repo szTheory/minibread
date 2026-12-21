@@ -14,6 +14,7 @@
 #include "audio.h"
 #include "eeprom.h"
 #include "rtc.h"
+#include "timer256.h"
 
 /*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
@@ -77,6 +78,13 @@ typedef struct {
      * device and the advance path can never disagree.
      */
     mb_rtc rtc;
+    /*
+     * The 256 Hz clock timer and the factor mask it raised since the last
+     * boundary. Plan 06-04 forwards timer_raised to the interrupt controller;
+     * the timer module itself has no controller dependency.
+     */
+    mb_timer256 timer256;
+    uint8_t timer_raised;
     uint64_t budget;
     uint16_t instr_pc;
     mb_fault fault;

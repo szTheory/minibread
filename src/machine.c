@@ -136,6 +136,7 @@ static mb_stop_reason capture_handoff(mb_machine *m)
 static void advance_devices(mb_machine *m, uint32_t cycles)
 {
     mb_rtc_advance(&m->rtc, cycles);
+    mb_timer256_advance(&m->timer256, cycles, &m->timer_raised);
 }
 
 /*
@@ -221,6 +222,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
                           mb_cart_layout layout)
 {
     mb_device rtc;
+    mb_device timer;
     mb_device keypad;
     mb_device io;
     size_t cart_region;
@@ -295,6 +297,22 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     rtc.write = mb_rtc_write;
     rtc.ctx = &m->rtc;
     if (mb_bus_add_device(&m->bus, &rtc) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
+    /*
+     * Register the 256 Hz clock timer once per instance. It raises factor
+     * bits into m->timer_raised; plan 06-04 forwards them to the controller,
+     * so the timer module never depends on it. Like the RTC device it is
+     * registered here and never in reset.
+     */
+    timer.base = MB_TIMER256_CTRL_ADDR;
+    timer.size = 2u;
+    timer.read = mb_timer256_read;
+    timer.write = mb_timer256_write;
+    timer.ctx = &m->timer256;
+    if (mb_bus_add_device(&m->bus, &timer) != MB_BUS_OK) {
         memset(m, 0, sizeof(*m));
         return false;
     }
@@ -419,6 +437,8 @@ void mb_machine_fast_boot(mb_machine *m)
     m->frames_limited = false;
     /* Fast boot preserves an injected RTC start and arms the run bit. */
     mb_rtc_reset(&m->rtc);
+    mb_timer256_reset(&m->timer256);
+    m->timer_raised = 0u;
 }
 
 void mb_machine_reset(mb_machine *m)
@@ -473,6 +493,9 @@ void mb_machine_reset(mb_machine *m)
     m->frame_limit = 0u;
     m->frames_limited = false;
     mb_rtc_reset(&m->rtc);
+    /* The 256 Hz timer starts disabled and raises nothing until the guest runs it. */
+    mb_timer256_reset(&m->timer256);
+    m->timer_raised = 0u;
 
     if (!vector_ok) {
         /*

@@ -26,14 +26,17 @@ it.
 | Constant | Value | Unit | Source quality | Consumed by |
 |----------|-------|------|----------------|-------------|
 | `MB_BUS_CYCLES_PER_FRAME` | 27,778 (`27778u`) | bus cycles per frame | declared profile | `src/machine.c` frame tick, `src/main.c` budget derivation, `src/libretro.c` frame arm, `src/eeprom.c` busy window, `tests/test_display.c` |
-| `MB_CYCLES_PER_SECOND` | `MB_BUS_CYCLES_PER_FRAME * MB_FPS` = 2,000,016 | bus cycles per second | derived | `src/machine.c` RTC advance |
+| `MB_CYCLES_PER_SECOND` | `MB_BUS_CYCLES_PER_FRAME * MB_FPS` = 2,000,016 | bus cycles per second | derived | `src/rtc.c` one-second advance, `src/timer256.c` tick phase, `src/machine.c` `advance_devices` |
 | `MB_FPS` | 72 (`72u`) | frames per second | declared profile | `src/audio.c` sample accumulator, `src/libretro.c` timing metadata |
 | `MB_DEFAULT_CYCLE_BUDGET` | 1,000,000 (`1000000u`) | bus cycles | declared profile | `src/machine.c` default run bound, `src/main.c` usage and default budget |
 | `MB_AUDIO_RATE` | 22,050 (`22050u`) | samples per second | declared profile | `src/audio.c` sample generation, `src/main.c` WAV header, `src/report.c` |
 | `MB_AUDIO_MAX_FRAMES` | 3,600 (`3600u`) | frames | declared profile | `src/main.c` `--audio-out` cap |
 | `MB_AUDIO_MAX_SAMPLES` | derived | samples | derived | `src/main.c` sample buffer bound |
 | `MB_TIMER3_CLOCK_HZ` | 2,000,000 (`2000000u`) | clocks per second (not bus cycles) | declared profile | `src/audio.c` Timer 3 tone frequency |
-| `MB_RTC_SECONDS_ADDR` | 24-bit counter at `0x2009` | seconds, advanced from bus cycles | declared profile | `src/machine.c` RTC advance |
+| `MB_RTC_SECONDS_ADDR` | 24-bit counter at `0x2009` | seconds, advanced from bus cycles | declared profile | `src/rtc.c`, `src/machine.c` |
+| RTC rate | 1 increment per `MB_CYCLES_PER_SECOND` = 2,000,016 bus cycles | bus cycles per second | declared profile | `src/rtc.c` `mb_rtc_advance`, `src/machine.c` `advance_devices` |
+| `MB_TIMER256_TICKS_PER_SECOND` | 256 (`256u`) | count increments per second | declared profile (32,768 Hz / 128) | `src/timer256.c` `mb_timer256_advance` |
+| 256 Hz timer tick | 1 increment per `MB_CYCLES_PER_SECOND / 256` bus cycles | bus cycles per tick | derived from the canonical second | `src/timer256.c`, `src/machine.c` `timer_raised` |
 
 The EEPROM self-timed write window is one declared frame, so it is
 `MB_BUS_CYCLES_PER_FRAME` (27,778) bus cycles in `src/eeprom.c`; it is not a
@@ -57,3 +60,27 @@ rather than a literal, so a future change re-baselines through the macro. The
 budgets in the RTC and budget-precedence cases still bound the runs correctly;
 the frame-boundary assertion in `tests/test_display.c` pins one declared frame
 to at least `MB_BUS_CYCLES_PER_FRAME` and less than two frames' worth.
+
+## RTC and 256 Hz timer
+
+Both devices are pure guest-cycle counters advanced by `advance_devices` after
+every instruction (and, from plan 06-04, after an exception entry). Neither
+reads a host clock or uses floating point.
+
+**RTC ($2008-$200B).** `MB_RTC_CTRL_RESET` (bit 1) is a write-1 reset strobe:
+the 0->1 edge clears the seconds counter and the phase accumulator, and the
+written byte is stored, so bit 1 reads back as written. This is the declared
+readback choice: the BIOS writes `$2008=$02` then `$2008|=01`, which clears and
+then runs under this model. `MB_RTC_CTRL_RUN` (bit 0) gates the advance. A
+machine reset preserves the injected seconds counter, clears the phase and
+re-arms the run bit, so `mb_machine_set_rtc` survives reset.
+
+**256 Hz timer ($2040-$2041).** The count increments `MB_TIMER256_TICKS_PER_SECOND`
+(256) times per declared second: `phase += cycles * 256`, and one
+`MB_CYCLES_PER_SECOND` of phase is subtracted per tick. The fractional
+`2,000,016 / 256 = 7,812.5625` bus cycles per tick are carried in the 64-bit
+phase, so one second yields exactly 256 ticks and ten seconds yield exactly
+2,560 with the phase back at zero. Count bits 7/6/4/2 raise the 1/2/8/32 Hz
+factors (vectors `0x16`/`0x18`/`0x1A`/`0x1C`); `$2040` bit 1 is a write-1 reset
+strobe and bit 0 is the run enable. The device starts disabled, so the stock
+BIOS init path (which writes `$2040=0`) raises no factor.

@@ -34,7 +34,7 @@ fail() {
 # must not print or touch host files, so it belongs in the scanned set.
 if tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
         src/machine.c src/display.c src/input.c src/audio.c src/eeprom.c \
-        src/rtc.c src/libretro.c; then
+        src/rtc.c src/timer256.c src/libretro.c; then
     pass "clean core sources accepted (including src/libretro.c)"
 else
     fail "clean core sources rejected"

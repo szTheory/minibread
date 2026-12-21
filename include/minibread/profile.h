@@ -228,6 +228,29 @@
 #define MB_RTC_CTRL_RESET 0x02u
 #define MB_RTC_CTRL_RUN 0x01u
 
+/*
+ * Declared 256 Hz clock timer: control at $2040, 8-bit count at $2041. Bit 1
+ * of the control is the write-1 reset strobe and bit 0 is the run enable. The
+ * count increments 256 times per declared second (32,768 Hz / 128); count bits
+ * 7/6/4/2 raise the 1/2/8/32 Hz vectors 0x16/0x18/0x1A/0x1C.
+ */
+#define MB_TIMER256_CTRL_ADDR 0x2040u
+#define MB_TIMER256_COUNT_ADDR 0x2041u
+#define MB_TIMER256_CTRL_RESET 0x02u
+#define MB_TIMER256_CTRL_RUN 0x01u
+/* MB_TIMER256_TICKS_PER_SECOND: count increments per declared second. */
+#define MB_TIMER256_TICKS_PER_SECOND 256u
+/* Raised-factor mask bits, one per rate, in vector order. */
+#define MB_TIMER256_RAISE_1HZ 0x01u
+#define MB_TIMER256_RAISE_2HZ 0x02u
+#define MB_TIMER256_RAISE_8HZ 0x04u
+#define MB_TIMER256_RAISE_32HZ 0x08u
+/* Vector addresses the raised-factor bits map to (plan 06-04 forwards them). */
+#define MB_TIMER256_VECTOR_1HZ 0x16u
+#define MB_TIMER256_VECTOR_2HZ 0x18u
+#define MB_TIMER256_VECTOR_8HZ 0x1Au
+#define MB_TIMER256_VECTOR_32HZ 0x1Cu
+
 /* Declared project save-container format (not a hardware format). */
 #define MB_SAVE_MAGIC "MBSV"
 #define MB_SAVE_VERSION 1u
