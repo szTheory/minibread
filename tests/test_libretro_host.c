@@ -1140,6 +1140,7 @@ static int run_handoff(const char *core_path, const char *bios_path,
     uint32_t frame;
     int written;
     int failed = 0;
+    int positive_video_calls = 0;
     bool initialized = false;
 
     nonstock_path[0] = '\0';
@@ -1178,6 +1179,10 @@ static int run_handoff(const char *core_path, const char *bios_path,
     for (frame = 0u; frame < MB_HANDOFF_FRAMES; frame++) {
         g_core.run();
     }
+    /* Capture the positive run's video callbacks before the negatives reset
+     * the recording. The count is evidence that the shipped core delivered
+     * video; it is never a substitute for the handoff line. */
+    positive_video_calls = video_calls;
     if (count_log_matches("MiniBread: handoff reached") != 1u) {
         fprintf(stderr, "FAIL: expected exactly one stock handoff line, got "
                         "%u\n",
@@ -1285,6 +1290,7 @@ cleanup:
         return 1;
     }
     printf("handoff_log_lines: 1\n");
+    printf("handoff_video_calls: %d\n", positive_video_calls);
     printf("handoff_negative_bios_not_found: 1\n");
     printf("handoff_negative_bios_not_stock: 1\n");
     printf("handoff_negative_authored_no_stock: 1\n");

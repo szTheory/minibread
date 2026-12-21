@@ -51,6 +51,7 @@ local_root=${MINIBREAD_LOCAL_ROOT:-.local}
 provenance=${MINIBREAD_PROVENANCE:-docs/prc-provenance.md}
 record=${MINIBREAD_RECORD:-docs/phase7-prc-record.md}
 runner=build/minibread
+libretro_host=build/test_libretro_host
 phase4=tools/phase4-private-inputs.sh
 bios_path=$local_root/bios/bios.min
 carts_dir=$local_root/carts
@@ -261,6 +262,44 @@ build_runner() {
             exit 4
         fi
     fi
+}
+
+# The shipped core artifact path: dylib on Darwin, so on Linux.
+core_artifact() {
+    case "$(uname -s)" in
+    Darwin) printf '%s\n' "build/minibread_libretro.dylib" ;;
+    *)      printf '%s\n' "build/minibread_libretro.so" ;;
+    esac
+}
+
+build_libretro() {
+    artifact=$(core_artifact)
+    if [ ! -x "$libretro_host" ] || [ ! -f "$artifact" ]; then
+        if ! make -s libretro "$libretro_host" >/dev/null 2>&1; then
+            printf '%s\n' "gate: FAIL (libretro build)" >&2
+            exit 4
+        fi
+    fi
+}
+
+# The one public artifact hash the record may carry. Prefer sha256sum; fall
+# back to the macOS shasum spelling.
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+handoff_log_lines() {
+    printf '%s\n' "$1" |
+        sed -n 's/^handoff_log_lines: \([0-9][0-9]*\)$/\1/p' | head -n 1
+}
+
+handoff_video_calls() {
+    printf '%s\n' "$1" |
+        sed -n 's/^handoff_video_calls: \([0-9][0-9]*\)$/\1/p' | head -n 1
 }
 
 # First quoted value for a top-level JSON key. sed only: this repository ships
@@ -609,10 +648,59 @@ mode_boot() {
     exit 4
 }
 
+# Shipped-core handoff evidence. The local dlopen host loads the private stock
+# BIOS and the primary cart through the core option and runs the declared
+# handoff bound. The fixed handoff line is the pass condition; the video
+# callback count is evidence that the shipped core delivered frames, never a
+# substitute for the handoff line. The integrated frontend session is HOST-02
+# in Phase 9, not a claim of this mode.
 mode_libretro() {
     refuse_ci
-    printf '%s\n' "libretro: NOT RUN (shipped-core mode lands in Task 3)"
+    build_runner
+    build_libretro
+    require_private_inputs libretro
+
+    artifact=$(core_artifact)
+    if [ ! -f "$artifact" ]; then
+        printf '%s\n' "libretro: NOT RUN (core artifact absent)"
+        printf '%s\n' "evidence_class: LOCAL"
+        exit 0
+    fi
+
+    file=$(resolve_image "$primary_label")
+    if [ -z "$file" ]; then
+        printf 'gate: FAIL (missing nomination for %s)\n' "$primary_label" >&2
+        exit 4
+    fi
+
+    if out=$("$libretro_host" --handoff "$artifact" "$bios_path" \
+            "$carts_dir/$file" 2>/dev/null); then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "libretro_gate: fail (host_exit)"
+        exit 4
+    fi
+
+    lines=$(handoff_log_lines "$out")
+    video=$(handoff_video_calls "$out")
+    if [ "$lines" != "1" ]; then
+        printf 'libretro_gate: fail (handoff_log_lines_%s)\n' "${lines:-0}"
+        exit 4
+    fi
+    if [ -z "$video" ]; then
+        printf '%s\n' "libretro_gate: fail (missing_video_calls)"
+        exit 4
+    fi
+
+    core_hash=$(sha256_file "$artifact")
+    printf '%s: handoff_reached=1 handoff_log_lines=%s handoff_video_calls=%s\n' \
+        "$primary_label" "$lines" "$video"
+    printf 'core_sha256=%s\n' "$core_hash"
     printf '%s\n' "evidence_class: LOCAL"
+    printf '%s\n' "frontend_run: later_phase"
     exit 0
 }
 

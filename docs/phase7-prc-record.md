@@ -74,8 +74,24 @@ toward this total.
 
 ## Shipped core
 
-Filled by the shipped-core handoff mode. The core artifact hash above is the
-only public artifact hash in this record.
+The local dlopen host loads the private stock BIOS and the primary cartridge
+through the core option and runs the declared handoff bound. The fixed
+handoff line is the pass condition; the video callback count is evidence that
+the shipped core delivered frames, never a substitute for the handoff line.
+
+| Field | Value |
+|---|---|
+| Evidence class | LOCAL |
+| Image | img-02 |
+| Handoff reached | 1 |
+| Handoff log lines | 1 |
+| Video callbacks | 180 |
+| Integrated frontend session | deferred to Phase 9 (HOST-02) |
+
+The core artifact hash above is the artifact used for this run. Phase 7
+records the shipped-core handoff and the video-callback evidence. The
+integrated frontend session that shows the boot screen and the moving picture
+is HOST-02 and is delivered in Phase 9, not in Phase 7.
 
 ## Provenance
 
