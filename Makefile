@@ -302,7 +302,9 @@ $(BUILD)/test_libretro_host: tests/test_libretro_host.c vendor/libretro/libretro
 	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) \
 	    tests/test_libretro_host.c $(DLLIB) -o $@
 
-test-libretro: $(BUILD)/test_libretro_host
+test-libretro: $(BUILD)/test_libretro_host $(LIBRETRO_ARTIFACT)
+	$(BUILD)/test_libretro_host --handoff "$(LIBRETRO_ARTIFACT)" \
+	    fixtures/bios_handoff.bin fixtures/cart_irq_stub.min
 
 $(BUILD)/play_scene_bytes.o: fixtures/play_scene_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/play_scene_bytes.c -o $@

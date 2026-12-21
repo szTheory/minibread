@@ -12,6 +12,9 @@
  *   --lifecycle ART CART          init/load/run/unload/deinit and negatives
  *   --bios-discovery ART CART     declared option wins, broken override fails
  *                                 closed, system-directory bios.min accepted
+ *   --handoff   ART BIOS CART     stock BIOS + full cart reach the fixed
+ *                                 handoff log once; missing/non-stock BIOS
+ *                                 refuse closed; authored content makes no claim
  *   --scenario  ART CART INPUT OUT 12 frames compared against the runner
  *   --long-run  ART CART          run past the retired session bound, then
  *                                 prove a button release still advances
@@ -24,6 +27,7 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +45,10 @@
 #define MB_PATH_SIZE 512u
 /* Past the retired 3600-frame per-session budget, with margin. */
 #define MB_LONG_RUN_FRAMES 3700u
+/* Declared handoff bound: the stock BIOS reaches $2102 near frame 16. */
+#define MB_HANDOFF_FRAMES 180u
+#define MB_LOG_MAX_LINES 32u
+#define MB_LOG_LINE_SIZE 256u
 
 typedef struct {
     unsigned (*api_version)(void);
@@ -100,6 +108,38 @@ static int16_t mono_accum[MB_SCENARIO_FRAMES * 307u + 16u];
 static size_t mono_accum_count;
 static int16_t mono_peak;
 
+/* The core's fixed log lines, captured through the frontend log interface. */
+static char g_log_lines[MB_LOG_MAX_LINES][MB_LOG_LINE_SIZE];
+static unsigned g_log_line_count;
+
+static void log_cb(enum retro_log_level level, const char *fmt, ...)
+{
+    va_list args;
+
+    (void)level;
+    if (fmt == NULL || g_log_line_count >= (unsigned)MB_LOG_MAX_LINES) {
+        return;
+    }
+    va_start(args, fmt);
+    (void)vsnprintf(g_log_lines[g_log_line_count], MB_LOG_LINE_SIZE, fmt,
+                    args);
+    va_end(args);
+    g_log_line_count++;
+}
+
+static unsigned count_log_matches(const char *needle)
+{
+    unsigned count = 0u;
+    unsigned i;
+
+    for (i = 0u; i < g_log_line_count; i++) {
+        if (strstr(g_log_lines[i], needle) != NULL) {
+            count++;
+        }
+    }
+    return count;
+}
+
 static void reset_recording(void)
 {
     video_calls = 0;
@@ -122,6 +162,7 @@ static void reset_recording(void)
     current_mask = 0u;
     mono_accum_count = 0u;
     mono_peak = 0;
+    g_log_line_count = 0u;
 }
 
 #define LOAD(field, name)                                                 \
@@ -211,6 +252,15 @@ static bool env_cb(unsigned cmd, void *data)
         }
         *(const char **)data = g_system_dir;
         return g_system_dir != NULL;
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+        struct retro_log_callback *log = (struct retro_log_callback *)data;
+
+        if (log == NULL) {
+            return false;
+        }
+        log->log = log_cb;
+        return true;
+    }
     default:
         return false;
     }
@@ -1064,6 +1114,185 @@ cleanup:
     return 0;
 }
 
+/*
+ * Prove the shipped core reports the stock handoff headlessly and fails closed
+ * on a missing or non-stock BIOS.
+ *
+ * Positive: the minibread_bios option names the supplied BIOS and the full
+ * cartridge loads. After the declared frame bound the log holds exactly one
+ * fixed MiniBread: handoff reached line.
+ *
+ * Negatives: no BIOS refuses with bios_not_found, a 4096-byte image with a
+ * wrong reset word refuses with bios_not_stock, and a trimmed authored cart
+ * uses the embedded synthetic BIOS and never makes a stock handoff claim.
+ * None of the negatives emits the handoff line.
+ */
+static int run_handoff(const char *core_path, const char *bios_path,
+                       const char *cart_path)
+{
+    static uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t nonstock[MB_BIOS_SIZE];
+    uint8_t trimmed[1024];
+    size_t cart_len = 0u;
+    size_t trimmed_len = 0u;
+    struct retro_game_info game;
+    char nonstock_path[MB_PATH_SIZE];
+    uint32_t frame;
+    int written;
+    int failed = 0;
+    bool initialized = false;
+
+    nonstock_path[0] = '\0';
+    memset(nonstock, 0, sizeof(nonstock));
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr, "FAIL: %s is too short for a cartridge\n", cart_path);
+        return 1;
+    }
+
+    install_callbacks();
+    g_core.init();
+    initialized = true;
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+
+    /* 1. A supplied stock BIOS and a full cart reach the handoff once. */
+    g_bios_option = bios_path;
+    g_system_dir = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a full cartridge with a supplied BIOS was rejected\n");
+        failed = 1;
+        goto cleanup;
+    }
+    for (frame = 0u; frame < MB_HANDOFF_FRAMES; frame++) {
+        g_core.run();
+    }
+    if (count_log_matches("MiniBread: handoff reached") != 1u) {
+        fprintf(stderr, "FAIL: expected exactly one stock handoff line, got "
+                        "%u\n",
+                count_log_matches("MiniBread: handoff reached"));
+        failed = 1;
+        goto cleanup;
+    }
+    g_core.unload_game();
+
+    /* 2. No BIOS fails closed with bios_not_found and no handoff line. */
+    reset_recording();
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: a full cartridge with no BIOS was accepted\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("bios_not_found") != 1u) {
+        fprintf(stderr, "FAIL: the no-BIOS refusal did not log bios_not_found\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("handoff reached") != 0u) {
+        fprintf(stderr, "FAIL: the no-BIOS refusal emitted a handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+
+    /* 3. A non-stock 4096-byte image refuses with bios_not_stock. */
+    written = snprintf(nonstock_path, sizeof(nonstock_path),
+                       "build/handoff-nonstock-%ld.bin", (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(nonstock_path)) {
+        fprintf(stderr, "FAIL: cannot build the non-stock BIOS path\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (write_file(nonstock_path, nonstock, sizeof(nonstock)) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+    reset_recording();
+    g_bios_option = nonstock_path;
+    g_system_dir = NULL;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: a non-stock BIOS was accepted\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("bios_not_stock") != 1u) {
+        fprintf(stderr,
+                "FAIL: the non-stock refusal did not log bios_not_stock\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("handoff reached") != 0u) {
+        fprintf(stderr, "FAIL: the non-stock refusal emitted a handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+
+    /* 4. A trimmed authored cart uses the synthetic BIOS and makes no claim. */
+    if (load_file("fixtures/reset_witness.min", trimmed, sizeof(trimmed),
+                  &trimmed_len) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+    reset_recording();
+    g_bios_option = "build/missing-handoff-bios.bin";
+    g_system_dir = NULL;
+    game.path = "fixtures/reset_witness.min";
+    game.data = trimmed;
+    game.size = trimmed_len;
+    game.meta = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a trimmed cartridge did not use the synthetic BIOS\n");
+        failed = 1;
+        goto cleanup;
+    }
+    for (frame = 0u; frame < MB_HANDOFF_FRAMES; frame++) {
+        g_core.run();
+    }
+    if (count_log_matches("MiniBread: handoff reached") != 0u) {
+        fprintf(stderr,
+                "FAIL: an authored run emitted the stock handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+    g_core.unload_game();
+
+cleanup:
+    g_bios_option = NULL;
+    g_system_dir = NULL;
+    if (initialized) {
+        g_core.deinit();
+    }
+    if (g_lib != NULL) {
+        dlclose(g_lib);
+        g_lib = NULL;
+    }
+    if (nonstock_path[0] != '\0') {
+        (void)unlink(nonstock_path);
+    }
+
+    if (failed != 0) {
+        return 1;
+    }
+    printf("handoff_log_lines: 1\n");
+    printf("handoff_negative_bios_not_found: 1\n");
+    printf("handoff_negative_bios_not_stock: 1\n");
+    printf("handoff_negative_authored_no_stock: 1\n");
+    printf("PASS: handoff (stock line once; missing and non-stock BIOS "
+           "refused; authored cart makes no stock claim)\n");
+    return 0;
+}
+
 #define MB_SCRIPT_MAX_FRAME 1000000u
 #define MB_SCRIPT_LINE_SIZE 256u
 
@@ -1506,9 +1735,10 @@ static void usage(const char *program)
             "       %s --metadata ART\n"
             "       %s --lifecycle ART CART\n"
             "       %s --bios-discovery ART CART\n"
+            "       %s --handoff ART BIOS CART\n"
             "       %s --scenario ART CART INPUT OUTDIR\n"
             "       %s --long-run ART CART\n",
-            program, program, program, program, program, program);
+            program, program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv)
@@ -1524,6 +1754,9 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && strcmp(argv[1], "--bios-discovery") == 0) {
         return run_bios_discovery(argv[2], argv[3]);
+    }
+    if (argc >= 5 && strcmp(argv[1], "--handoff") == 0) {
+        return run_handoff(argv[2], argv[3], argv[4]);
     }
     if (argc >= 6 && strcmp(argv[1], "--scenario") == 0) {
         return run_scenario(argv[2], argv[3], argv[4], argv[5]);

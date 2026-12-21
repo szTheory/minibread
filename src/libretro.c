@@ -92,6 +92,8 @@ static struct {
     enum retro_pixel_format format;
     mb_stop_reason fault;
     bool loaded;
+    /* One fixed stock-handoff line per session; cleared on load and reset. */
+    bool handoff_logged;
 } g;
 
 /* The RetroPad id for each MiniBread button, in the profile's bit order. */
@@ -116,6 +118,7 @@ static void reset_session(void)
     g.fault = MB_STOP_NONE;
     g.format = RETRO_PIXEL_FORMAT_0RGB1555;
     g.loaded = false;
+    g.handoff_logged = false;
 }
 
 static void request_pixel_format(void)
@@ -370,6 +373,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     mb_bios_identity_detail identity;
 
     g.loaded = false;
+    g.handoff_logged = false;
 
     if (game == NULL || game->data == NULL ||
         game->size < (size_t)MB_CART_MIN_SIZE ||
@@ -473,6 +477,7 @@ RETRO_API void retro_reset(void)
     g.m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     g.m.budget = UINT64_MAX;  /* a session is not bounded by the preview length */
     g.fault = MB_STOP_NONE;
+    g.handoff_logged = false;
 }
 
 RETRO_API void retro_run(void)
@@ -503,6 +508,18 @@ RETRO_API void retro_run(void)
             reason == MB_STOP_CYCLE_BUDGET_EXHAUSTED) {
             g.fault = reason;
         }
+    }
+
+    /*
+     * Report the stock handoff once per session through the frontend log. The
+     * signal is stock-gated: an authored or fast run never emits it, and the
+     * fixed line carries no path, filename, hash, title or register values.
+     */
+    if (!g.handoff_logged && g.m.handoff.reached &&
+        g.m.boot_mode == MB_BOOT_STOCK &&
+        g.m.bios_identity.result == MB_BIOS_IDENTITY_STOCK) {
+        log_fixed_reason("handoff reached");
+        g.handoff_logged = true;
     }
 
     render_video();
