@@ -49,6 +49,18 @@ uint8_t mb_prc_origin_x(const mb_prc *p);
 uint8_t mb_prc_origin_y(const mb_prc *p);
 
 /*
+ * Shared map-size table. mode is the 2-bit map-size index from PRC_MODE bits
+ * 5-4, `(PRC_MODE >> MB_PRC_MODE_SIZE_SHIFT) & 0x03`; it is masked with 0x03
+ * here so an out-of-range value cannot index past the four-entry table.
+ * width/height are in tiles; max_x/max_y are the largest latched scroll
+ * origins in pixels, `map_pixels - screen_pixels` floored at zero. Any output
+ * pointer may be NULL. The scroll latch and the renderer both use this one
+ * table so the size arithmetic cannot be duplicated.
+ */
+void mb_prc_map_limits(uint8_t mode, uint8_t *width, uint8_t *height,
+                       uint8_t *max_x, uint8_t *max_y);
+
+/*
  * Count the OAM flag bytes at $1300 over the 24 entries: histogram[flags & 0x0F]
  * and the number of entries with bit 6 set. ram is the machine's 4 KiB RAM
  * base. The OAM layout stays in this module; the caller only sees counts.

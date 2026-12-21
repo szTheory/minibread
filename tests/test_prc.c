@@ -108,6 +108,422 @@ static int test_scroll_latch(void)
     return 0;
 }
 
+/* Program the 24-bit PRC_MAP register through the device window. */
+static int program_prc_map(mb_bus *bus, uint32_t base)
+{
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_MAP_ADDR,
+                                 (uint8_t)(base & 0xFFu)));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_MAP_ADDR + 1u,
+                                 (uint8_t)((base >> 8) & 0xFFu)));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_MAP_ADDR + 2u,
+                                 (uint8_t)((base >> 16) & 0xFFu)));
+    return 0;
+}
+
+/* Write one 8-byte column-major tile graphic into the mapped cartridge. */
+static void write_tile(uint32_t tile_base, const uint8_t bytes[8])
+{
+    uint32_t i;
+
+    for (i = 0u; i < MB_TILE_BYTES; i++) {
+        rom[tile_base - MB_CART_BASE + i] = bytes[i];
+    }
+}
+
+/*
+ * The shared table pins the four documented sizes and their scroll maxima.
+ * An out-of-range index is masked to 0x03, so it cannot read past the table.
+ */
+static int test_map_limits_table(void)
+{
+    uint8_t width = 0u;
+    uint8_t height = 0u;
+    uint8_t max_x = 0u;
+    uint8_t max_y = 0u;
+
+    mb_prc_map_limits(0u, &width, &height, &max_x, &max_y);
+    TEST_ASSERT_EQ(12u, width);
+    TEST_ASSERT_EQ(16u, height);
+    TEST_ASSERT_EQ(0u, max_x);
+    TEST_ASSERT_EQ(64u, max_y);
+
+    mb_prc_map_limits(1u, &width, &height, &max_x, &max_y);
+    TEST_ASSERT_EQ(16u, width);
+    TEST_ASSERT_EQ(12u, height);
+    TEST_ASSERT_EQ(32u, max_x);
+    TEST_ASSERT_EQ(32u, max_y);
+
+    mb_prc_map_limits(2u, &width, &height, &max_x, &max_y);
+    TEST_ASSERT_EQ(24u, width);
+    TEST_ASSERT_EQ(8u, height);
+    TEST_ASSERT_EQ(96u, max_x);
+    TEST_ASSERT_EQ(0u, max_y);
+
+    mb_prc_map_limits(3u, &width, &height, &max_x, &max_y);
+    TEST_ASSERT_EQ(24u, width);
+    TEST_ASSERT_EQ(16u, height);
+    TEST_ASSERT_EQ(96u, max_x);
+    TEST_ASSERT_EQ(64u, max_y);
+
+    /* The index is masked, so 7 selects the same entry as 3. */
+    mb_prc_map_limits(7u, &width, &height, &max_x, &max_y);
+    TEST_ASSERT_EQ(24u, width);
+    TEST_ASSERT_EQ(16u, height);
+    TEST_ASSERT_EQ(96u, max_x);
+    TEST_ASSERT_EQ(64u, max_y);
+    return 0;
+}
+
+/*
+ * Every mode renders the row-major map window. A 2x2 block placed at map row
+ * 1, column 1 must appear at screen (8,8)..(9,9) in all four sizes; a
+ * transposed map address would read a different entry and leave it blank.
+ */
+static int test_four_map_sizes(void)
+{
+    static const uint8_t block[MB_TILE_BYTES] = {
+        0x03u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    static const uint8_t widths[4] = { 12u, 16u, 24u, 24u };
+    static const uint8_t heights[4] = { 16u, 12u, 8u, 16u };
+    uint32_t size;
+
+    for (size = 0u; size < 4u; size++) {
+        mb_bus bus;
+        mb_prc prc;
+        mb_display display;
+        uint32_t entry_index = (uint32_t)widths[size] + 1u;
+
+        if (setup_bus(&bus, &prc) != 0) {
+            return 1;
+        }
+        if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+        write_tile(0x2210u, block);
+        TEST_ASSERT_EQ(MB_BUS_OK,
+                       mb_bus_write8(&bus,
+                                     MB_TILEMAP_BASE + entry_index, 0x02u));
+        TEST_ASSERT_EQ(MB_BUS_OK,
+                       mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                     (uint8_t)(0x0Au | (size << 4))));
+
+        mb_display_init(&display);
+        mb_display_render(&display, &bus, &prc);
+
+        TEST_ASSERT_EQ(1, mb_display_pixel(&display, 8u, 8u));
+        TEST_ASSERT_EQ(1, mb_display_pixel(&display, 9u, 8u));
+        TEST_ASSERT_EQ(1, mb_display_pixel(&display, 8u, 9u));
+        TEST_ASSERT_EQ(1, mb_display_pixel(&display, 9u, 9u));
+        TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+        TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&display));
+        (void)heights[size];
+    }
+    return 0;
+}
+
+/*
+ * A coordinate outside the map renders blank and never wraps. Latch a Y
+ * origin of 64 in mode 3, then switch to mode 2 (height 8) without a scroll
+ * write: the origin is not revalidated, so row 8 is outside the mode-2 map.
+ * Entry 0 would light (0,0) if the row wrapped to 0.
+ */
+static int test_map_no_wrap(void)
+{
+    static const uint8_t block[MB_TILE_BYTES] = {
+        0x03u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    write_tile(0x2210u, block);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x02u));
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x3Au));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 64u));
+    TEST_ASSERT_EQ(64u, mb_prc_origin_y(&prc));
+
+    /* The mode change alone must not revalidate the latched origin. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x2Au));
+    TEST_ASSERT_EQ(64u, mb_prc_origin_y(&prc));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * The tile graphic is column-major: byte 0 is column 0 and its bits run down
+ * the rows. Byte 0 = 0x01 lights (0,0) only; byte 0 = 0x02 lights (0,1) and
+ * not (1,0), which a row-major tile read would reverse.
+ */
+static int test_column_major_tile(void)
+{
+    static const uint8_t column_pixel[MB_TILE_BYTES] = {
+        0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    static const uint8_t second_row[MB_TILE_BYTES] = {
+        0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Au));
+
+    write_tile(0x2218u, column_pixel);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x03u));
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+
+    write_tile(0x2218u, second_row);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 1u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * An out-of-range scroll write stores the masked register byte but leaves the
+ * origin in place. The frame after Y=100 is byte-identical to the frame after
+ * Y=10 because the latched origin did not move.
+ */
+static int test_scroll_rejects_out_of_range(void)
+{
+    static const uint8_t row_pixel[MB_TILE_BYTES] = {
+        0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+    uint32_t first_hash;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    write_tile(0x2218u, row_pixel);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE + 12u, 0x03u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Au));
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 10u));
+    TEST_ASSERT_EQ(10u, mb_prc_origin_y(&prc));
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    first_hash = mb_display_frame_hash(&display);
+
+    /* 100 is within the 7-bit mask but beyond mode 0's max Y of 64. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 100u));
+    TEST_ASSERT_EQ(10u, mb_prc_origin_y(&prc));
+    TEST_ASSERT_EQ(100u, regs[MB_PRC_SCROLL_Y_ADDR - MB_REG_BASE]);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(first_hash, mb_display_frame_hash(&display));
+    return 0;
+}
+
+/*
+ * The write-time clamp is mode-aware: mode 1 rejects 72 and 96, mode 2 accepts
+ * 96, and a later mode change alone does not revalidate the latched 96. The
+ * out-of-map columns then render blank instead of wrapping.
+ */
+static int test_scroll_mode_aware(void)
+{
+    static const uint8_t block[MB_TILE_BYTES] = {
+        0x03u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    write_tile(0x2210u, block);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x02u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE + 12u, 0x02u));
+
+    /* Mode 1: max X 32. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x1Au));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 8u));
+    TEST_ASSERT_EQ(8u, mb_prc_origin_x(&prc));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 200u));
+    TEST_ASSERT_EQ(8u, mb_prc_origin_x(&prc));
+    TEST_ASSERT_EQ(72u, regs[MB_PRC_SCROLL_X_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 96u));
+    TEST_ASSERT_EQ(8u, mb_prc_origin_x(&prc));
+
+    /* Mode 2: max X 96 accepts the value the mode-1 latch rejected. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x2Au));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 96u));
+    TEST_ASSERT_EQ(96u, mb_prc_origin_x(&prc));
+
+    /* Back to mode 1 with no scroll write: the origin stays 96. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x1Au));
+    TEST_ASSERT_EQ(96u, mb_prc_origin_x(&prc));
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    /* Column 12 is visible at the left; column 16 is outside and blank. */
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 32u, 0u));
+    return 0;
+}
+
+/* Mode 2 has max Y 0, so a Y write cannot move the vertical origin. */
+static int test_mode2_y_clamp(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x2Au));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 1u));
+    TEST_ASSERT_EQ(0u, mb_prc_origin_y(&prc));
+    TEST_ASSERT_EQ(1u, regs[MB_PRC_SCROLL_Y_ADDR - MB_REG_BASE]);
+    return 0;
+}
+
+/* Mode 3 accepts both maxima and rejects one pixel beyond each. */
+static int test_mode3_maxima(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x3Au));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 96u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 64u));
+    TEST_ASSERT_EQ(96u, mb_prc_origin_x(&prc));
+    TEST_ASSERT_EQ(64u, mb_prc_origin_y(&prc));
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_X_ADDR, 97u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_SCROLL_Y_ADDR, 65u));
+    TEST_ASSERT_EQ(96u, mb_prc_origin_x(&prc));
+    TEST_ASSERT_EQ(64u, mb_prc_origin_y(&prc));
+    return 0;
+}
+
+/*
+ * The invert bit complements the whole map layer: two lit pixels become
+ * 6144 - 2 = 6142. With the map stage off, a direct guest byte is untouched
+ * by the invert bit, so inversion belongs to the map layer only.
+ */
+static int test_map_inversion(void)
+{
+    static const uint8_t two_pixels[MB_TILE_BYTES] = {
+        0x01u, 0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+    uint32_t plain_hash;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_map(&bus, 0x2200u) != 0) {
+        return 1;
+    }
+    write_tile(0x2208u, two_pixels);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x01u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Au));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&display));
+    plain_hash = mb_display_frame_hash(&display);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Bu));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(6142u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_TRUE(plain_hash != mb_display_frame_hash(&display));
+
+    /*
+     * Map off, invert on: the direct guest byte is not complemented. Clear
+     * the buffer first because the inverted map stage wrote its result back
+     * to the guest-visible frame buffer.
+     */
+    {
+        uint32_t i;
+
+        for (i = 0u; i < MB_FRAMEBUFFER_SIZE; i++) {
+            TEST_ASSERT_EQ(MB_BUS_OK,
+                           mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + i, 0u));
+        }
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x09u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE, 0x01u));
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
 static int test_crc32_vector(void)
 {
     static const uint8_t vector[9] = {
@@ -205,6 +621,15 @@ static int run_tests(void)
     int failures = 0;
 
     failures += test_scroll_latch();
+    failures += test_map_limits_table();
+    failures += test_four_map_sizes();
+    failures += test_map_no_wrap();
+    failures += test_column_major_tile();
+    failures += test_scroll_rejects_out_of_range();
+    failures += test_scroll_mode_aware();
+    failures += test_mode2_y_clamp();
+    failures += test_mode3_maxima();
+    failures += test_map_inversion();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();

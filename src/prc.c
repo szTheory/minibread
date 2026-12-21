@@ -14,6 +14,7 @@
 
 #include "minibread/prc.h"
 
+#include <stddef.h>
 #include <string.h>
 
 /* Per-mode map dimensions and scroll maxima in pixels (declared profile). */
@@ -36,14 +37,32 @@ static uint32_t scroll_mask(void)
     return 0x7Fu;
 }
 
+void mb_prc_map_limits(uint8_t mode, uint8_t *width, uint8_t *height,
+                       uint8_t *max_x, uint8_t *max_y)
+{
+    const prc_map_size *size = &k_map_sizes[(uint32_t)mode & 0x03u];
+
+    if (width != NULL) {
+        *width = size->width;
+    }
+    if (height != NULL) {
+        *height = size->height;
+    }
+    if (max_x != NULL) {
+        *max_x = size->max_x;
+    }
+    if (max_y != NULL) {
+        *max_y = size->max_y;
+    }
+}
+
 /* The map-size index is PRC_MODE bits 5-4; 0 is the default 12x16 map. */
-static const prc_map_size *current_map_size(const mb_prc *p)
+static uint8_t current_map_index(const mb_prc *p)
 {
     uint8_t mode = p->regs[MB_PRC_MODE_ADDR - MB_REG_BASE];
-    uint32_t index = ((uint32_t)mode & MB_PRC_MODE_SIZE_MASK) >>
-                     MB_PRC_MODE_SIZE_SHIFT;
 
-    return &k_map_sizes[index & 0x03u];
+    return (uint8_t)(((uint32_t)mode & MB_PRC_MODE_SIZE_MASK) >>
+                     MB_PRC_MODE_SIZE_SHIFT);
 }
 
 /*
@@ -52,15 +71,17 @@ static const prc_map_size *current_map_size(const mb_prc *p)
  */
 static void latch_scroll(mb_prc *p, uint32_t addr, uint8_t value)
 {
-    const prc_map_size *size = current_map_size(p);
+    uint8_t max_x = 0u;
+    uint8_t max_y = 0u;
     uint8_t masked = (uint8_t)((uint32_t)value & scroll_mask());
 
+    mb_prc_map_limits(current_map_index(p), NULL, NULL, &max_x, &max_y);
     p->regs[addr - MB_REG_BASE] = masked;
     if (addr == MB_PRC_SCROLL_X_ADDR) {
-        if ((uint32_t)masked <= (uint32_t)size->max_x) {
+        if ((uint32_t)masked <= (uint32_t)max_x) {
             p->origin_x = masked;
         }
-    } else if ((uint32_t)masked <= (uint32_t)size->max_y) {
+    } else if ((uint32_t)masked <= (uint32_t)max_y) {
         p->origin_y = masked;
     }
 }

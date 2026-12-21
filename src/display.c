@@ -15,9 +15,10 @@
  * y*12 + x/8 holds pixels x..x+7 of row y, most significant bit first.
  * Both layouts are declared profile values, not a hardware-verified claim.
  *
- * Only map mode 0 is rendered in this plan: the visible 12x8 window of a
- * 12x16 map, with the latched 7-bit scroll origin, no sprites and the map
- * inversion bit. The map itself is row-major (map[row*12 + col]); the tile
+ * The map stage renders all four declared sizes: 12x16, 16x12, 24x8 and
+ * 24x16 tiles, selected by PRC_MODE bits 5-4, with the latched 7-bit scroll
+ * origin and the global map inversion bit. Sprites and the frame copy are the
+ * later stages. The map itself is row-major (map[row*width + col]); the tile
  * graphic is column-major. A map entry selects a tile at
  * PRC_MAP + index*MB_TILE_BYTES.
  */
@@ -70,11 +71,16 @@ static uint32_t read_reg24(const uint8_t *regs, uint32_t addr)
 }
 
 /*
- * Map stage: fully overwrite the hardware frame buffer from the mode-0 tile
+ * Map stage: fully overwrite the hardware frame buffer from the selected tile
  * map. Every visible pixel is written, so a stale guest buffer can never leak
- * into a rendered frame. col/row are bounded to the declared 12x16 map, every
- * derived address is bounds-checked through the bus, and a faulting map or
- * tile read leaves that pixel clear instead of aborting the machine.
+ * into a rendered frame. The map size comes from the shared mb_prc_map_limits
+ * table (PRC_MODE bits 5-4): 12x16, 16x12, 24x8 or 24x16 tiles.
+ *
+ * The map is row-major (map[row*width + col]); only the 8-byte tile graphic is
+ * column-major (byte = local column, LSB = top pixel). col/row are bounded to
+ * the selected map, every derived address is bounds-checked through the bus,
+ * and a faulting map or tile read leaves that pixel clear instead of aborting
+ * the machine. A coordinate outside the map is clear and never wraps.
  *
  * The origin is read from the latched mb_prc snapshot; it is never clamped
  * here, because an out-of-range write must leave the previous origin in place.
@@ -86,10 +92,15 @@ static void render_map(uint8_t *hw, const mb_bus *bus, const mb_prc *prc,
                        MB_PRC_MAP_MASK;
     uint32_t origin_x = mb_prc_origin_x(prc);
     uint32_t origin_y = mb_prc_origin_y(prc);
+    uint8_t width = 0u;
+    uint8_t height = 0u;
+    uint8_t index = (uint8_t)(((uint32_t)mode & MB_PRC_MODE_SIZE_MASK) >>
+                              MB_PRC_MODE_SIZE_SHIFT);
     bool invert = (mode & MB_PRC_MODE_INVERT) != 0u;
     uint32_t sx;
     uint32_t sy;
 
+    mb_prc_map_limits(index, &width, &height, NULL, NULL);
     memset(hw, 0, MB_FRAMEBUFFER_SIZE);
 
     for (sy = 0u; sy < MB_DISPLAY_HEIGHT; sy++) {
@@ -101,11 +112,15 @@ static void render_map(uint8_t *hw, const mb_bus *bus, const mb_prc *prc,
             uint32_t col = mx / 8u;
             uint8_t pixel = 0u;
 
-            if (col < MB_TILEMAP_COLS && row < MB_TILEMAP_ROWS) {
-                uint32_t map_addr =
-                    MB_TILEMAP_BASE + row * MB_TILEMAP_COLS + col;
+            if (col < (uint32_t)width && row < (uint32_t)height) {
+                uint32_t map_addr;
                 uint8_t entry = 0u;
 
+#ifdef MB_TEST_MUTATE_PRC_MAP_ORDER
+                map_addr = MB_TILEMAP_BASE + col * (uint32_t)height + row;
+#else
+                map_addr = MB_TILEMAP_BASE + row * (uint32_t)width + col;
+#endif
                 if (mb_bus_read8(bus, map_addr, &entry) == MB_BUS_OK) {
                     uint32_t tile_base =
                         prc_map + (uint32_t)entry * MB_TILE_BYTES;
