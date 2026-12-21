@@ -110,7 +110,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
      $(BUILD)/test_runner $(BUILD)/test_scenario \
-     $(BUILD)/test_fault_contract
+     $(BUILD)/test_fault_contract $(BUILD)/test_handoff
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -340,6 +340,9 @@ $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h in
 $(BUILD)/test_scenario.o: tests/test_scenario.c tests/test.h include/minibread/machine.h include/minibread/eeprom.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_scenario.c -o $@
 
+$(BUILD)/test_handoff.o: tests/test_handoff.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_handoff.c -o $@
+
 # machine.h includes cpu.h; make tracks the transitive dependency explicitly so
 # a change to the CPU struct cannot leave a stale test object behind.
 $(BUILD)/test_tracer.o $(BUILD)/test_reset.o $(BUILD)/test_bus.o \
@@ -410,6 +413,9 @@ $(BUILD)/test_fault_contract: $(CORE_OBJS) $(BUILD)/report.o \
                               $(BUILD)/test_fault_contract.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_handoff: $(CORE_OBJS) $(BUILD)/test_handoff.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/report.o \
                       $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/bios_stock_shaped_bytes.o \
@@ -431,7 +437,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_loader \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
-           $(BUILD)/test_save $(BUILD)/test_fault_contract
+           $(BUILD)/test_save $(BUILD)/test_fault_contract \
+           $(BUILD)/test_handoff
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -448,6 +455,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_save
 	./$(BUILD)/test_fault_contract
+	./$(BUILD)/test_handoff
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec

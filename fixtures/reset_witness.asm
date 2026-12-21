@@ -26,34 +26,34 @@
 0010: CF 6E 00 20 ; LD SP,#0x2000   4 bus cycles
 0014: B4 21 ; LD BR,#0x21   2 bus cycles
 0016: CE C4 00 ; LD NB,#0x00   4 bus cycles
-0019: F3 E6 20 ; JRL 0x2102   3 bus cycles (0x0019 + 0x20E6 + 3)
+0019: F3 E7 20 ; JRL 0x2102   3 bus cycles (0x0019 + 0x20E7 + 2)
 001C: FF ; 0xFF padding to 0x0FFF (4068 bytes)
 
 ; --- Cartridge image: 256 bytes, mapped at 0x2100-0x21FF ---
 2100: 4D 4E ; "MN" cartridge marker
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
-2105: F3 C8 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C8 + 3)
+2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
 2108: 00 ; zero fill: IRQ vectors and reserved header to 0x21A3 (156 bytes)
 21A4: 4E 49 4E 54 45 4E 44 4F ; "NINTENDO"
 21AC: 48 4D 42 45 ; game code "HMBE"
 21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title "MINIBREAD"
 21BC: 32 50 ; "2P"
 21BE: 00 ; zero fill to 0x21CF (18 bytes)
-21D0: F0 0E ; CARS 0x21E0   5 bus cycles (target 0x21D0 + 2 + 0x0E)
+21D0: F0 0F ; CARS 0x21E0   5 bus cycles (target 0x21D0 + 1 + 0x0F)
 21D2: B4 21 ; LD BR,#0x21   2 bus cycles
 21D4: B0 A5 ; LD A,#0xA5   2 bus cycles
 21D6: 78 FF ; LD [BR:0xFF],A   3 bus cycles -> marker 0x21FF
-21D8: F1 FE ; JRS self-loop   2 bus cycles (not reached on success)
+21D8: F1 FF ; JRS self-loop   2 bus cycles (0x21D8 + 1 + 0xFF; not reached on success)
 21DA: FF ; 0xFF padding to 0x21DF (6 bytes)
 21E0: B0 5A ; LD A,#0x5A   2 bus cycles
 21E2: 02 4B ; ADD A,#0x4B   2 bus cycles
 21E4: 32 A5 ; CP A,#0xA5   2 bus cycles
-21E6: E7 04 ; JRS NZ,0x21EC   2 bus cycles (not taken, Z=1)
+21E6: E7 05 ; JRS NZ,0x21EC   2 bus cycles (0x21E6 + 1 + 0x05; not taken, Z=1)
 21E8: F8 ; RET   4 bus cycles (pops return 0x21D2)
 21E9: FF FF FF ; 0xFF padding (3 bytes)
 21EC: B0 00 ; fail: LD A,#0x00   2 bus cycles
 21EE: 78 FF ; fail: LD [BR:0xFF],A   3 bus cycles -> wrong marker 0x00
-21F0: F1 FE ; fail: JRS self-loop   2 bus cycles
+21F0: F1 FF ; fail: JRS self-loop   2 bus cycles (0x21F0 + 1 + 0xFF)
 21F2: FF ; 0xFF padding to 0x21FE (13 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 

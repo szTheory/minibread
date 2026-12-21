@@ -15,6 +15,19 @@
 #include "eeprom.h"
 
 /*
+ * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
+ * when the guest reaches MB_CART_VECTOR_ADDR from a non-fast boot after at
+ * least one retired instruction. cycles and instr_pc are the CPU state at the
+ * handoff boundary, captured before any IRQ service. mb_machine_reset clears
+ * the latch so a reset-then-run cannot inherit a previous one.
+ */
+typedef struct {
+    bool reached;
+    uint64_t cycles;
+    uint16_t instr_pc;
+} mb_handoff;
+
+/*
  * mb_machine is non-copyable: it embeds the bus region table, its own RAM and
  * register arrays, and device context pointers that point back into the same
  * instance. A struct copy would leave the copy's bus and devices addressing the
@@ -43,6 +56,8 @@ typedef struct {
     mb_bios_identity_detail bios_identity;
     /* Resolved by the loader and reported as cart_layout; never inferred. */
     mb_cart_layout cart_layout;
+    /* BIOS-to-cartridge handoff latch; cleared by reset, never set in fast mode. */
+    mb_handoff handoff;
     /*
      * Retail-mode count of reads that no device, region or cartridge decode
      * served. The bus increments it through a pointer; authored/preview mode

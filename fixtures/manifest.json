@@ -5,7 +5,9 @@
 {"path": "fixtures/bios_dd_path.bin", "sha256": "75cc38c9dd7f7836b840b6231763df5f913fef8637ba7264005fd3498ed08e5d", "license": "CC0-1.0"},
 {"path": "fixtures/bios_delay_loop.asm", "sha256": "9677de8a561acd56400ff662a862311944f9b8f1dc6851d5cd62d47b26f7670a", "license": "CC0-1.0"},
 {"path": "fixtures/bios_delay_loop.bin", "sha256": "66a217a1ad5ea3adf6f823913fbdf2989fe98aa0b2441dc3b444251fd44ee8b1", "license": "CC0-1.0"},
-{"path": "fixtures/bios_reset_witness.bin", "sha256": "4f99338e301da05f76c6132dd2bdc630f8b2266c0ca548723581b70b1d1eb3f4", "license": "CC0-1.0"},
+{"path": "fixtures/bios_handoff.asm", "sha256": "023d5bc56d6e2a85d1bfa47093eae0f35c18559f95c0d0abc98559981f2530b5", "license": "CC0-1.0"},
+{"path": "fixtures/bios_handoff.bin", "sha256": "85dbd9dd4ce33df704fdec6f18e0b30823f645426b748a52412dc7bc6597c40a", "license": "CC0-1.0"},
+{"path": "fixtures/bios_reset_witness.bin", "sha256": "617aa8ef150f351b02bcff6d7eee3bbbb4c8c3128c4281a8c83cfca33940a5a4", "license": "CC0-1.0"},
 {"path": "fixtures/bios_stock_shaped.asm", "sha256": "2a90ba146cf10a16dc2092ec241332eaaa7c930a0b6c0ce798f1863ea3859f27", "license": "CC0-1.0"},
 {"path": "fixtures/bios_stock_shaped.bin", "sha256": "bab0abdc049be5badf2bce88659c0ad67d419aed2a9a0fd8dab4dc0d339bcff8", "license": "CC0-1.0"},
 {"path": "fixtures/bios_stock_shaped_bytes.c", "sha256": "34b8f6cf5c42d2ae07927452ca8261b4904e61e2d38d48563b4ea85217273add", "license": "CC0-1.0"},
@@ -30,7 +32,7 @@
 {"path": "fixtures/play_scene.asm", "sha256": "9a1c8a674938c38d21c9ffe06734c55476acf43c92580438e2ee5dc4664fb37f", "license": "CC0-1.0"},
 {"path": "fixtures/play_scene.min", "sha256": "0f8516ab8acad4067600e36486bf71a492917b86ee7f1ea89ab3ee42e744c458", "license": "CC0-1.0"},
 {"path": "fixtures/play_scene_bytes.c", "sha256": "02ca6a96653c61c1ec33eb296c7e185547aeaaa372abf8658d63964629fde43b", "license": "CC0-1.0"},
-{"path": "fixtures/reset_witness.asm", "sha256": "4fc96ddbb71369bf3fcf59431a8b56196284ca5add8e6820bff06265547348f1", "license": "CC0-1.0"},
-{"path": "fixtures/reset_witness.min", "sha256": "e5b6e79348bbfe22e5b24298f1cf7595bfaf162f48c321078b226f8af5a51e0a", "license": "CC0-1.0"},
-{"path": "fixtures/reset_witness_bytes.c", "sha256": "838122f6b7b628790dc7a8b62ecf618926ea706ec42e328126e63a103ede01fa", "license": "CC0-1.0"}
+{"path": "fixtures/reset_witness.asm", "sha256": "27b5aacad0b920f7cb713bca48dd2ccb2c349f9cf5206a137f39f2058383eabe", "license": "CC0-1.0"},
+{"path": "fixtures/reset_witness.min", "sha256": "5365c0687cbf08fa3c04620e08c7a770d76cd3c64284fe5953adb8e3732934c1", "license": "CC0-1.0"},
+{"path": "fixtures/reset_witness_bytes.c", "sha256": "347794a83e152e64f1d9a349e0f38a27458c8bb07c1b302f8bcf1f5b5acbda4f", "license": "CC0-1.0"}
 ]

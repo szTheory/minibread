@@ -63,8 +63,8 @@ static int test_ld_sp_immediate(void)
 
 static int test_cars_ret_round_trip(void)
 {
-    /* F0 01 branches to 0x1003 (next instruction 0x1002 + 1); RET returns. */
-    static const uint8_t code[] = { 0xF0u, 0x01u, 0x00u, 0xF8u };
+    /* F0 02 branches to 0x1003 (top 0x1000 + 1 + 2); RET returns. */
+    static const uint8_t code[] = { 0xF0u, 0x02u, 0x00u, 0xF8u };
     mb_machine m;
     mb_fault fault;
     uint32_t cost = 0u;
@@ -76,7 +76,7 @@ static int test_cars_ret_round_trip(void)
     m.cpu.cb = 0x01u;
     m.cpu.nb = 0x02u;
 
-    /* CARS pushes CB, PC(H), PC(L) and branches to next instruction + rr. */
+    /* CARS pushes CB, PC(H), PC(L) and branches to top + 1 + rr. */
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(5u, cost);
     TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
@@ -103,7 +103,7 @@ static int test_jrl_target(void)
     uint32_t cost = 0u;
 
     prepare(&m);
-    /* Fixture cartridge: F3 C8 00 at 0x2105 is JRL 0x21D0. */
+    /* Fixture cartridge: F3 C9 00 at 0x2105 is JRL 0x21D0 (top + 2 + C9). */
     m.cpu.pc = 0x2105u;
     m.cpu.cb = 0x01u;
     m.cpu.nb = 0x02u;
@@ -122,7 +122,7 @@ static int test_cars_target_and_return_address(void)
     uint32_t cost = 0u;
 
     prepare(&m);
-    /* Fixture cartridge: F0 0E at 0x21D0 is CARS 0x21E0. */
+    /* Fixture cartridge: F0 0F at 0x21D0 is CARS 0x21E0 (top + 1 + 0x0F). */
     m.cpu.pc = 0x21D0u;
     m.cpu.sp = 0x1FF0u;
     m.cpu.cb = 0x01u;
@@ -145,7 +145,7 @@ static int test_jrs_target_and_self_loop(void)
     uint32_t cost = 0u;
 
     prepare(&m);
-    /* Fixture cartridge: E7 04 at 0x21E6 is JRS NZ,0x21EC; Z=0 takes it. */
+    /* Fixture cartridge: E7 05 at 0x21E6 is JRS NZ,0x21EC; Z=0 takes it. */
     m.cpu.pc = 0x21E6u;
     m.cpu.cb = 0x01u;
     m.cpu.nb = 0x02u;
@@ -155,7 +155,7 @@ static int test_jrs_target_and_self_loop(void)
     TEST_ASSERT_EQ(0x21ECu, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
 
-    /* Fixture cartridge: F1 FE at 0x21D8 is an unconditional self-loop. */
+    /* Fixture cartridge: F1 FF at 0x21D8 is an unconditional self-loop. */
     prepare(&m);
     m.cpu.pc = 0x21D8u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
@@ -748,7 +748,7 @@ static int test_branch_bank_updates(void)
     m.cpu.cb = 0x01u;
     m.cpu.nb = 0x02u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
-    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
 
     /* A not-taken conditional branch copies CB into NB. */
@@ -771,7 +771,7 @@ static int test_branch_bank_updates(void)
     m.cpu.nb = 0x02u;
     m.cpu.sc = 0x00u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
-    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
 
     /* A not-taken long conditional branch also copies CB into NB. */
@@ -785,7 +785,7 @@ static int test_branch_bank_updates(void)
     TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
     TEST_ASSERT_EQ(0x01u, m.cpu.nb);
 
-    /* A taken long conditional branch uses next instruction + qqrr. */
+    /* A taken long conditional branch uses top + 2 + qqrr. */
     prepare(&m);
     poke(&m, 0x1000u, code_jrl_c, sizeof(code_jrl_c));
     m.cpu.pc = 0x1000u;
@@ -793,7 +793,7 @@ static int test_branch_bank_updates(void)
     m.cpu.nb = 0x02u;
     m.cpu.sc = MB_SC_FLAG_C;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
-    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
     return 0;
 }
@@ -1466,8 +1466,8 @@ static int test_cf_subtable(void)
     TEST_ASSERT_EQ(0xC0u, m.cpu.sc);
 
     /*
-     * F2 CARL: start 0x1000, qqrr = 0x0100 -> PC = 0x1000 + 0x0100 + 3 =
-     * 0x1103. The frame is CB, PC(H)=0x10, PC(L)=0x03 at 0x1FEF..0x1FED.
+     * F2 CARL: start 0x1000, qqrr = 0x0100 -> PC = 0x1000 + 0x0100 + 2 =
+     * 0x1102. The frame is CB, PC(H)=0x10, PC(L)=0x03 at 0x1FEF..0x1FED.
      */
     prepare(&m);
     poke(&m, 0x1000u, code_carl, sizeof(code_carl));
@@ -1477,7 +1477,7 @@ static int test_cf_subtable(void)
     m.cpu.nb = 0x02u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(6u, cost);
-    TEST_ASSERT_EQ(0x1103u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1102u, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
     TEST_ASSERT_EQ(0x1FEDu, m.cpu.sp);
     TEST_ASSERT_EQ(0x01u, peek(&m, 0x1FEFu));
@@ -1638,9 +1638,11 @@ static int test_ce_hhll_load_store_direction(void)
 
 /*
  * Hand-computed KAT for the relative-branch displacement base. The manual
- * bases the displacement on the next instruction, not the operand address:
- * JRS 0 from 0x1000 lands on 0x1002, and CARL 0 pushes 0x1003 and calls
- * 0x1003. The old operand-address base landed one byte low on each.
+ * defines a relative branch as instruction top + (length - 1) + displacement
+ * (section 4.4, pp. 86-88 and 110-113), not the post-instruction PC:
+ * JRS 0 from 0x1000 lands on 0x1001, CARS 0 pushes return 0x1002 and calls
+ * 0x1001, and CARL 0 pushes 0x1003 and calls 0x1002. The old post-instruction
+ * base landed one byte high on each; a top-1 base lands one byte low.
  */
 static int test_relative_branch_base(void)
 {
@@ -1651,7 +1653,7 @@ static int test_relative_branch_base(void)
     mb_fault fault;
     uint32_t cost = 0u;
 
-    /* JRS 0: next instruction 0x1002; a taken branch copies NB into CB. */
+    /* JRS 0: top + 1 + 0 = 0x1001; a taken branch copies NB into CB. */
     prepare(&m);
     poke(&m, 0x1000u, jrs_zero, sizeof(jrs_zero));
     m.cpu.pc = 0x1000u;
@@ -1659,10 +1661,10 @@ static int test_relative_branch_base(void)
     m.cpu.nb = 0x02u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(2u, cost);
-    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
     TEST_ASSERT_EQ(0x02u, m.cpu.cb);
 
-    /* CARS 0: next instruction 0x1002; the pushed return is 0x1002. */
+    /* CARS 0: target 0x1001; the pushed return is top + 2 = 0x1002. */
     prepare(&m);
     poke(&m, 0x1000u, cars_zero, sizeof(cars_zero));
     m.cpu.pc = 0x1000u;
@@ -1671,13 +1673,13 @@ static int test_relative_branch_base(void)
     m.cpu.nb = 0x02u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(5u, cost);
-    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1001u, m.cpu.pc);
     TEST_ASSERT_EQ(0x1FEDu, m.cpu.sp);
     TEST_ASSERT_EQ(0x01u, peek(&m, 0x1FEFu));
     TEST_ASSERT_EQ(0x10u, peek(&m, 0x1FEEu));
     TEST_ASSERT_EQ(0x02u, peek(&m, 0x1FEDu));
 
-    /* CARL 0: next instruction 0x1003; the pushed return is 0x1003. */
+    /* CARL 0: target 0x1002; the pushed return is top + 3 = 0x1003. */
     prepare(&m);
     poke(&m, 0x1000u, carl_zero, sizeof(carl_zero));
     m.cpu.pc = 0x1000u;
@@ -1686,7 +1688,7 @@ static int test_relative_branch_base(void)
     m.cpu.nb = 0x02u;
     TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
     TEST_ASSERT_EQ(6u, cost);
-    TEST_ASSERT_EQ(0x1003u, m.cpu.pc);
+    TEST_ASSERT_EQ(0x1002u, m.cpu.pc);
     TEST_ASSERT_EQ(0x1FEDu, m.cpu.sp);
     TEST_ASSERT_EQ(0x01u, peek(&m, 0x1FEFu));
     TEST_ASSERT_EQ(0x10u, peek(&m, 0x1FEEu));

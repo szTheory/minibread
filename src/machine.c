@@ -97,6 +97,25 @@ static mb_stop_reason service_irq(mb_machine *m, uint32_t *cost_out,
 }
 
 /*
+ * Latch the BIOS-to-cartridge handoff snapshot exactly once. The boundary is
+ * reached when the guest stands at MB_CART_VECTOR_ADDR with at least one
+ * retired instruction behind it. Fast boot is a labelled diagnostic that
+ * enters the same address directly, so it must never latch. The capture runs
+ * before IRQ service, so the snapshot is the BIOS state at $2102 and cannot
+ * be replaced by a handler entry.
+ */
+static void capture_handoff(mb_machine *m)
+{
+    if (m->handoff.reached || m->boot_mode == MB_BOOT_FAST ||
+        m->cpu.step_index == 0u || m->cpu.pc != MB_CART_VECTOR_ADDR) {
+        return;
+    }
+    m->handoff.reached = true;
+    m->handoff.cycles = m->cpu.cycles;
+    m->handoff.instr_pc = m->cpu.pc;
+}
+
+/*
  * RTC register device. The control byte at MB_RTC_CTRL_ADDR falls through to
  * plain register storage; the three counter bytes at MB_RTC_SECONDS_ADDR
  * read and write the injected 24-bit seconds value. The counter is advanced
@@ -396,6 +415,8 @@ void mb_machine_fast_boot(mb_machine *m)
     mb_input_latch(&m->input);
 
     memset(&m->fault, 0, sizeof(m->fault));
+    /* Fast boot never latches a handoff; clear any earlier snapshot too. */
+    memset(&m->handoff, 0, sizeof(m->handoff));
     /* Fast boot records no BIOS identity: checked=false, result=unknown. */
     memset(&m->bios_identity, 0, sizeof(m->bios_identity));
     m->instr_pc = MB_CART_VECTOR_ADDR;
@@ -445,6 +466,8 @@ void mb_machine_reset(mb_machine *m)
     mb_input_latch(&m->input);
 
     memset(&m->fault, 0, sizeof(m->fault));
+    /* A reset-then-run must not inherit a previous handoff snapshot. */
+    memset(&m->handoff, 0, sizeof(m->handoff));
     m->instr_pc = entry;
     m->bus.marker_written = false;
     m->bus.marker_value = 0u;
@@ -599,6 +622,9 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
         }
 
+        /* Latch the BIOS handoff at the instruction boundary, before IRQ service. */
+        capture_handoff(m);
+
         /*
          * Instruction boundary: sample a pending exception before the next
          * fetch. A delivered exception has already loaded the handler PC and
@@ -704,6 +730,9 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
             fill_context(&m->fault, &m->cpu, m->cpu.pc);
             return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
         }
+
+        /* Latch the BIOS handoff at the instruction boundary, before IRQ service. */
+        capture_handoff(m);
 
         /* Instruction boundary: sample the exception before the next fetch. */
         {
