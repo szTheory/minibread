@@ -40,6 +40,12 @@ void mb_display_init(mb_display *d);
  * renderer never re-clamps the scroll. A faulting map or tile read leaves the
  * affected pixels clear; the renderer never aborts the machine.
  *
+ * The sprite stage composites the 24 OAM entries over the map result (or over
+ * the guest's direct writes when the map stage is off). It runs in painter's
+ * order 23 down to 0, applies whole-sprite flips and the invert flag, and
+ * clips per pixel at every edge. A faulting OAM or sprite read leaves the
+ * destination pixel unchanged.
+ *
  * The bus is mutable because the map path writes the rendered hardware frame
  * buffer back; a fault on a write is ignored.
  */

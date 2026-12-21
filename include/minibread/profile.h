@@ -145,6 +145,18 @@
 #define MB_SPRITE_ORIGIN 16u
 
 /*
+ * OAM flag bits (declared profile): bit 3 enables the sprite, bit 2 inverts
+ * its data, bit 1 is the vertical flip and bit 0 the horizontal flip. The
+ * shifted wiki table that places these under bits 6-3 is a recorded
+ * disagreement; the pinned map is measured by the authored probe and the OAM
+ * flag histogram.
+ */
+#define MB_SPRITE_FLAG_HFLIP 0x01u
+#define MB_SPRITE_FLAG_VFLIP 0x02u
+#define MB_SPRITE_FLAG_INVERT 0x04u
+#define MB_SPRITE_FLAG_ENABLE 0x08u
+
+/*
  * The only map mode Phase 2 renders is mode 0: a 12x16 tile map with the
  * visible 12x8 window, no scroll, no sprites and no inversion. A tile is
  * 8x8 1 bpp: eight bytes, one per column, LSB = the top pixel. The map entry

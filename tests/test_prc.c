@@ -133,6 +133,79 @@ static void write_tile(uint32_t tile_base, const uint8_t bytes[8])
     }
 }
 
+/* Program the 24-bit PRC_SPR register through the device window. */
+static int program_prc_spr(mb_bus *bus, uint32_t base)
+{
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_SPR_ADDR,
+                                 (uint8_t)(base & 0xFFu)));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_SPR_ADDR + 1u,
+                                 (uint8_t)((base >> 8) & 0xFFu)));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(bus, MB_PRC_SPR_ADDR + 2u,
+                                 (uint8_t)((base >> 16) & 0xFFu)));
+    return 0;
+}
+
+/* Write one OAM entry through the device window. */
+static int write_oam(mb_bus *bus, uint32_t index, uint8_t x, uint8_t y,
+                     uint8_t tile, uint8_t flags)
+{
+    uint32_t addr = MB_OAM_BASE + index * MB_OAM_ENTRY_BYTES;
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(bus, addr, x));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(bus, addr + 1u, y));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(bus, addr + 2u, tile));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(bus, addr + 3u, flags));
+    return 0;
+}
+
+/*
+ * Fill one 64-byte sprite group with a uniform mask and data byte. The group
+ * holds mask/data top-left, mask/data bottom-left, then the right half.
+ */
+static void fill_sprite_group(uint32_t base, uint8_t mask, uint8_t data)
+{
+    static const uint32_t mask_slots[4] = { 0u, 8u, 32u, 40u };
+    static const uint32_t data_slots[4] = { 16u, 24u, 48u, 56u };
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0u; i < MB_SPRITE_TILE_BYTES; i++) {
+        rom[base - MB_CART_BASE + i] = 0u;
+    }
+    for (i = 0u; i < 4u; i++) {
+        for (j = 0u; j < 8u; j++) {
+            rom[base - MB_CART_BASE + mask_slots[i] + j] = mask;
+            rom[base - MB_CART_BASE + data_slots[i] + j] = data;
+        }
+    }
+}
+
+/* Set one sprite-local pixel's mask and data bit in a sprite group. */
+static void set_sprite_pixel(uint32_t base, uint32_t col, uint32_t row,
+                             uint8_t mask, uint8_t data)
+{
+    uint32_t slot = ((col >= 8u) ? 4u : 0u) + ((row >= 8u) ? 1u : 0u);
+    uint32_t mask_off = slot * 8u + (col % 8u);
+    uint32_t data_off = mask_off + 16u;
+    uint32_t bit = row % 8u;
+    uint8_t *m = &rom[base - MB_CART_BASE + mask_off];
+    uint8_t *d = &rom[base - MB_CART_BASE + data_off];
+
+    if (mask != 0u) {
+        *m |= (uint8_t)(1u << bit);
+    } else {
+        *m &= (uint8_t)~(1u << bit);
+    }
+    if (data != 0u) {
+        *d |= (uint8_t)(1u << bit);
+    } else {
+        *d &= (uint8_t)~(1u << bit);
+    }
+}
+
 /*
  * The shared table pins the four documented sizes and their scroll maxima.
  * An out-of-range index is masked to 0x03, so it cannot read past the table.
@@ -524,6 +597,184 @@ static int test_map_inversion(void)
     return 0;
 }
 
+/*
+ * Compositing formula: out = (dst & mask) | (data & ~mask). Mask bit 1
+ * leaves the destination byte alone, mask bit 0 takes the data bit (1 = lit,
+ * 0 = clear). The guest's direct column byte lights rows 0 and 1 of column 0;
+ * the sprite is transparent at (0,0), opaque-and-clear at (0,1) and
+ * opaque-and-lit at (0,2).
+ */
+static int test_sprite_mask_composite(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2100u, 0u, 0u, 1u, 0u);
+    set_sprite_pixel(0x2100u, 0u, 1u, 0u, 0u);
+    set_sprite_pixel(0x2100u, 0u, 2u, 0u, 1u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE, 0x03u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 1u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 2u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 3u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * Two sprites at the same position: sprite 1 is drawn first and sprite 0 last,
+ * so sprite 0's data wins at every pixel. Sprite 0 lights (0,0) and clears
+ * (1,0); sprite 1 does the opposite.
+ */
+static int test_sprite_priority(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0x00u);
+    fill_sprite_group(0x2140u, 0x00u, 0x00u);
+    set_sprite_pixel(0x2100u, 0u, 0u, 0u, 1u);
+    set_sprite_pixel(0x2100u, 1u, 0u, 0u, 0u);
+    set_sprite_pixel(0x2140u, 0u, 0u, 0u, 0u);
+    set_sprite_pixel(0x2140u, 1u, 0u, 0u, 1u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    if (write_oam(&bus, 1u, 16u, 16u, 1u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * Enable is OAM flag bit 3. A clear enable bit draws nothing; the shifted
+ * table's bit 6 alone (0x40) draws nothing; 0x48 (bit 6 plus bit 3) draws
+ * because bit 3 is set. The tile is fully opaque and fully lit, so a drawn
+ * sprite lights all 256 pixels.
+ */
+static int test_sprite_enable_flags(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, 0x00u) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, 0x40u) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&display));
+
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, 0x48u) != 0) {
+        return 1;
+    }
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(256u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
+ * A sprite at raw (16,16) places its 16x16 box at the screen origin. A mask
+ * that is transparent at the four corners and opaque elsewhere leaves exactly
+ * 256 - 4 = 252 lit pixels when every data bit is set.
+ */
+static int test_sprite_corner_mask(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+    mb_display display;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+    if (program_prc_spr(&bus, 0x2100u) != 0) {
+        return 1;
+    }
+    fill_sprite_group(0x2100u, 0x00u, 0xFFu);
+    set_sprite_pixel(0x2100u, 0u, 0u, 1u, 1u);
+    set_sprite_pixel(0x2100u, 15u, 0u, 1u, 1u);
+    set_sprite_pixel(0x2100u, 0u, 15u, 1u, 1u);
+    set_sprite_pixel(0x2100u, 15u, 15u, 1u, 1u);
+    if (write_oam(&bus, 0u, 16u, 16u, 0u, MB_SPRITE_FLAG_ENABLE) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_PRC_MODE_ADDR,
+                                 (uint8_t)(MB_PRC_MODE_LCD_ENABLE |
+                                           MB_PRC_MODE_SPRITES)));
+
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(252u, mb_display_lit_pixels(&display));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 15u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 0u, 15u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 15u, 15u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 1u, 1u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 8u, 8u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 14u, 14u));
+    return 0;
+}
+
 static int test_crc32_vector(void)
 {
     static const uint8_t vector[9] = {
@@ -630,6 +881,10 @@ static int run_tests(void)
     failures += test_mode2_y_clamp();
     failures += test_mode3_maxima();
     failures += test_map_inversion();
+    failures += test_sprite_mask_composite();
+    failures += test_sprite_priority();
+    failures += test_sprite_enable_flags();
+    failures += test_sprite_corner_mask();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();

@@ -1,12 +1,13 @@
 /*
- * Authored PRC probe: four map sizes, the latched scroll clamp and inversion.
+ * Authored PRC probe: four map sizes, the latched scroll clamp, inversion and
+ * the sprite stage.
  *
  * The probe polls the PRC_RATE high nibble and advances one scene per declared
- * frame. Frame 0 renders S2, then S3, S6, S7, S8 and S9 in order. The expected
- * CRC32 values below are documented in fixtures/prc_probe.asm and were
- * generated once from the reviewed implementation; never update one without a
- * second signal. The targeted pixel probes are the independent check on the
- * small scenes.
+ * frame. Frame 0 renders S2, then S3, S6, S7, S8, S9, S4, S5 and S16 in order.
+ * The expected CRC32 values below are documented in fixtures/prc_probe.asm and
+ * were generated once from the reviewed implementation; never update one
+ * without a second signal. The targeted pixel probes are the independent check
+ * on the small scenes.
  *
  * This test reads the tracked fixture with fopen (test-only host I/O). The
  * fixture is original, synthetic and redistributable.
@@ -34,6 +35,9 @@ extern uint8_t mb_fixture_bios_reset_witness[];
 #define S7_HASH 0x838582D6u
 #define S8_HASH 0x93EB7E0Du
 #define S9_HASH S6_HASH
+#define S4_HASH 0xE8D76922u
+#define S5_HASH 0x14ED04D1u
+#define S16_HASH S4_HASH
 
 static uint8_t cart[PRC_PROBE_SIZE];
 
@@ -154,8 +158,49 @@ static int test_probe_scenes(void)
     TEST_ASSERT_EQ(S9_HASH, m.frame_hashes[5]);
     TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[5]);
 
-    TEST_ASSERT_EQ(6u, m.frame_hash_count);
-    for (frame = 0u; frame < 6u; frame++) {
+    /* Frame 6: S4, a sprite-only scene at raw (16,16): three lit pixels. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 15u, 15u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S4_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[6]);
+
+    /*
+     * Frame 7: S5, the map plus a sprite. The map lights (0,0) and (1,0); the
+     * sprite clears (0,0) and lights (1,0) and (2,0), so (0,0) is clear and
+     * the sprite has composited over the map result.
+     */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S5_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S5_HASH, m.frame_hashes[7]);
+
+    /*
+     * Frame 8: S16, two sprites at the same position with indices 0 and 1.
+     * Sprite 0 is drawn last, so its opaque data fully determines the box and
+     * the frame equals S4 rather than the sprite-1 pattern.
+     */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 15u, 15u));
+    TEST_ASSERT_EQ(3u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S16_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S16_HASH, m.frame_hashes[8]);
+    TEST_ASSERT_EQ(S4_HASH, m.frame_hashes[8]);
+
+    TEST_ASSERT_EQ(9u, m.frame_hash_count);
+    for (frame = 0u; frame < 9u; frame++) {
         TEST_ASSERT_TRUE(m.frame_hashes[frame] != 0u);
     }
     return 0;
@@ -173,7 +218,7 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: authored PRC probe scenes S2, S3, S6-S9\n");
+    printf("PASS: authored PRC probe scenes S2, S3, S6-S9, S4, S5 and S16\n");
     return 0;
 }
 

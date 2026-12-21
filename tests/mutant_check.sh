@@ -46,6 +46,7 @@ MB_TEST_MUTATE_CODEBANK|test_bank
 MB_TEST_MUTATE_IRQ_SC|test_exception
 MB_TEST_MUTATE_PRC_MAP_ORDER|test_prc
 MB_TEST_MUTATE_PRC_SCROLL_CLAMP|test_prc
+MB_TEST_MUTATE_PRC_SPRITE_ORDER|test_prc,test_prc_probe
 "
 
 fail() {
