@@ -86,7 +86,10 @@ Producers:
 
 The stock proof runs the owner BIOS with an authored full cartridge whose
 vector-0x16 slot records the observed EP/BR, clears the factor, and sets the
-pass values. It never prints a private path, filename, hash or title.
+pass values. The cartridge sets the interrupted context to EP=$12/BR=$34,
+which cannot equal the dispatch stub's temporary EP=$00/BR=$20, so a stub that
+failed to restore EP/BR fails the handler comparison and cannot set the pass
+values. It never prints a private path, filename, hash or title.
 
 ## Shipped-core handoff
 

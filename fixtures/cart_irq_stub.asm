@@ -18,10 +18,13 @@
 ; expected values at RAM $1005/$1006, sets A=$A5 / B=$5A when each is
 ; preserved, restores EP/BR, sets IX=$BEEF and executes RETE.
 ; 
-; The reset slot at 0x2102 jumps to 0x2200, which sets EP=0/BR=$20,
-; writes the expected EP/BR to RAM $1005/$1006, enables vector 0x16,
-; sets the clock group priority, runs the 256 Hz timer and waits.
-; The stock BIOS reaches this slot through its own handoff.
+; The reset slot at 0x2102 jumps to 0x2200, which enables vector 0x16,
+; sets the clock group priority, runs the 256 Hz timer, writes the
+; expected interrupted EP/BR to RAM $1005/$1006, sets the interrupted
+; context to EP=$12/BR=$34 and waits. The expected pair differs from the
+; dispatch stub's temporary EP=$00/BR=$20, so a stub that failed to
+; restore EP/BR cannot pass. The stock BIOS reaches this slot through its
+; own handoff.
 ;
 ; Format: four uppercase hex digits, colon, then uppercase hex
 ; bytes separated by single spaces, then an optional comment.
@@ -72,16 +75,18 @@
 21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title
 21BC: 32 50 ; 2P
 21BE: 00 ; 0x00 fill to 0x21FF (66 bytes)
-2200: CE C5 00 ; wait: LD EP,#$00
-2203: B0 00 ; LD A,#$00
-2205: CE D4 05 10 ; LD [$1005],A  (expected EP = 0)
-2209: B0 20 ; LD A,#$20
-220B: CE D4 06 10 ; LD [$1006],A  (expected BR = $20)
-220F: B4 20 ; LD BR,#$20
-2211: DD 24 20 ; LD [BR:0x24],#0x20  ($2024 bit 5)
-2214: DD 21 C0 ; LD [BR:0x21],#0xC0  ($2021 clock group priority 3)
-2217: DD 40 01 ; LD [BR:0x40],#0x01  ($2040 run timer)
-221A: 9F 00 ; LD SC,#$00  (I=0)
-221C: FF ; wait_loop: NOP
-221D: F1 FE ; JRS wait_loop
-221F: 00 ; 0x00 fill to 0x7FFFF (515553 bytes)
+2200: CE C5 00 ; wait: LD EP,#$00  (page for the RAM writes)
+2203: B4 20 ; LD BR,#$20  (register window)
+2205: DD 24 20 ; LD [BR:0x24],#0x20  ($2024 bit 5)
+2208: DD 21 C0 ; LD [BR:0x21],#0xC0  ($2021 clock group priority 3)
+220B: DD 40 01 ; LD [BR:0x40],#0x01  ($2040 run timer)
+220E: B0 12 ; LD A,#$12
+2210: CE D4 05 10 ; LD [$1005],A  (expected EP = $12)
+2214: B0 34 ; LD A,#$34
+2216: CE D4 06 10 ; LD [$1006],A  (expected BR = $34)
+221A: CE C5 12 ; LD EP,#$12  (interrupted EP)
+221D: B4 34 ; LD BR,#$34  (interrupted BR)
+221F: 9F 00 ; LD SC,#$00  (I=0)
+2221: FF ; wait_loop: NOP
+2222: F1 FE ; JRS wait_loop
+2224: 00 ; 0x00 fill to 0x7FFFF (515548 bytes)
