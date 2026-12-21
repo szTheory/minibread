@@ -429,10 +429,19 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_save
 
-# Fast CPU lane: the fact-table vector suite, the hand-computed CPU suite and
-# the runner first-fault assertion. It stays under five seconds.
-cpu-smoke: $(BUILD)/test_isa $(BUILD)/test_cpu $(BUILD)/test_runner \
-           $(BUILD)/test_bank $(BUILD)/test_exception
+# Coverage manifest: derive the eight counts from the fact table and the
+# committed vectors. A missing valid cell, an undefined cell with an exec
+# vector, or zero execution fails. The full planted-case gate is
+# tests/test_syn_coverage.sh; this target is the cheap membership check.
+cpu-coverage: $(BUILD)/gen-vectors
+	./$(BUILD)/gen-vectors --coverage tools/isa/s1c88_spec.inc \
+	    tests/vectors/s1c88_syn.vec
+
+# Fast CPU lane: the coverage manifest, the fact-table vector suite, the
+# hand-computed CPU suite and the runner first-fault assertion. It stays under
+# five seconds.
+cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
+           $(BUILD)/test_runner $(BUILD)/test_bank $(BUILD)/test_exception
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
@@ -634,5 +643,5 @@ clean:
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
-        cpu-smoke cpu-vectors lib install install-core uninstall dist \
-        dist-check repro-check release clean
+        cpu-smoke cpu-coverage cpu-vectors lib install install-core uninstall \
+        dist dist-check repro-check release clean

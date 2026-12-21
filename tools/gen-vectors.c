@@ -12,6 +12,13 @@
  * Usage:
  *   gen-vectors <spec> <vec-output> <inc-output>
  *   gen-vectors --hash <spec>
+ *   gen-vectors --coverage <spec> <vec>
+ *
+ * --coverage derives the eight coverage-manifest counts from the fact table
+ * and the committed vector file. Every count is computed; no cell total is
+ * hard-coded. It exits nonzero on a missing valid cell, an undefined cell
+ * with an exec vector, a valid cell with a fault vector, an undefined cell
+ * without a fault vector, or zero executed vectors.
  */
 
 #include <stdbool.h>
@@ -519,6 +526,225 @@ static void emit_inc_string(FILE *out, const char *text)
     fputc('"', out);
 }
 
+/* --- Coverage manifest ------------------------------------------------- */
+
+static bool find_cell(const gv_row *rows, size_t count, const char *cell,
+                      size_t *out)
+{
+    size_t i;
+
+    for (i = 0u; i < count; i++) {
+        if (strcmp(rows[i].cell, cell) == 0) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * A fault vector names its cell in the bytes field: "7C" for a first-byte
+ * cell, "CE 08" or "CF 6E" for a subtable cell. Build the fact-table cell
+ * key from that text.
+ */
+static bool fault_cell_from_bytes(const char *text, char *cell, size_t cap)
+{
+    const char *space = strchr(text, ' ');
+
+    if (space == NULL) {
+        if (strlen(text) != 2u) {
+            return false;
+        }
+        (void)snprintf(cell, cap, "0:%s", text);
+        return true;
+    }
+    if ((size_t)(space - text) != 2u || strlen(space + 1) != 2u) {
+        return false;
+    }
+    (void)snprintf(cell, cap, "%.2s:%s", text, space + 1);
+    return true;
+}
+
+static int coverage_mode(const char *spec_path, const char *vec_path)
+{
+    static gv_row rows[GV_MAX_ROWS];
+    static bool exec_seen[GV_MAX_ROWS];
+    static bool fault_seen[GV_MAX_ROWS];
+    size_t row_count = 0u;
+    uint32_t hash = 0u;
+    FILE *file;
+    char line[GV_LINE_MAX];
+    unsigned long vectors_total = 0u;
+    unsigned long vectors_skipped = 0u;
+    unsigned long vectors_run = 0u;
+    unsigned cells_valid = 0u;
+    unsigned cells_undefined = 0u;
+    unsigned cells_with_exec = 0u;
+    unsigned cells_with_fault = 0u;
+    int failures = 0;
+    size_t i;
+
+    if (load_table(spec_path, rows, &row_count, &hash) != 0) {
+        return 1;
+    }
+    for (i = 0u; i < row_count; i++) {
+        exec_seen[i] = false;
+        fault_seen[i] = false;
+        if (strcmp(rows[i].mnemonic, "undefined") == 0) {
+            cells_undefined++;
+        } else {
+            cells_valid++;
+        }
+    }
+
+    file = fopen(vec_path, "r");
+    if (file == NULL) {
+        fail("cannot open vector input", vec_path);
+        return 1;
+    }
+    while (fgets(line, (int)sizeof(line), file) != NULL) {
+        char *fields[13];
+        int field_count;
+        const char *kind = NULL;
+        const char *map = NULL;
+        const char *bytes_text = NULL;
+        const char *notes = NULL;
+        size_t row_index = row_count;
+        size_t k;
+
+        trim_eol(line);
+        if (line[0] == '\0') {
+            continue;
+        }
+        if (strncmp(line, "MBV1|", 5u) == 0) {
+            continue;
+        }
+        vectors_total++;
+        field_count = split_fields(line, fields, 13u);
+        if (field_count <= 0) {
+            vectors_skipped++;
+            continue;
+        }
+        for (k = 0u; k < (size_t)field_count; k++) {
+            char *equals = strchr(fields[k], '=');
+
+            if (equals == NULL) {
+                continue;
+            }
+            *equals = '\0';
+            if (strcmp(fields[k], "kind") == 0) {
+                kind = equals + 1;
+            } else if (strcmp(fields[k], "map") == 0) {
+                map = equals + 1;
+            } else if (strcmp(fields[k], "bytes") == 0) {
+                bytes_text = equals + 1;
+            } else if (strcmp(fields[k], "notes") == 0) {
+                notes = equals + 1;
+            }
+        }
+        if (kind == NULL || map == NULL || bytes_text == NULL ||
+            notes == NULL || strcmp(map, "flat") != 0 ||
+            (strcmp(kind, "exec") != 0 && strcmp(kind, "fault") != 0)) {
+            vectors_skipped++;
+            continue;
+        }
+        vectors_run++;
+        if (strcmp(kind, "exec") == 0) {
+            const char *cell = NULL;
+
+            if (strncmp(notes, "cell=", 5u) == 0) {
+                cell = notes + 5;
+            }
+            if (cell == NULL ||
+                !find_cell(rows, row_count, cell, &row_index)) {
+                fprintf(stderr,
+                        "coverage: exec vector names an unknown cell %s\n",
+                        (cell == NULL) ? "(missing)" : cell);
+                failures++;
+            } else if (strcmp(rows[row_index].mnemonic, "undefined") == 0) {
+                fprintf(stderr,
+                        "coverage: undefined cell %s has an exec vector\n",
+                        cell);
+                failures++;
+            } else {
+                exec_seen[row_index] = true;
+            }
+        } else {
+            char cell[GV_FIELD_MAX];
+
+            if (!fault_cell_from_bytes(bytes_text, cell, sizeof(cell)) ||
+                !find_cell(rows, row_count, cell, &row_index)) {
+                fprintf(stderr,
+                        "coverage: fault vector names an unknown cell %s\n",
+                        bytes_text);
+                failures++;
+            } else if (strcmp(rows[row_index].mnemonic, "undefined") != 0) {
+                fprintf(stderr,
+                        "coverage: valid cell %s has a fault vector\n", cell);
+                failures++;
+            } else {
+                fault_seen[row_index] = true;
+            }
+        }
+    }
+    if (ferror(file) != 0) {
+        fail("cannot read vector input", vec_path);
+        fclose(file);
+        return 1;
+    }
+    fclose(file);
+
+    /*
+     * EXPAND rows are valid structural cells (the CE/CF prefix selectors),
+     * not executable instructions; their subtable rows carry the vectors.
+     */
+    for (i = 0u; i < row_count; i++) {
+        bool valid = strcmp(rows[i].mnemonic, "undefined") != 0;
+        bool expand = strcmp(rows[i].mnemonic, "EXPAND") == 0;
+
+        if (valid) {
+            if (!expand) {
+                if (exec_seen[i]) {
+                    cells_with_exec++;
+                } else {
+                    fprintf(stderr,
+                            "coverage: valid cell %s has no exec vector\n",
+                            rows[i].cell);
+                    failures++;
+                }
+            }
+            if (fault_seen[i]) {
+                fprintf(stderr,
+                        "coverage: valid cell %s has a fault vector\n",
+                        rows[i].cell);
+                failures++;
+            }
+        } else if (fault_seen[i]) {
+            cells_with_fault++;
+        } else {
+            fprintf(stderr,
+                    "coverage: undefined cell %s has no fault vector\n",
+                    rows[i].cell);
+            failures++;
+        }
+    }
+
+    printf("cells_total=%lu\n", (unsigned long)row_count);
+    printf("cells_valid=%u\n", cells_valid);
+    printf("cells_undefined=%u\n", cells_undefined);
+    printf("cells_with_exec=%u\n", cells_with_exec);
+    printf("cells_with_fault=%u\n", cells_with_fault);
+    printf("vectors_total=%lu\n", vectors_total);
+    printf("vectors_run=%lu\n", vectors_run);
+    printf("vectors_skipped=%lu\n", vectors_skipped);
+
+    if (vectors_run == 0u) {
+        fprintf(stderr, "coverage: zero vectors would run\n");
+        failures++;
+    }
+    return (failures == 0) ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     static gv_row rows[GV_MAX_ROWS];
@@ -536,10 +762,14 @@ int main(int argc, char **argv)
         printf("%08x\n", hash);
         return 0;
     }
+    if (argc == 4 && strcmp(argv[1], "--coverage") == 0) {
+        return coverage_mode(argv[2], argv[3]);
+    }
     if (argc != 4) {
         fprintf(stderr,
                 "Usage: gen-vectors <spec> <vec-output> <inc-output>\n"
-                "       gen-vectors --hash <spec>\n");
+                "       gen-vectors --hash <spec>\n"
+                "       gen-vectors --coverage <spec> <vec>\n");
         return 2;
     }
     if (load_table(argv[1], rows, &count, &hash) != 0) {
