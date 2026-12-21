@@ -13,10 +13,12 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "minibread/bus.h"
 #include "minibread/irq.h"
+#include "minibread/machine.h"
 #include "minibread/profile.h"
 #include "test.h"
 
@@ -246,6 +248,408 @@ static int test_reserved_register_bits_stored(void)
     return 0;
 }
 
+/* --- Machine boundary integration --------------------------------------- */
+
+static uint8_t g_bios[MB_BIOS_SIZE];
+static uint8_t g_cart[MB_CART_SIZE];
+static mb_machine g_machine;
+
+#define MB_HANDOFF_BIOS_FIXTURE "fixtures/bios_handoff.bin"
+
+/* Fresh trimmed machine with a RAM program at $1000 and I=0. */
+static int setup_machine(void)
+{
+    memset(g_bios, 0, sizeof(g_bios));
+    memset(g_cart, 0, sizeof(g_cart));
+    if (!mb_machine_init_sized(&g_machine, g_bios, sizeof(g_bios), g_cart,
+                               sizeof(g_cart))) {
+        return 1;
+    }
+    mb_machine_reset(&g_machine);
+    g_machine.cpu.pc = 0x1000u;
+    g_machine.cpu.sp = 0x1FF0u;
+    g_machine.cpu.cb = 1u;
+    g_machine.cpu.nb = 1u;
+    g_machine.cpu.sc = 0x00u;
+    g_machine.cpu.irq_level = 0u;
+    return 0;
+}
+
+static void poke(uint16_t addr, const uint8_t *bytes, size_t len)
+{
+    memcpy(&g_machine.ram[(size_t)(addr - MB_RAM_BASE)], bytes, len);
+}
+
+static int ctrl_write(uint32_t addr, uint8_t value)
+{
+    return mb_bus_write8(&g_machine.bus, addr, value) == MB_BUS_OK ? 0 : 1;
+}
+
+/* A factor configured through register writes is delivered at the boundary
+ * and the handler's write of 1 clears it. */
+static int test_machine_delivery_and_ack(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    /* LD A,#$80; LD BR,#$20; LD [BR:$27],A; RETE */
+    static const uint8_t handler[] = { 0xB0u, 0x80u, 0xB4u, 0x20u,
+                                       0x78u, 0x27u, 0xF9u };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u; /* vector 0x06 -> handler $1008 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(6u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    TEST_ASSERT_EQ(0x40u, g_machine.cpu.sc & 0xC0u);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x06u));
+
+    /* The handler's $2027 write of 1 clears the latched factor. */
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(13u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq, 0x06u));
+    return 0;
+}
+
+/* The timer's raised mask is forwarded once, cleared, and delivered. */
+static int test_timer_mask_forwarded_once(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    /* LD A,#$20; LD BR,#$20; LD [BR:$28],A; RETE */
+    static const uint8_t handler[] = { 0xB0u, 0x20u, 0xB4u, 0x20u,
+                                       0x78u, 0x28u, 0xF9u };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x16] = 0x08u;
+    g_bios[0x17] = 0x10u; /* vector 0x16 (1 Hz) -> $1008 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 1u, 0x20u));
+
+    g_machine.timer_raised = (uint8_t)MB_TIMER256_RAISE_1HZ;
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.timer_raised);
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_TIMER256_VECTOR_1HZ));
+
+    /* Forwarding twice cannot double a latch; the handler clears it. */
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0u, g_machine.timer_raised);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_TIMER256_VECTOR_1HZ));
+    return 0;
+}
+
+/* A real timer tick raised by the $2040/$2041 device reaches the controller. */
+static int test_timer_register_raises_delivery(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xF9u }; /* RETE */
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x16] = 0x08u;
+    g_bios[0x17] = 0x10u;
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 1u, 0x20u));
+
+    /* One tick completes during the NOP's 2 bus cycles. */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_TIMER256_CTRL_ADDR,
+                                 (uint8_t)MB_TIMER256_CTRL_RUN));
+    g_machine.timer256.count = 0x7Fu;
+    g_machine.timer256.phase =
+        (uint64_t)MB_CYCLES_PER_SECOND -
+        (uint64_t)MB_TIMER256_TICKS_PER_SECOND;
+
+    g_machine.budget = 8u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(8u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0u, g_machine.timer_raised);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* Priority 0 and the I1:I0 mask each block delivery. */
+static int test_priority_zero_and_i_mask_block(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u;
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    /* Group priority 0 disables the group. */
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(4u, g_machine.cpu.cycles);
+
+    /* Priority 1 is masked by I=2. */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    g_machine.cpu.irq_level = 2u;
+    g_machine.cpu.sc = 0x80u;
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1003u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(6u, g_machine.cpu.cycles);
+
+    /* Lowering I to 0 releases the same pending factor. */
+    g_machine.cpu.irq_level = 0u;
+    g_machine.cpu.sc = 0x00u;
+    g_machine.budget = 12u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(12u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* CB != NB blocks delivery; a taken branch syncs the banks and releases it. */
+static int test_cb_nb_gate_until_branch(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu, 0xF1u, 0x01u, 0xFFu };
+    static const uint8_t handler[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u;
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    g_machine.cpu.cb = 1u;
+    g_machine.cpu.nb = 2u;
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.cb);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x06u));
+
+    /* JRS +1 at $1002 is taken, so CB <- NB at $1004. */
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1004u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(2u, g_machine.cpu.cb);
+    TEST_ASSERT_EQ(2u, g_machine.cpu.nb);
+
+    g_machine.budget = 12u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(12u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* An SC-writing instruction defers acceptance exactly one instruction. */
+static int test_deferred_acceptance(void)
+{
+    static const uint8_t main_code[] = { 0x9Fu, 0x00u, 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u;
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+
+    /* LD SC,#$00 runs first and arms the protected interval. */
+    g_machine.budget = 3u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    /* The next boundary clears the interval but does not deliver. */
+    g_machine.budget = 5u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1003u, g_machine.cpu.pc);
+    TEST_ASSERT_TRUE(!g_machine.cpu.irq_deferred);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x06u));
+
+    g_machine.budget = 11u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(11u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* A level-2 factor waits while I=3 and nests after the handler lowers I. */
+static int test_nesting_after_handler_lowers_i(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    /* Clear the 1 Hz factor, then lower I: LD A,#$20; LD BR,#$20;
+     * LD [BR:$28],A; AND SC,#$00. */
+    static const uint8_t handler_high[] = { 0xB0u, 0x20u, 0xB4u, 0x20u,
+                                            0x78u, 0x28u, 0x9Cu, 0x00u,
+                                            0xFFu, 0xFFu };
+    static const uint8_t handler_low[] = { 0xCEu, 0xAEu }; /* HALT */
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler_high, sizeof(handler_high));
+    poke(0x1020u, handler_low, sizeof(handler_low));
+    g_bios[0x16] = 0x08u;
+    g_bios[0x17] = 0x10u; /* vector 0x16 -> $1008 */
+    g_bios[0x0A] = 0x20u;
+    g_bios[0x0B] = 0x10u; /* vector 0x0A -> $1020 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x20u));   /* group 1 p2 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0xC0u)); /* group 4 p3 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x20u));     /* 0x0A */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 1u, 0x20u)); /* 0x16 */
+
+    mb_irq_raise(&g_machine.irq, 0x16u);
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(3u, g_machine.cpu.irq_level);
+
+    /* The level-2 factor is masked by I=3 while the handler runs. */
+    mb_irq_raise(&g_machine.irq, 0x0Au);
+    g_machine.budget = 11u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(13u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(3u, g_machine.cpu.irq_level);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq, 0x16u));
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x0Au));
+
+    /* AND SC,#$00 lowers I; the deferred boundary then releases level 2. */
+    g_machine.budget = 17u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(18u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x1011u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0u, g_machine.cpu.irq_level);
+
+    g_machine.budget = 24u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1020u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(24u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(2u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* A latched factor that the handler never clears re-enters, but the cycle
+ * budget bounds the storm and the loop keeps making progress. */
+static int test_storm_terminates_under_budget(void)
+{
+    static const uint8_t main_code[16] = {
+        0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+        0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
+    };
+    static const uint8_t handler[] = { 0xF9u }; /* RETE, factor stays latched */
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1200u, handler, sizeof(handler));
+    g_bios[0x06] = 0x00u;
+    g_bios[0x07] = 0x12u; /* vector 0x06 -> $1200 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    g_machine.budget = 100u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_TRUE(g_machine.cpu.cycles >= 100u);
+    TEST_ASSERT_TRUE(g_machine.cpu.cycles <= 120u);
+    TEST_ASSERT_TRUE(g_machine.cpu.step_index >= 10u);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x06u));
+    return 0;
+}
+
+/* The exception entry advances the RTC and the running timer by its cost. */
+static int test_exception_advances_devices(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u;
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x80u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_TIMER256_CTRL_ADDR,
+                                 (uint8_t)MB_TIMER256_CTRL_RUN));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    g_machine.budget = MB_EXCEPTION_ENTRY_BUS_CYCLES;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, g_machine.rtc.phase);
+    TEST_ASSERT_EQ((uint64_t)MB_EXCEPTION_ENTRY_BUS_CYCLES *
+                       (uint64_t)MB_TIMER256_TICKS_PER_SECOND,
+                   g_machine.timer256.phase);
+    return 0;
+}
+
+/* Load the authored handoff fixture into the BIOS buffer. */
+static int load_handoff_bios(void)
+{
+    FILE *file = fopen(MB_HANDOFF_BIOS_FIXTURE, "rb");
+    size_t count;
+
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", MB_HANDOFF_BIOS_FIXTURE);
+        return 1;
+    }
+    count = fread(g_bios, 1u, sizeof(g_bios), file);
+    fclose(file);
+    if (count != sizeof(g_bios)) {
+        fprintf(stderr, "FAIL: cannot read %s\n", MB_HANDOFF_BIOS_FIXTURE);
+        return 1;
+    }
+    return 0;
+}
+
+/* The authored BIOS reaches $2102 in 14 cycles with no IRQ delivered. */
+static int test_boot_path_delivers_no_irq(void)
+{
+    TEST_ASSERT_EQ(0, load_handoff_bios());
+    memset(g_cart, 0, sizeof(g_cart));
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&g_machine, g_bios, sizeof(g_bios),
+                                           g_cart, sizeof(g_cart)));
+    mb_machine_reset(&g_machine);
+    g_machine.budget = 20u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+
+    TEST_ASSERT_TRUE(g_machine.handoff.reached);
+    TEST_ASSERT_EQ(MB_CART_VECTOR_ADDR, g_machine.handoff.instr_pc);
+    TEST_ASSERT_EQ(14u, g_machine.handoff.cycles);
+    TEST_ASSERT_TRUE(!g_machine.cpu.irq_pending);
+    TEST_ASSERT_EQ(0u, g_machine.irq.active[0] | g_machine.irq.active[1] |
+                           g_machine.irq.active[2] | g_machine.irq.active[3]);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -259,12 +663,22 @@ static int run_tests(void)
     failures += test_nmi_and_reserved_never_select();
     failures += test_factor_latched_until_cleared();
     failures += test_reserved_register_bits_stored();
+    failures += test_machine_delivery_and_ack();
+    failures += test_timer_mask_forwarded_once();
+    failures += test_timer_register_raises_delivery();
+    failures += test_priority_zero_and_i_mask_block();
+    failures += test_cb_nb_gate_until_branch();
+    failures += test_deferred_acceptance();
+    failures += test_nesting_after_handler_lowers_i();
+    failures += test_storm_terminates_under_budget();
+    failures += test_exception_advances_devices();
+    failures += test_boot_path_delivers_no_irq();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: irq suite had %d failing case(s)\n", failures);
         return 1;
     }
-    printf("PASS: irq priority, enable, factor, SC mask, CB==NB and tie-break\n");
+    printf("PASS: irq controller unit gates and machine boundary delivery\n");
     return 0;
 }
 

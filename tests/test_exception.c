@@ -22,6 +22,7 @@
 
 #include "minibread/bus.h"
 #include "minibread/cpu.h"
+#include "minibread/irq.h"
 #include "minibread/machine.h"
 #include "minibread/profile.h"
 #include "test.h"
@@ -678,6 +679,49 @@ static int test_halt_and_slp_wake(void)
     return 0;
 }
 
+/*
+ * The PM controller's CB == NB acceptance gate: a selected vector waits while
+ * the banks differ, then a taken branch syncs CB <- NB and releases it at the
+ * following boundary. This is the Phase 6 controller gate, not the CPU entry.
+ */
+static int test_controller_gate_until_branch(void)
+{
+    static const uint8_t code[] = { 0xFFu, 0xFFu, 0xF1u, 0x01u, 0xFFu };
+    static const uint8_t nop[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup());
+    poke(0x1000u, code, sizeof(code));
+    poke(0x1008u, nop, sizeof(nop));
+    g_bios[0x06] = 0x08u;
+    g_bios[0x07] = 0x10u; /* vector 0x06 -> handler $1008 */
+    g_machine.cpu.cb = 0x01u;
+    g_machine.cpu.nb = 0x02u;
+    g_machine.cpu.sc = 0x00u;
+    g_machine.cpu.irq_level = 0u;
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&g_machine.bus, MB_IRQ_PRIORITY_ADDR, 0x40u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&g_machine.bus, MB_IRQ_ENABLE_ADDR, 0x80u));
+    mb_irq_raise(&g_machine.irq, 0x06u);
+
+    /* CB != NB: two NOPs run and the factor stays latched. */
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, g_machine.cpu.cb);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, 0x06u));
+
+    /* JRS +1 is taken at $1002; the next boundary accepts the vector. */
+    g_machine.budget = 12u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x02u, g_machine.cpu.cb);
+    TEST_ASSERT_EQ(0x02u, g_machine.cpu.nb);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    TEST_ASSERT_EQ(12u, g_machine.cpu.cycles);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -699,6 +743,7 @@ static int run_tests(void)
     failures += test_protected_after_sc_alu();
     failures += test_halt_idle_advances();
     failures += test_halt_and_slp_wake();
+    failures += test_controller_gate_until_branch();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: exception suite had %d failing case(s)\n",

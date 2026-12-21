@@ -140,6 +140,70 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
 }
 
 /*
+ * Forward the 256 Hz timer's raised-factor mask to the PM controller and
+ * clear it. Each mask bit names one vector (1/2/8/32 Hz -> 0x16/0x18/0x1A/
+ * 0x1C); the controller latches the factor until the handler writes 1 to
+ * clear it. Forwarding twice cannot double a latch, and the mask is cleared
+ * so one edge is reported exactly once.
+ */
+static void forward_timer_raised(mb_machine *m)
+{
+    uint8_t raised = m->timer_raised;
+
+    if (raised == 0u) {
+        return;
+    }
+    if ((raised & MB_TIMER256_RAISE_1HZ) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_TIMER256_VECTOR_1HZ);
+    }
+    if ((raised & MB_TIMER256_RAISE_2HZ) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_TIMER256_VECTOR_2HZ);
+    }
+    if ((raised & MB_TIMER256_RAISE_8HZ) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_TIMER256_VECTOR_8HZ);
+    }
+    if ((raised & MB_TIMER256_RAISE_32HZ) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_TIMER256_VECTOR_32HZ);
+    }
+    m->timer_raised = 0u;
+}
+
+/*
+ * Instruction-boundary interrupt service, shared by both run loops. Device
+ * factors are latched first, then:
+ *   - a protected interval (the boundary after an NB/SC write) is cleared
+ *     without delivery, so acceptance waits exactly one instruction;
+ *   - a synthetic request latched by the test hook is routed through the same
+ *     CPU entry, so the test and controller paths cannot diverge;
+ *   - otherwise the PM controller selects a vector subject to group priority,
+ *     the SC mask and CB == NB.
+ * A delivered exception is normal control flow, never a fault: the caller
+ * charges the entry cost, advances the devices by that cost and continues.
+ */
+static mb_stop_reason service_boundary(mb_machine *m, uint32_t *cost_out,
+                                       bool *accepted)
+{
+    uint16_t vector = 0u;
+    uint8_t level = 0u;
+
+    *cost_out = 0u;
+    *accepted = false;
+    forward_timer_raised(m);
+
+    if (m->cpu.irq_deferred || m->cpu.irq_pending) {
+        return service_irq(m, cost_out, accepted);
+    }
+    if (!mb_irq_select(&m->irq, m->cpu.irq_level, m->cpu.cb, m->cpu.nb,
+                       &vector, &level)) {
+        return MB_STOP_NONE;
+    }
+    m->cpu.irq_request.vector = vector;
+    m->cpu.irq_request.level = level;
+    m->cpu.irq_pending = true;
+    return service_irq(m, cost_out, accepted);
+}
+
+/*
  * Keypad register device. MB_KEYPAD_ADDR is read-only and active-low: the
  * read returns the value latched for the current frame. A write is rejected
  * with a bus fault rather than silently changing the latch.
@@ -223,6 +287,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
 {
     mb_device rtc;
     mb_device timer;
+    mb_device irq;
     mb_device keypad;
     mb_device io;
     size_t cart_region;
@@ -234,6 +299,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     mb_input_init(&m->input);
     mb_audio_init(&m->audio, NULL, 0u);
     mb_eeprom_init(&m->eeprom);
+    mb_irq_init(&m->irq);
 
     if (bios == NULL || bios_len < MB_BIOS_SIZE || cart == NULL ||
         cart_len == 0u || cart_len > MB_CART_MAX_SIZE) {
@@ -313,6 +379,21 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     timer.write = mb_timer256_write;
     timer.ctx = &m->timer256;
     if (mb_bus_add_device(&m->bus, &timer) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
+    /*
+     * Register the PM interrupt controller once per instance at
+     * $2020-$202A. Like the RTC and timer it is registered here and never in
+     * reset, so repeated resets cannot append a duplicate device.
+     */
+    irq.base = MB_IRQ_PRIORITY_ADDR;
+    irq.size = MB_IRQ_REG_SIZE;
+    irq.read = mb_irq_read;
+    irq.write = mb_irq_write;
+    irq.ctx = &m->irq;
+    if (mb_bus_add_device(&m->bus, &irq) != MB_BUS_OK) {
         memset(m, 0, sizeof(*m));
         return false;
     }
@@ -439,6 +520,7 @@ void mb_machine_fast_boot(mb_machine *m)
     mb_rtc_reset(&m->rtc);
     mb_timer256_reset(&m->timer256);
     m->timer_raised = 0u;
+    mb_irq_reset(&m->irq);
 }
 
 void mb_machine_reset(mb_machine *m)
@@ -496,6 +578,7 @@ void mb_machine_reset(mb_machine *m)
     /* The 256 Hz timer starts disabled and raises nothing until the guest runs it. */
     mb_timer256_reset(&m->timer256);
     m->timer_raised = 0u;
+    mb_irq_reset(&m->irq);
 
     if (!vector_ok) {
         /*
@@ -637,20 +720,23 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         }
 
         /*
-         * Instruction boundary: sample a pending exception before the next
-         * fetch. A delivered exception has already loaded the handler PC and
-         * bank; the loop continues at the next boundary.
+         * Instruction boundary: forward device factors and sample the
+         * controller before the next fetch. A delivered exception has already
+         * loaded the handler PC and bank; the loop continues at the next
+         * boundary.
          */
         {
             bool accepted = false;
             uint32_t exc_cost = 0u;
 
-            reason = service_irq(m, &exc_cost, &accepted);
+            reason = service_boundary(m, &exc_cost, &accepted);
             if (reason != MB_STOP_NONE) {
                 return reason;
             }
             if (accepted) {
                 m->cpu.cycles += (uint64_t)exc_cost;
+                /* Device time must not drift across the exception entry. */
+                advance_devices(m, MB_EXCEPTION_ENTRY_BUS_CYCLES);
                 continue;
             }
         }
@@ -750,17 +836,19 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
             return reason;
         }
 
-        /* Instruction boundary: sample the exception before the next fetch. */
+        /* Instruction boundary: forward factors and sample the controller. */
         {
             bool accepted = false;
             uint32_t exc_cost = 0u;
 
-            reason = service_irq(m, &exc_cost, &accepted);
+            reason = service_boundary(m, &exc_cost, &accepted);
             if (reason != MB_STOP_NONE) {
                 return reason;
             }
             if (accepted) {
                 m->cpu.cycles += (uint64_t)exc_cost;
+                /* Device time must not drift across the exception entry. */
+                advance_devices(m, MB_EXCEPTION_ENTRY_BUS_CYCLES);
                 continue;
             }
         }

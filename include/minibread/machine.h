@@ -15,6 +15,7 @@
 #include "eeprom.h"
 #include "rtc.h"
 #include "timer256.h"
+#include "irq.h"
 
 /*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
@@ -80,11 +81,16 @@ typedef struct {
     mb_rtc rtc;
     /*
      * The 256 Hz clock timer and the factor mask it raised since the last
-     * boundary. Plan 06-04 forwards timer_raised to the interrupt controller;
-     * the timer module itself has no controller dependency.
+     * boundary. The boundary forwards each bit to the PM controller and clears
+     * the mask; the timer module itself has no controller dependency.
      */
     mb_timer256 timer256;
     uint8_t timer_raised;
+    /*
+     * The PM interrupt controller. The machine owns it and registers it as a
+     * device at $2020-$202A; the CPU keeps only its entry/return state.
+     */
+    mb_irq irq;
     uint64_t budget;
     uint16_t instr_pc;
     mb_fault fault;
