@@ -171,7 +171,12 @@ static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr,
     ctx->fault->address = addr;
     ctx->fault->has_address = true;
     ctx->fault->is_fetch = is_fetch;
+#ifdef MB_TEST_MUTATE_FAULT_BANK
+    /* Test-only mutant: omit the code bank from the fault record. */
+    ctx->fault->code_bank = 0u;
+#else
     ctx->fault->code_bank = ctx->cpu->cb;
+#endif
     return MB_STOP_ILLEGAL_ACCESS;
 }
 
@@ -184,7 +189,12 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx)
     ctx->fault->opcode[2] = ctx->opcode[2];
     ctx->fault->opcode[3] = ctx->opcode[3];
     ctx->fault->opcode_len = ctx->opcode_len;
+#ifdef MB_TEST_MUTATE_FAULT_BANK
+    /* Test-only mutant: omit the code bank from the fault record. */
+    ctx->fault->code_bank = 0u;
+#else
     ctx->fault->code_bank = ctx->cpu->cb;
+#endif
     return MB_STOP_UNSUPPORTED_OPCODE;
 }
 
@@ -241,8 +251,13 @@ static uint32_t mb_cpu_code_addr(const mb_cpu *cpu)
     if (cpu->pc < MB_CODE_AREA_BASE) {
         return (uint32_t)cpu->pc;
     }
+#ifdef MB_TEST_MUTATE_CODEBANK
+    /* Test-only mutant: the pre-banking (CB << 16) | PC formula. */
+    return ((uint32_t)cpu->cb << 16) | (uint32_t)cpu->pc;
+#else
     return ((uint32_t)cpu->cb << MB_CODE_BANK_SHIFT) |
            ((uint32_t)cpu->pc & (MB_CODE_AREA_BASE - 1u));
+#endif
 }
 
 /*
@@ -353,7 +368,12 @@ static bool push_exception_frame(mb_exec_ctx *ctx)
     if (!push16(ctx, ctx->cpu->pc)) {
         return false;
     }
+#ifdef MB_TEST_MUTATE_IRQ_SC
+    /* Test-only mutant: omit the SC push from the exception frame. */
+    return true;
+#else
     return push8(ctx, ctx->cpu->sc);
+#endif
 }
 
 mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
@@ -819,7 +839,12 @@ static void branch_taken(mb_cpu *cpu, uint16_t target)
 
 static void branch_not_taken(mb_cpu *cpu)
 {
+#ifdef MB_TEST_MUTATE_BRANCH
+    /* Test-only mutant: update CB instead of NB on a not-taken branch. */
+    cpu->cb = cpu->nb;
+#else
     cpu->nb = cpu->cb;
+#endif
 }
 
 /* cc: 0 C, 1 NC, 2 Z, 3 NZ (the manual's cc1 set). */

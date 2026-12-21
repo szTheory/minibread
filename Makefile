@@ -448,6 +448,12 @@ cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
 	./$(BUILD)/test_bank
 	./$(BUILD)/test_exception
 
+# Full mutant matrix: every test-only decoder mutation must make its suite
+# fail, and the clean build must pass with no mutant flag. Slower than
+# cpu-smoke; never part of check-fast or a shipped artifact.
+cpu-mutant-check:
+	sh tests/mutant_check.sh
+
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario
 	./tests/run_tests.sh
@@ -643,5 +649,5 @@ clean:
 
 .PHONY: all test-tracer test-unit test-integration planted-fault-check \
         play-scenario check check-fast sweep-local libretro test-libretro \
-        cpu-smoke cpu-coverage cpu-vectors lib install install-core uninstall \
-        dist dist-check repro-check release clean
+        cpu-smoke cpu-coverage cpu-vectors cpu-mutant-check lib install \
+        install-core uninstall dist dist-check repro-check release clean
