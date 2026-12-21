@@ -212,6 +212,9 @@ cpu-vectors-check: $(BUILD)/gen-vectors $(BUILD)/test_isa
 $(BUILD)/reset_witness_bytes.o: fixtures/reset_witness_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/reset_witness_bytes.c -o $@
 
+$(BUILD)/prc_map_scene_bytes.o: fixtures/prc_map_scene_bytes.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/prc_map_scene_bytes.c -o $@
+
 $(BUILD)/bios_stock_shaped_bytes.o: fixtures/bios_stock_shaped_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/bios_stock_shaped_bytes.c -o $@
 
@@ -360,7 +363,7 @@ $(BUILD)/test_runner.o: tests/test_runner.c tests/test.h include/minibread/machi
 $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/prc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_display.c -o $@
 
-$(BUILD)/test_prc.o: tests/test_prc.c tests/test.h include/minibread/prc.h include/minibread/display.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_prc.o: tests/test_prc.c tests/test.h include/minibread/prc.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_prc.c -o $@
 
 $(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -445,7 +448,8 @@ $(BUILD)/test_boot: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_prc: $(CORE_OBJS) $(BUILD)/test_prc.o
+$(BUILD)/test_prc: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                   $(BUILD)/prc_map_scene_bytes.o $(BUILD)/test_prc.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o

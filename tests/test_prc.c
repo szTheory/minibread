@@ -17,9 +17,16 @@
 
 #include "minibread/bus.h"
 #include "minibread/display.h"
+#include "minibread/machine.h"
 #include "minibread/prc.h"
 #include "minibread/profile.h"
 #include "test.h"
+
+/* Byte-for-byte mirrors of the tracked fixtures, compiled without file I/O. */
+extern const size_t mb_fixture_bios_reset_witness_size;
+extern uint8_t mb_fixture_bios_reset_witness[];
+extern const size_t mb_fixture_prc_map_scene_size;
+extern uint8_t mb_fixture_prc_map_scene[];
 
 /* CRC32 of the 768-byte logical frame for the two-pixel authored scene:
  * logical[0] = 0xC0 (pixels (0,0) and (1,0)) and every other byte zero. */
@@ -154,6 +161,45 @@ static int test_map_scene_hash(void)
     return 0;
 }
 
+/*
+ * The authored map scene end to end: the real reset_witness BIOS jumps to
+ * $2102, the fixture programs the PRC map stage and self-loops, and one
+ * declared frame renders exactly the two documented pixels and CRC32. The
+ * fixture bytes are original and synthetic.
+ */
+static int test_authored_scene(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+
+    TEST_ASSERT_EQ((size_t)1024u, mb_fixture_prc_map_scene_size);
+    if (!mb_machine_init_cart(&m, mb_fixture_bios_reset_witness,
+                              mb_fixture_bios_reset_witness_size,
+                              mb_fixture_prc_map_scene,
+                              mb_fixture_prc_map_scene_size,
+                              MB_CART_LAYOUT_TRIMMED)) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.frames_limited = true;
+    m.frame_limit = 1u;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+
+    reason = mb_machine_run(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1u, m.frame_index);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(PRC_MAP_SCENE_HASH, mb_display_frame_hash(&m.display));
+
+    /* A second render of the same static scene is identical. */
+    mb_machine_render_now(&m);
+    TEST_ASSERT_EQ(PRC_MAP_SCENE_HASH, mb_display_frame_hash(&m.display));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -161,6 +207,7 @@ static int run_tests(void)
     failures += test_scroll_latch();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
+    failures += test_authored_scene();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: prc suite had %d failing case(s)\n", failures);

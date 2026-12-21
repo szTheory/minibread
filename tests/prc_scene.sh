@@ -93,6 +93,28 @@ else
     fi
 fi
 
+# --- Authored map scene: exactly two lit pixels and the documented CRC32. ---
+# The scene sets PRC_MAP = 0x2200 and PRC_MODE = 0x0A, writes map entry 0 = 1,
+# and self-loops. Tile 1's column bytes 0x01, 0x01 light (0,0) and (1,0); the
+# documented CRC32 of the 768-byte logical frame is 0xEC4A13DC.
+map_json=build/prc-map.json
+map_hashes=build/prc-map.hashes
+rm -f "$map_json" "$map_hashes"
+if build/minibread --bios fixtures/bios_reset_witness.bin \
+        --cart fixtures/prc_map_scene.min --cart-layout trimmed \
+        --frames 1 --frame-hashes "$map_hashes" --json > "$map_json"; then
+    status=$(sed -n 's/.*"status": "\([a-z_]*\)".*/\1/p' "$map_json" |
+             head -n 1)
+    first=$(sed -n '1p' "$map_hashes")
+    if [ "$status" = "pass" ] && [ "$first" = "frame 0 ec4a13dc" ]; then
+        pass "authored map scene (status pass, frame 0 ec4a13dc)"
+    else
+        fail "authored map scene: status '$status' or first line '$first'"
+    fi
+else
+    fail "authored map scene run exited nonzero"
+fi
+
 if [ "$failures" -ne 0 ]; then
     printf '%s\n' "FAIL: prc-scene suite had $failures failing case(s)" >&2
     exit 1

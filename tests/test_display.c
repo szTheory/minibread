@@ -383,6 +383,72 @@ static int test_mode_off_direct_copy(void)
 }
 
 /*
+ * With PRC_MODE bit 3 clear, nothing renders and nothing copies: the logical
+ * frame keeps its previous content byte-for-byte even when the guest writes a
+ * different direct byte. This is the copy-gate persistence negative.
+ */
+static int test_no_copy_persists(void)
+{
+    mb_bus bus;
+    mb_display display;
+    mb_prc prc;
+    uint8_t first[sizeof(display.logical)];
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x08u;
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE, 0x01u));
+
+    mb_prc_init(&prc, tile_regs);
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    memcpy(first, display.logical, sizeof(first));
+
+    /* Close the gate, then write a different direct byte and render again. */
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] = 0x00u;
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 1u, 0x01u));
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_MEM_EQ(first, display.logical, sizeof(first));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 0u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&display, 1u, 0u));
+    TEST_ASSERT_EQ(2u, display.frames_rendered);
+    return 0;
+}
+
+/*
+ * Map off with the sprite bit set: the direct guest bytes must pass through
+ * unchanged. The sprite stage lands in plan 07-03, so in this plan the bit is
+ * set but there are no sprite tiles and the guest bytes survive untouched.
+ */
+static int test_map_off_sprites_on_passthrough(void)
+{
+    mb_bus bus;
+    mb_display display;
+    mb_prc prc;
+
+    if (setup_tile_bus(&bus) != 0) {
+        return 1;
+    }
+    tile_regs[MB_PRC_MODE_ADDR - MB_REG_BASE] =
+        (uint8_t)(MB_PRC_MODE_LCD_ENABLE | MB_PRC_MODE_SPRITES);
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_FRAMEBUFFER_BASE + 2u, 0x01u));
+
+    mb_prc_init(&prc, tile_regs);
+    mb_display_init(&display);
+    mb_display_render(&display, &bus, &prc);
+
+    TEST_ASSERT_EQ(1, mb_display_pixel(&display, 2u, 0u));
+    TEST_ASSERT_EQ(1u, mb_display_lit_pixels(&display));
+    return 0;
+}
+
+/*
  * A PRC_MAP pointing outside mapped memory must leave the logical buffer
  * clear and must not write outside the declared frame buffer. The map and the
  * general-purpose RAM above 0x12FF, and the whole register window, must be
@@ -429,6 +495,8 @@ static int run_tests(void)
     failures += test_tile_render();
     failures += test_tile_map_entry();
     failures += test_mode_off_direct_copy();
+    failures += test_no_copy_persists();
+    failures += test_map_off_sprites_on_passthrough();
     failures += test_out_of_range_tile_address();
 
     if (failures != 0) {
