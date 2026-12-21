@@ -114,7 +114,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
      $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub \
-     $(BUILD)/test_prc
+     $(BUILD)/test_prc $(BUILD)/test_prc_probe
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -366,6 +366,9 @@ $(BUILD)/test_display.o: tests/test_display.c tests/test.h include/minibread/dis
 $(BUILD)/test_prc.o: tests/test_prc.c tests/test.h include/minibread/prc.h include/minibread/display.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_prc.c -o $@
 
+$(BUILD)/test_prc_probe.o: tests/test_prc_probe.c tests/test.h include/minibread/display.h include/minibread/machine.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_prc_probe.c -o $@
+
 $(BUILD)/test_input.o: tests/test_input.c tests/test.h include/minibread/input.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_input.c -o $@
 
@@ -452,6 +455,10 @@ $(BUILD)/test_prc: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
                    $(BUILD)/prc_map_scene_bytes.o $(BUILD)/test_prc.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_prc_probe: $(CORE_OBJS) $(BUILD)/reset_witness_bytes.o \
+                         $(BUILD)/test_prc_probe.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -509,7 +516,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save $(BUILD)/test_fault_contract \
            $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
-           $(BUILD)/test_irq $(BUILD)/test_irq_stub $(BUILD)/test_prc
+           $(BUILD)/test_irq $(BUILD)/test_irq_stub $(BUILD)/test_prc \
+           $(BUILD)/test_prc_probe
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -532,12 +540,14 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_irq
 	./$(BUILD)/test_irq_stub
 	./$(BUILD)/test_prc
+	./$(BUILD)/test_prc_probe
 
-# PRC lane: the register-device latch, the map stage and the copy gate. It is
-# the per-task quick command for Phase 7 and stays out of check-fast so that
-# lane remains the fast CPU/runner gate.
-prc-smoke: $(BUILD)/test_prc $(BUILD)/test_display
+# PRC lane: the register-device latch, the map stage, the copy gate and the
+# authored probe scenes. It is the per-task quick command for Phase 7 and
+# stays out of check-fast so that lane remains the fast CPU/runner gate.
+prc-smoke: $(BUILD)/test_prc $(BUILD)/test_prc_probe $(BUILD)/test_display
 	./$(BUILD)/test_prc
+	./$(BUILD)/test_prc_probe
 	./$(BUILD)/test_display
 
 # Coverage manifest: derive the eight counts from the fact table and the

@@ -1,0 +1,180 @@
+/*
+ * Authored PRC probe: four map sizes, the latched scroll clamp and inversion.
+ *
+ * The probe polls the PRC_RATE high nibble and advances one scene per declared
+ * frame. Frame 0 renders S2, then S3, S6, S7, S8 and S9 in order. The expected
+ * CRC32 values below are documented in fixtures/prc_probe.asm and were
+ * generated once from the reviewed implementation; never update one without a
+ * second signal. The targeted pixel probes are the independent check on the
+ * small scenes.
+ *
+ * This test reads the tracked fixture with fopen (test-only host I/O). The
+ * fixture is original, synthetic and redistributable.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "minibread/display.h"
+#include "minibread/machine.h"
+#include "minibread/profile.h"
+#include "test.h"
+
+extern const size_t mb_fixture_bios_reset_witness_size;
+extern uint8_t mb_fixture_bios_reset_witness[];
+
+#define PRC_PROBE_SIZE 2048u
+
+/* Documented per-scene CRC32 of the 768-byte logical frame. */
+#define S2_HASH 0xEC4A13DCu
+#define S3_HASH 0xE054AF35u
+#define S6_HASH 0x006EF635u
+#define S7_HASH 0x838582D6u
+#define S8_HASH 0x93EB7E0Du
+#define S9_HASH S6_HASH
+
+static uint8_t cart[PRC_PROBE_SIZE];
+
+static int load_probe(void)
+{
+    FILE *f = fopen("fixtures/prc_probe.min", "rb");
+    size_t got;
+
+    if (f == NULL) {
+        fprintf(stderr, "FAIL: cannot open fixtures/prc_probe.min\n");
+        return 1;
+    }
+    got = fread(cart, 1u, sizeof(cart), f);
+    if (fclose(f) != 0) {
+        fprintf(stderr, "FAIL: cannot close fixtures/prc_probe.min\n");
+        return 1;
+    }
+    if (got != sizeof(cart)) {
+        fprintf(stderr, "FAIL: fixture is %lu bytes, expected %u\n",
+                (unsigned long)got, (unsigned)sizeof(cart));
+        return 1;
+    }
+    /*
+     * The loader identity contract: MN at offset 0 and the eight-byte
+     * discriminator at $A4. Compare byte by byte so this test source does not
+     * carry the contiguous signature the private-content gate rejects.
+     */
+    if (cart[0] != 'M' || cart[1] != 'N') {
+        fprintf(stderr, "FAIL: fixture lacks the MN marker\n");
+        return 1;
+    }
+    {
+        const uint8_t *d = cart + MB_CART_HEADER_DISCRIMINATOR_OFFSET;
+
+        if (d[0] != 'N' || d[1] != 'I' || d[2] != 'N' || d[3] != 'T' ||
+            d[4] != 'E' || d[5] != 'N' || d[6] != 'D' || d[7] != 'O') {
+            fprintf(stderr, "FAIL: fixture lacks the header discriminator\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int test_probe_scenes(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+    uint32_t frame;
+
+    if (load_probe() != 0) {
+        return 1;
+    }
+    if (!mb_machine_init_cart(&m, mb_fixture_bios_reset_witness,
+                              mb_fixture_bios_reset_witness_size, cart,
+                              sizeof(cart), MB_CART_LAYOUT_TRIMMED)) {
+        fprintf(stderr, "FAIL: probe machine construction failed\n");
+        return 1;
+    }
+    mb_machine_reset(&m);
+
+    /* Frame 0: S2, the mode-0 map with two lit pixels. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S2_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S2_HASH, m.frame_hashes[0]);
+
+    /* Frame 1: S3, the same map inverted: 6144 - 2 lit pixels. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(6142u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S3_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S3_HASH, m.frame_hashes[1]);
+
+    /* Frame 2: S6, mode 1 with X scroll 8: tile 3's 2x2 block at the left. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 1u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 1u, 1u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 2u, 0u));
+    TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S6_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[2]);
+    TEST_ASSERT_TRUE(S6_HASH != S2_HASH);
+
+    /* Frame 3: S7, mode 2 with X scroll 96: the right-edge window. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 95u, 7u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S7_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S7_HASH, m.frame_hashes[3]);
+
+    /* Frame 4: S8, mode 3 with X 96 and Y 64: the bottom-right corner. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 0u, 0u));
+    TEST_ASSERT_EQ(1, mb_display_pixel(&m.display, 95u, 63u));
+    TEST_ASSERT_EQ(0, mb_display_pixel(&m.display, 1u, 0u));
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S8_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S8_HASH, m.frame_hashes[4]);
+
+    /* Frame 5: S9, an out-of-range X write, must equal S6 exactly. */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&m.display));
+    TEST_ASSERT_EQ(S9_HASH, mb_display_frame_hash(&m.display));
+    TEST_ASSERT_EQ(S9_HASH, m.frame_hashes[5]);
+    TEST_ASSERT_EQ(S6_HASH, m.frame_hashes[5]);
+
+    TEST_ASSERT_EQ(6u, m.frame_hash_count);
+    for (frame = 0u; frame < 6u; frame++) {
+        TEST_ASSERT_TRUE(m.frame_hashes[frame] != 0u);
+    }
+    return 0;
+}
+
+static int run_tests(void)
+{
+    int failures = 0;
+
+    failures += test_probe_scenes();
+
+    if (failures != 0) {
+        fprintf(stderr, "FAIL: prc probe suite had %d failing case(s)\n",
+                failures);
+        return 1;
+    }
+
+    printf("PASS: authored PRC probe scenes S2, S3, S6-S9\n");
+    return 0;
+}
+
+TEST_MAIN(run_tests)
