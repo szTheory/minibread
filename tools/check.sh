@@ -79,6 +79,12 @@ tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
     src/rtc.c src/timer256.c src/irq.c src/libretro.c
 sh tests/test_core_purity.sh
 
+# Phase 6 handoff self-test: CI-safe. It proves the authored clean and planted
+# IRQ directions, the shipped-core handoff line with authored fixtures, and the
+# record-check both directions, including rejection of an unlabeled hash and a
+# title-like string. The private stock modes refuse in CI and stay out.
+sh tools/phase6-handoff.sh --self-test
+
 # CPU conformance gates: the coverage manifest and the mutant matrix fail
 # early with a clear line, before the slower full check. cpu-smoke is the fast
 # lane; cpu-mutant-check is the full planted-variant matrix.
