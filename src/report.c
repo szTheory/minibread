@@ -133,7 +133,7 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "display: lit_pixels=%lu width=%u height=%u\n",
             (unsigned long)mb_display_lit_pixels(&m->display),
             (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
-    fprintf(out, "rtc: %u\n", (unsigned)m->rtc_seconds);
+    fprintf(out, "rtc: %u\n", (unsigned)m->rtc.seconds);
     fprintf(out, "audio: samples=%" PRIu64 " rate=%u peak=%d clipped=%s\n",
             m->audio.generated, (unsigned)MB_AUDIO_RATE,
             (int)m->audio.peak, m->audio.clipped ? "true" : "false");
@@ -244,7 +244,7 @@ void mb_report_json(const mb_machine *m, FILE *out)
             "\"height\": %u},\n",
             (unsigned long)mb_display_lit_pixels(&m->display),
             (unsigned)MB_DISPLAY_WIDTH, (unsigned)MB_DISPLAY_HEIGHT);
-    fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc_seconds);
+    fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc.seconds);
     fprintf(out,
             "  \"audio\": {\"samples\": %" PRIu64 ", \"rate\": %u, "
             "\"peak\": %d, \"clipped\": %s},\n",

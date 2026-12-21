@@ -128,40 +128,14 @@ static mb_stop_reason capture_handoff(mb_machine *m)
 }
 
 /*
- * RTC register device. The control byte at MB_RTC_CTRL_ADDR falls through to
- * plain register storage; the three counter bytes at MB_RTC_SECONDS_ADDR
- * read and write the injected 24-bit seconds value. The counter is advanced
- * from CPU cycles in the frame tick, never from a host clock.
+ * Advance every guest-cycle-driven device by the cycles one instruction (or,
+ * from plan 06-04, one exception entry) consumed. Both run loops call this
+ * immediately after charging the cost, so a one-second run stops with the
+ * same device state whether or not a frame tick occurred.
  */
-static mb_dev_result rtc_read(void *ctx, uint32_t addr, uint8_t *out)
+static void advance_devices(mb_machine *m, uint32_t cycles)
 {
-    const mb_machine *m = ctx;
-    uint32_t offset;
-
-    if (addr >= MB_RTC_SECONDS_ADDR &&
-        (addr - MB_RTC_SECONDS_ADDR) < 3u) {
-        offset = (addr - MB_RTC_SECONDS_ADDR) * 8u;
-        *out = (uint8_t)((m->rtc_seconds >> offset) & 0xFFu);
-        return MB_DEV_HANDLED;
-    }
-    return MB_DEV_PASS;
-}
-
-static mb_dev_result rtc_write(void *ctx, uint32_t addr, uint8_t value)
-{
-    mb_machine *m = ctx;
-    uint32_t offset;
-    uint32_t mask;
-
-    if (addr >= MB_RTC_SECONDS_ADDR &&
-        (addr - MB_RTC_SECONDS_ADDR) < 3u) {
-        offset = (addr - MB_RTC_SECONDS_ADDR) * 8u;
-        mask = 0xFFu << offset;
-        m->rtc_seconds = (m->rtc_seconds & ~mask) |
-                         ((uint32_t)value << offset);
-        return MB_DEV_HANDLED;
-    }
-    return MB_DEV_PASS;
+    mb_rtc_advance(&m->rtc, cycles);
 }
 
 /*
@@ -312,13 +286,14 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     /*
      * Register the RTC device once per machine instance, after the region
      * mappings and never in mb_machine_reset: reset runs repeatedly and a
-     * second registration would append a duplicate device.
+     * second registration would append a duplicate device. The device context
+     * is the embedded mb_rtc, the one seconds authority.
      */
     rtc.base = MB_RTC_CTRL_ADDR;
     rtc.size = 4u;
-    rtc.read = rtc_read;
-    rtc.write = rtc_write;
-    rtc.ctx = m;
+    rtc.read = mb_rtc_read;
+    rtc.write = mb_rtc_write;
+    rtc.ctx = &m->rtc;
     if (mb_bus_add_device(&m->bus, &rtc) != MB_BUS_OK) {
         memset(m, 0, sizeof(*m));
         return false;
@@ -375,7 +350,8 @@ bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart)
 
 void mb_machine_set_rtc(mb_machine *m, uint32_t seconds)
 {
-    m->rtc_seconds = seconds & 0xFFFFFFu;
+    /* Wrapper over the embedded counter; mb_machine_reset preserves it. */
+    m->rtc.seconds = seconds & 0xFFFFFFu;
 }
 
 void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode)
@@ -441,8 +417,8 @@ void mb_machine_fast_boot(mb_machine *m)
     m->next_frame_cycle = 0u;
     m->frame_limit = 0u;
     m->frames_limited = false;
-    m->next_rtc_cycle = (uint64_t)MB_CYCLES_PER_SECOND;
-    m->rtc_enabled = true;
+    /* Fast boot preserves an injected RTC start and arms the run bit. */
+    mb_rtc_reset(&m->rtc);
 }
 
 void mb_machine_reset(mb_machine *m)
@@ -488,15 +464,15 @@ void mb_machine_reset(mb_machine *m)
 
     /*
      * Reset clears the run-boundary fields; callers arm them after reset.
-     * The injected RTC start survives reset, and the cycle-driven counter
-     * re-arms to one declared second from the fresh CPU cycle count.
+     * The RTC reset preserves the injected seconds counter, clears the phase
+     * accumulator and re-arms the run bit, so the counter restarts cleanly
+     * from the fresh CPU cycle count.
      */
     m->frame_index = 0u;
     m->next_frame_cycle = 0u;
     m->frame_limit = 0u;
     m->frames_limited = false;
-    m->next_rtc_cycle = (uint64_t)MB_CYCLES_PER_SECOND;
-    m->rtc_enabled = true;
+    mb_rtc_reset(&m->rtc);
 
     if (!vector_ok) {
         /*
@@ -549,8 +525,10 @@ void mb_machine_render_now(mb_machine *m)
 
 /*
  * Declared frame tick order: the guest has just run for a frame of cycles, so
- * the render sees the frame it produced. The frame counter, the RTC second and
- * later input/audio all advance on this same boundary. Both mb_machine_run and
+ * the render sees the frame it produced. The frame counter and input/audio
+ * advance on this same boundary. The RTC and the 256 Hz timer do not: they are
+ * advanced per instruction by advance_devices, so a run that stops before a
+ * frame tick still has exact device time. Both mb_machine_run and
  * mb_machine_step_frame call this one function, so the two consumers share a
  * single frame timeline.
  */
@@ -583,11 +561,6 @@ static void frame_tick(mb_machine *m)
      */
     mb_input_apply(&m->input, m->frame_index);
     mb_input_latch(&m->input);
-
-    if (m->rtc_enabled && m->cpu.cycles >= m->next_rtc_cycle) {
-        m->rtc_seconds = (m->rtc_seconds + 1u) & 0xFFFFFFu;
-        m->next_rtc_cycle += (uint64_t)MB_CYCLES_PER_SECOND;
-    }
 }
 
 mb_stop_reason mb_machine_run(mb_machine *m)
@@ -663,6 +636,8 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         m->instr_pc = m->cpu.pc;
         reason = mb_cpu_step(&m->cpu, &m->bus, &fault, &cost);
         m->cpu.cycles += (uint64_t)cost;
+        /* Devices advance by this instruction's cost, before the next boundary. */
+        advance_devices(m, cost);
 
         /*
          * Ordering rule: a stop reason from this instruction wins over a
@@ -771,6 +746,8 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
         m->instr_pc = m->cpu.pc;
         reason = mb_cpu_step(&m->cpu, &m->bus, &fault, &cost);
         m->cpu.cycles += (uint64_t)cost;
+        /* Devices advance by this instruction's cost, before the next boundary. */
+        advance_devices(m, cost);
 
         if (reason != MB_STOP_NONE) {
             m->fault = fault;

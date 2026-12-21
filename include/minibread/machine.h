@@ -13,6 +13,7 @@
 #include "input.h"
 #include "audio.h"
 #include "eeprom.h"
+#include "rtc.h"
 
 /*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
@@ -70,9 +71,12 @@ typedef struct {
     uint64_t next_frame_cycle;  /* zero after reset; the next run arms it */
     uint32_t frame_limit;
     bool frames_limited;
-    uint32_t rtc_seconds;
-    uint64_t next_rtc_cycle;
-    bool rtc_enabled;
+    /*
+     * The RTC is the single seconds authority: its embedded counter replaces
+     * the retired machine-level seconds/next-cycle/enabled fields, so the bus
+     * device and the advance path can never disagree.
+     */
+    mb_rtc rtc;
     uint64_t budget;
     uint16_t instr_pc;
     mb_fault fault;
@@ -111,8 +115,9 @@ bool mb_machine_init_sized(mb_machine *m, uint8_t *bios, size_t bios_len,
 bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
 
 /*
- * Inject the starting RTC seconds. The counter is then advanced from CPU
- * cycles only; the core never reads a host clock.
+ * Inject the starting RTC seconds into the embedded counter. The value
+ * survives mb_machine_reset and is then advanced from guest bus cycles only;
+ * the core never reads a host clock.
  */
 void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
 

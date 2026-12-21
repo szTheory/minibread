@@ -224,6 +224,9 @@
 #define MB_RTC_CTRL_ADDR 0x2008u
 /* MB_RTC_SECONDS_ADDR: seconds, advanced from bus cycles (declared profile). */
 #define MB_RTC_SECONDS_ADDR 0x2009u
+/* $2008 bit 1: write-1 reset strobe; bit 0: run enable (declared profile). */
+#define MB_RTC_CTRL_RESET 0x02u
+#define MB_RTC_CTRL_RUN 0x01u
 
 /* Declared project save-container format (not a hardware format). */
 #define MB_SAVE_MAGIC "MBSV"

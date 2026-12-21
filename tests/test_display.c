@@ -224,12 +224,13 @@ static int test_rtc_injection(void)
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
     TEST_ASSERT_EQ(80u, m.frame_index);
-    TEST_ASSERT_EQ(1u, m.rtc_seconds);
+    /* The embedded RTC counter is the one authority (no duplicate field). */
+    TEST_ASSERT_EQ(1u, m.rtc.seconds);
 
     /* An injected start survives reset and advances once more from cycles. */
     mb_machine_set_rtc(&m, 100u);
     mb_machine_reset(&m);
-    TEST_ASSERT_EQ(100u, m.rtc_seconds);
+    TEST_ASSERT_EQ(100u, m.rtc.seconds);
 
     m.budget = 5000000u;
     m.frames_limited = true;
@@ -238,7 +239,7 @@ static int test_rtc_injection(void)
 
     reason = mb_machine_run(&m);
     TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
-    TEST_ASSERT_EQ(101u, m.rtc_seconds);
+    TEST_ASSERT_EQ(101u, m.rtc.seconds);
     return 0;
 }
 
