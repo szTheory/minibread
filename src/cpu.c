@@ -159,9 +159,11 @@ static void write_reg16(mb_cpu *cpu, uint8_t code, uint16_t value)
 /* --- Fault recording -------------------------------------------------- */
 
 static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr,
-                                     bool is_fetch)
+                                     bool is_fetch, mb_fault_kind kind)
 {
     ctx->fault->reason = MB_STOP_ILLEGAL_ACCESS;
+    ctx->fault->kind = kind;
+    ctx->fault->step_index = ctx->cpu->step_index;
     ctx->fault->instr_pc = ctx->instr;
     ctx->fault->opcode[0] = ctx->opcode[0];
     ctx->fault->opcode[1] = ctx->opcode[1];
@@ -183,6 +185,8 @@ static mb_stop_reason record_illegal(mb_exec_ctx *ctx, uint32_t addr,
 static mb_stop_reason record_unsupported(mb_exec_ctx *ctx)
 {
     ctx->fault->reason = MB_STOP_UNSUPPORTED_OPCODE;
+    ctx->fault->kind = MB_FAULT_UNSUPPORTED;
+    ctx->fault->step_index = ctx->cpu->step_index;
     ctx->fault->instr_pc = ctx->instr;
     ctx->fault->opcode[0] = ctx->opcode[0];
     ctx->fault->opcode[1] = ctx->opcode[1];
@@ -203,7 +207,7 @@ static mb_stop_reason record_unsupported(mb_exec_ctx *ctx)
 static bool read8(mb_exec_ctx *ctx, uint32_t addr, uint8_t *out)
 {
     if (mb_bus_read8(ctx->bus, addr, out) != MB_BUS_OK) {
-        (void)record_illegal(ctx, addr, false);
+        (void)record_illegal(ctx, addr, false, MB_FAULT_DATA_READ);
         return false;
     }
     return true;
@@ -212,7 +216,7 @@ static bool read8(mb_exec_ctx *ctx, uint32_t addr, uint8_t *out)
 static bool write8(mb_exec_ctx *ctx, uint32_t addr, uint8_t value)
 {
     if (mb_bus_write8(ctx->bus, addr, value) != MB_BUS_OK) {
-        (void)record_illegal(ctx, addr, false);
+        (void)record_illegal(ctx, addr, false, MB_FAULT_DATA_WRITE);
         return false;
     }
     return true;
@@ -272,7 +276,7 @@ static bool fetch8(mb_exec_ctx *ctx, uint8_t *out)
 
     if (mb_bus_read8(ctx->bus, mb_cpu_code_addr(ctx->cpu), &value) !=
         MB_BUS_OK) {
-        (void)record_illegal(ctx, ctx->cpu->pc, true);
+        (void)record_illegal(ctx, ctx->cpu->pc, true, MB_FAULT_FETCH);
         return false;
     }
     if (ctx->opcode_len < 4u) {
@@ -414,9 +418,12 @@ mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
     }
 
     if (!push_exception_frame(&ctx)) {
+        /* The failing push is an exception-entry failure, not a data fault. */
+        fault->kind = MB_FAULT_EXCEPTION;
         return MB_STOP_ILLEGAL_ACCESS;
     }
     if (!read16(&ctx, (uint32_t)cpu->irq_request.vector, &target)) {
+        fault->kind = MB_FAULT_EXCEPTION;
         return MB_STOP_ILLEGAL_ACCESS;
     }
 
@@ -2102,6 +2109,7 @@ void mb_cpu_reset(mb_cpu *cpu, uint16_t entry_pc)
     cpu->xp = 0u;
     cpu->yp = 0u;
     cpu->cycles = 0u;
+    cpu->step_index = 0u;
     cpu->pc = entry_pc;
 
     /* SC 0xC0 leaves I0 = I1 = 1; no request is latched at reset. */
@@ -3401,7 +3409,17 @@ mb_stop_reason mb_cpu_step(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                            uint32_t *cost_out)
 {
     uint8_t sc_before = cpu->sc;
-    mb_stop_reason reason = cpu_execute(cpu, bus, fault, cost_out);
+    mb_stop_reason reason;
+
+    /*
+     * Instruction boundary: advance the step index before execution so a
+     * faulting instruction records its 1-based position. A HALT/SLP idle tick
+     * retires no instruction, so it does not advance the counter.
+     */
+    if (!cpu->halted) {
+        cpu->step_index++;
+    }
+    reason = cpu_execute(cpu, bus, fault, cost_out);
 
     if (cpu->sc != sc_before) {
         cpu->irq_level = (uint8_t)((cpu->sc >> 6) & 0x03u);

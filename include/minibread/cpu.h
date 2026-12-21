@@ -16,6 +16,21 @@ typedef enum {
 } mb_stop_reason;
 
 /*
+ * The fault kind is a closed set (D-06). MB_FAULT_NONE = 0 is deliberately the
+ * zero value so a non-fault stop (a budget or frame marker) carries "none"
+ * after the fault record is cleared; a real fault carries exactly one kind.
+ */
+typedef enum {
+    MB_FAULT_NONE = 0,
+    MB_FAULT_FETCH,
+    MB_FAULT_DATA_READ,
+    MB_FAULT_DATA_WRITE,
+    MB_FAULT_UNSUPPORTED,
+    MB_FAULT_EXCEPTION,
+    MB_FAULT_STALL
+} mb_fault_kind;
+
+/*
  * SC (status) flag bits, from Epson S1C88 Core CPU Manual section 2.2.3.
  * Reset value 0xC0 leaves I0 and I1 set and every arithmetic flag clear.
  */
@@ -56,6 +71,12 @@ typedef struct {
     uint8_t yp;
     uint64_t cycles;
     /*
+     * Instructions retired since reset. The counter is owned by the CPU and
+     * advances at the instruction boundary in mb_cpu_step, never per cycle, so
+     * the first-fault step index is stable across cycle budgets.
+     */
+    uint64_t step_index;
+    /*
      * CPU-owned exception state (manual sections 3.5.3-3.5.4). irq_level is
      * the current I1:I0 value in SC bits 7-6; irq_pending latches a synthetic
      * request; irq_deferred is the protected-interval flag set by an
@@ -94,6 +115,8 @@ typedef struct {
 
 typedef struct {
     mb_stop_reason reason;
+    /* A real fault's kind; MB_FAULT_NONE for a non-fault stop. */
+    mb_fault_kind kind;
     uint16_t instr_pc;
     /*
      * The capacity is four bytes for Phase 5; Phase 4 fetches at most two and
@@ -119,6 +142,8 @@ typedef struct {
     uint32_t effective_address;
     bool has_effective_address;
     uint64_t cycles;      /* cycles accumulated when the stop was recorded */
+    /* Instructions retired before the stop; stable across cycle budgets. */
+    uint64_t step_index;
     mb_registers regs;    /* CPU registers at the stop */
 } mb_fault;
 

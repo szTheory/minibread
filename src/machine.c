@@ -8,6 +8,13 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
 {
     fault->instr_pc = instr_pc;
     fault->cycles = cpu->cycles;
+    /*
+     * The step index is always the CPU's retired-instruction count, so a
+     * budget or frame stop reports the same stable value for the same state.
+     * The fault kind is owned by the recorder: a real fault sets it in
+     * src/cpu.c and a non-fault stop leaves the cleared MB_FAULT_NONE.
+     */
+    fault->step_index = cpu->step_index;
     fault->regs.a = cpu->a;
     fault->regs.b = cpu->b;
     fault->regs.l = cpu->l;
@@ -53,6 +60,17 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
         fault->effective_address = 0u;
         fault->has_effective_address = false;
     }
+}
+
+/*
+ * A real guest fault is the only sticky stop. A budget stop and a frame stop
+ * are non-sticky markers: they may be cleared to make a later call progress,
+ * but they can never overwrite a recorded real fault.
+ */
+static bool is_real_fault(mb_stop_reason reason)
+{
+    return reason == MB_STOP_UNSUPPORTED_OPCODE ||
+           reason == MB_STOP_ILLEGAL_ACCESS;
 }
 
 /*
@@ -450,6 +468,7 @@ void mb_machine_reset(mb_machine *m)
          * address 0. Record it so the next run stops at the first fault.
          */
         m->fault.reason = MB_STOP_ILLEGAL_ACCESS;
+        m->fault.kind = MB_FAULT_DATA_READ;
         m->fault.address = MB_RESET_VECTOR_ADDR;
         m->fault.has_address = true;
         fill_context(&m->fault, &m->cpu, MB_RESET_VECTOR_ADDR);
@@ -544,8 +563,7 @@ mb_stop_reason mb_machine_run(mb_machine *m)
      * again must make progress instead of returning the stale marker. A
      * reset-vector fault is an illegal access, so it stays sticky.
      */
-    if (m->fault.reason == MB_STOP_UNSUPPORTED_OPCODE ||
-        m->fault.reason == MB_STOP_ILLEGAL_ACCESS) {
+    if (is_real_fault(m->fault.reason)) {
         return m->fault.reason;
     }
     memset(&m->fault, 0, sizeof(m->fault));
@@ -650,8 +668,7 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
      * non-sticky so a consumer can call this once per frontend frame without
      * erasing real fault context or memset-ing the fault.
      */
-    if (m->fault.reason == MB_STOP_UNSUPPORTED_OPCODE ||
-        m->fault.reason == MB_STOP_ILLEGAL_ACCESS) {
+    if (is_real_fault(m->fault.reason)) {
         return m->fault.reason;
     }
     memset(&m->fault, 0, sizeof(m->fault));
