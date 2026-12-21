@@ -112,7 +112,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_faults \
      $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
-     $(BUILD)/test_timer256 $(BUILD)/test_irq
+     $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -367,6 +367,9 @@ $(BUILD)/test_timer256.o: tests/test_timer256.c tests/test.h include/minibread/t
 $(BUILD)/test_irq.o: tests/test_irq.c tests/test.h include/minibread/irq.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_irq.c -o $@
 
+$(BUILD)/test_irq_stub.o: tests/test_irq_stub.c tests/test.h include/minibread/irq.h include/minibread/timer256.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_irq_stub.c -o $@
+
 $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_save.c -o $@
 
@@ -446,6 +449,9 @@ $(BUILD)/test_timer256: $(CORE_OBJS) $(BUILD)/test_timer256.o
 $(BUILD)/test_irq: $(CORE_OBJS) $(BUILD)/test_irq.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_irq_stub: $(CORE_OBJS) $(BUILD)/test_irq_stub.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -482,7 +488,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_eeprom \
            $(BUILD)/test_save $(BUILD)/test_fault_contract \
            $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
-           $(BUILD)/test_irq
+           $(BUILD)/test_irq $(BUILD)/test_irq_stub
 	./$(BUILD)/test_tracer
 	./$(BUILD)/test_reset
 	./$(BUILD)/test_cpu
@@ -503,6 +509,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_rtc
 	./$(BUILD)/test_timer256
 	./$(BUILD)/test_irq
+	./$(BUILD)/test_irq_stub
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec
@@ -518,7 +525,7 @@ cpu-coverage: $(BUILD)/gen-vectors
 cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
            $(BUILD)/test_runner $(BUILD)/test_bank $(BUILD)/test_exception \
            $(BUILD)/test_fault_contract $(BUILD)/test_rtc \
-           $(BUILD)/test_timer256 $(BUILD)/test_irq
+           $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub
 	./$(BUILD)/test_isa
 	./$(BUILD)/test_cpu
 	./$(BUILD)/test_runner
@@ -528,6 +535,7 @@ cpu-smoke: cpu-coverage $(BUILD)/test_isa $(BUILD)/test_cpu \
 	./$(BUILD)/test_rtc
 	./$(BUILD)/test_timer256
 	./$(BUILD)/test_irq
+	./$(BUILD)/test_irq_stub
 
 # Full mutant matrix: every test-only decoder mutation must make its suite
 # fail, and the clean build must pass with no mutant flag. Slower than
