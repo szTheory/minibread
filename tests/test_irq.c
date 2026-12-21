@@ -604,8 +604,14 @@ static int test_exception_advances_devices(void)
     g_machine.budget = MB_EXCEPTION_ENTRY_BUS_CYCLES;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, g_machine.cpu.cycles);
-    TEST_ASSERT_EQ(MB_EXCEPTION_ENTRY_BUS_CYCLES, g_machine.rtc.phase);
-    TEST_ASSERT_EQ((uint64_t)MB_EXCEPTION_ENTRY_BUS_CYCLES *
+    /*
+     * Device time must equal the CPU-charged exception cost. Comparing the
+     * device phase to cpu.cycles (not to the macro a second time) catches a
+     * divergence if mb_cpu_service_irq ever returns a cost other than the
+     * value the device advance used.
+     */
+    TEST_ASSERT_EQ(g_machine.cpu.cycles, g_machine.rtc.phase);
+    TEST_ASSERT_EQ(g_machine.cpu.cycles *
                        (uint64_t)MB_TIMER256_TICKS_PER_SECOND,
                    g_machine.timer256.phase);
     return 0;

@@ -778,8 +778,12 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             }
             if (accepted) {
                 m->cpu.cycles += (uint64_t)exc_cost;
-                /* Device time must not drift across the exception entry. */
-                advance_devices(m, MB_EXCEPTION_ENTRY_BUS_CYCLES);
+                /*
+                 * Advance device time by the same cost the CPU charged, not a
+                 * second copy of the constant, so a change in the exception
+                 * entry cost cannot drift the RTC or the 256 Hz timer.
+                 */
+                advance_devices(m, exc_cost);
                 continue;
             }
         }
@@ -890,8 +894,12 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
             }
             if (accepted) {
                 m->cpu.cycles += (uint64_t)exc_cost;
-                /* Device time must not drift across the exception entry. */
-                advance_devices(m, MB_EXCEPTION_ENTRY_BUS_CYCLES);
+                /*
+                 * Advance device time by the same cost the CPU charged, not a
+                 * second copy of the constant, so a change in the exception
+                 * entry cost cannot drift the RTC or the 256 Hz timer.
+                 */
+                advance_devices(m, exc_cost);
                 continue;
             }
         }
