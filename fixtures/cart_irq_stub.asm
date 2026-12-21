@@ -11,10 +11,10 @@
 ; 
 ; Header: magic at 0x2100, reset slot at 0x2102, 26 six-byte IRQ slots
 ; from 0x2108, discriminator at 0x21A4, code/title/2P fields follow.
-; The vector-0x16 handler starts at 0x2108 and records the observed
+; The vector-0x16 handler starts at 0x2138 and records the observed
 ; EP/BR in RAM $1000/$1001, increments a run counter at $1004, writes
 ; the handler pass byte $A5 at $1002, clears the vector-0x16 factor by
-; writing 1 to $2027 bit 5, compares the observed EP/BR with the
+; writing 1 to $2028 bit 5, compares the observed EP/BR with the
 ; expected values at RAM $1005/$1006, sets A=$A5 / B=$5A when each is
 ; preserved, restores EP/BR, sets IX=$BEEF and executes RETE.
 ; 
