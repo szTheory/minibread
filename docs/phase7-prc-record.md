@@ -1,0 +1,83 @@
+# Phase 7 PRC picture record
+
+Counts-only LOCAL evidence for the PRC boot window, the retail title window
+and the shipped-core handoff. No frame hash, private path, filename or title
+is recorded here; the opaque img-NN IDs come from the private nomination map.
+The evidence class is LOCAL: the runs use the owner-supplied stock BIOS and
+retail cartridges through the local runner, not an integrated frontend.
+
+The shipped core artifact hash is the one public artifact hash in this record:
+
+```text
+core_sha256=b65f13bce231f6a00cf00c1a00210217d77a06c79a13796e45e4153ca2fb02de
+```
+
+## Boot screen window
+
+The 12-frame stock-BIOS run stops before the BIOS clears the PRC at `$014A`
+and RAM at `$0161-$0169`. The handoff fields are derived from the separate
+120-frame title run, because a run that stops before the handoff reports zero
+cycles.
+
+| Field | Value |
+|---|---|
+| Evidence class | LOCAL |
+| Frames sampled | 12 |
+| Handoff reached (derived from the title run) | 1 |
+| Handoff cycles (derived from the title run) | 427136 |
+| Handoff reached in the 12-frame run | 0 |
+| Fault phase | bios |
+| Distinct pre-handoff hashes | 1 |
+| Non-blank boot frames | 0 |
+| Hashes differing from the blank control | 0 |
+| PRC_MODE writes | 4 |
+| PRC_MODE last | 0x02 (2) |
+| PRC_RATE last | 0x09 (9) |
+| PRC map base last | 0x1830 (6192) |
+| PRC sprite base last | 0 |
+| OAM flag bytes with bit 6 set | 0 |
+| OAM flag histogram, buckets 0-15 | 24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
+| Boot gate | fail: distinct 1, lit 0, mode 0x02 |
+
+The boot gate is recorded as a partial oracle. The owner stock BIOS enables
+the map stage but never the copy stage before the handoff, and the frame
+buffer stays zero; the boot art is drawn through the direct LCD command path
+at `$20FE`/`$20FF`, which is out of scope for Phase 7. The tracked boot-shaped
+fixture proves the PRC map and copy mechanism in CI; it is not a
+firmware-derived golden. The retail title remains the acceptance signal.
+
+## Title window
+
+Each row runs the stock BIOS and one nominated full cartridge for 120 declared
+frames. The handoff frame is 427136 / 27778 = 15; the distinct count is over
+frames strictly after frame 15, so the boot window never contributes.
+
+| ID | Handoff reached | Handoff cycles | Frames | Fault phase | Distinct post-handoff hashes | Last lit pixels | PRC_MODE writes | PRC_MODE last | PRC_RATE last | PRC map base last | PRC sprite base last | OAM bit 6 set | OAM histogram, buckets 0-15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| img-01 | 1 | 427136 | 120 | game | 21 | 0 | 10 | 0x00 (0) | 0x37 (55) | 0 | 0 | 0 | 24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
+| img-02 | 1 | 427136 | 120 | game | 23 | 1048 | 141 | 0x0E (14) | 0x01 (1) | 519136 | 32768 | 0 | 23,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
+| img-03 | 1 | 427136 | 120 | game | 21 | 0 | 11 | 0x00 (0) | 0x37 (55) | 0 | 0 | 0 | 24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
+
+The controls draw for part of the window and then disable the PRC; they are
+reported without a pass requirement. The primary keeps the map, sprite and
+copy stages enabled and produces a changing picture.
+
+## Success criterion 4
+
+```text
+title_gate: pass (distinct_23 lit_1048)
+```
+
+The primary produces 23 distinct frame hashes after the handoff frame and a
+non-blank last frame with 1048 lit pixels. The boot window is not counted
+toward this total.
+
+## Shipped core
+
+Filled by the shipped-core handoff mode. The core artifact hash above is the
+only public artifact hash in this record.
+
+## Provenance
+
+The pinned PRC values, the four recorded source disagreements and the v0.3
+timing boundary are in docs/prc-provenance.md.

@@ -86,10 +86,10 @@ sh tests/test_core_purity.sh
 sh tools/phase6-handoff.sh --self-test
 
 # Phase 7 PRC evidence gate: CI-safe. It validates the tracked DISP-04
-# provenance record and proves the record-check in both directions, including
-# rejection of a planted private path, private extension, firmware
-# discriminator, unlabeled hash, title-like string and non-ASCII byte. The
-# local trace modes refuse in CI and stay out.
+# provenance record and the counts-only trace record, and proves the
+# record-check in both directions, including rejection of a planted private
+# path, private extension, firmware discriminator, unlabeled hash, title-like
+# string and non-ASCII byte. The local trace modes refuse in CI and stay out.
 sh tools/phase7-prc-trace.sh --record-check
 sh tools/phase7-prc-trace.sh --self-test
 sh tools/phase7-prc-trace.sh --self-test-fixtures

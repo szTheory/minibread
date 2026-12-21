@@ -181,6 +181,11 @@ mode_self_test() {
 
     record_ok=0
     if record_check "$provenance" >/dev/null 2>&1; then record_ok=1; fi
+    # The counts-only trace record joins the clean-pass set once it exists.
+    counts_ok=0
+    if [ -e "$record" ] && record_check "$record" >/dev/null 2>&1; then
+        counts_ok=1
+    fi
 
     hex64=$(printf '0123456789abcdef%.0s' 1 2 3 4)
     users_prefix=$(printf '/%s/' 'Users')
@@ -230,7 +235,8 @@ mode_self_test() {
         non_ascii_rejected=1
     fi
 
-    if [ "$record_ok" = "1" ] && [ "$private_rejected" = "1" ] &&
+    if [ "$record_ok" = "1" ] && [ "$counts_ok" = "1" ] &&
+            [ "$private_rejected" = "1" ] &&
             [ "$ext_rejected" = "1" ] &&
             [ "$discriminator_rejected" = "1" ] &&
             [ "$unlabeled_rejected" = "1" ] &&
@@ -239,8 +245,8 @@ mode_self_test() {
         printf '%s\n' "self-test: ok"
         exit 0
     fi
-    printf 'self-test: FAIL (record=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s title=%s non_ascii=%s)\n' \
-        "$record_ok" "$private_rejected" "$ext_rejected" \
+    printf 'self-test: FAIL (record=%s counts=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s title=%s non_ascii=%s)\n' \
+        "$record_ok" "$counts_ok" "$private_rejected" "$ext_rejected" \
         "$discriminator_rejected" "$unlabeled_rejected" "$labeled_accepted" \
         "$title_rejected" "$non_ascii_rejected" >&2
     exit 4

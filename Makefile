@@ -599,9 +599,9 @@ phase6-handoff-check: $(BUILD)/minibread $(BUILD)/test_handoff $(BUILD)/test_rep
 	sh tools/check-private-content.sh
 	sh tests/test_private_content.sh
 
-# Phase 7 PRC evidence gate: the CI-safe provenance record check and the
-# record-only self-test. The fixture-gate self-test joins with the authored
-# fixtures. The local trace modes refuse in CI and stay out of this target.
+# Phase 7 PRC evidence gate: the CI-safe provenance and counts-only record
+# checks and the record-only self-test. The fixture-gate self-test joins with
+# the authored fixtures. The local trace modes refuse in CI and stay out.
 phase7-prc-trace-check: $(BUILD)/minibread
 	sh tools/phase7-prc-trace.sh --record-check
 	sh tools/phase7-prc-trace.sh --self-test
