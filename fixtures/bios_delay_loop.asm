@@ -25,9 +25,9 @@
 ;  0x00A8  DD 08 05     LD [BR:0x08],#0x05
 ;  0x00AB  9F C0        LD SC,#0xC0
 ;  0x00AD  CF 6E F0 1F  LD SP,#0x1FF0
-;  0x00B1  F2 C4 00     CARL 0x0178 (return address 0x00B4)
+;  0x00B1  F2 C5 00     CARL 0x0178 (top + 2 + disp; return address 0x00B4)
 ;  0x00B4  78 08        LD [BR:0x08],A
-;  0x00B6  F2 F9 09     CARL 0x0AB2 (return address 0x00B9)
+;  0x00B6  F2 FA 09     CARL 0x0AB2 (top + 2 + disp; return address 0x00B9)
 ;
 ; Subroutine at 0x0178: the CE page-register loads and the CF 16-bit
 ; transfers the BIOS uses, then RET back to 0x00B4.
