@@ -439,7 +439,10 @@ static uint8_t exec_shift(mb_ref_state *s, ref_shift_kind kind, uint8_t value)
         if ((result & 0x80u) != 0u) {
             flags |= REF_SC_FLAG_N;
         }
-        apply_shift_flags(s, flags, (uint8_t)(REF_FLAG_MASK));
+        /* The table lists N,C,Z for SRA: V is unaffected, not cleared. */
+        apply_shift_flags(s, flags,
+                          (uint8_t)(REF_SC_FLAG_Z | REF_SC_FLAG_C |
+                                    REF_SC_FLAG_N));
         break;
     case REF_SHIFT_SRL:
         result = (uint8_t)(value >> 1);
@@ -449,9 +452,9 @@ static uint8_t exec_shift(mb_ref_state *s, ref_shift_kind kind, uint8_t value)
         if (result == 0u) {
             flags |= REF_SC_FLAG_Z;
         }
+        /* The table lists C,Z for SRL: N is unaffected, not cleared. */
         apply_shift_flags(s, flags,
-                          (uint8_t)(REF_SC_FLAG_Z | REF_SC_FLAG_C |
-                                    REF_SC_FLAG_N));
+                          (uint8_t)(REF_SC_FLAG_Z | REF_SC_FLAG_C));
         break;
     case REF_SHIFT_RL:
         result = (uint8_t)((value << 1) | carry_in);

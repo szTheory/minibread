@@ -1471,6 +1471,44 @@ static int test_cf_subtable(void)
 }
 
 /*
+ * Fact-table flag KATs for the shifts whose rows do not list V (SRA) or N
+ * (SRL). Those flags are unaffected, so an incoming value must survive.
+ */
+static int test_shift_unaffected_flags(void)
+{
+    static const uint8_t sra_a[] = { 0xCEu, 0x88u };
+    static const uint8_t srl_a[] = { 0xCEu, 0x8Cu };
+    mb_machine m;
+    mb_fault fault;
+    uint32_t cost = 0u;
+
+    /* SRA A: 0x80 -> 0xC0 sets N; an incoming V must survive. */
+    prepare(&m);
+    poke(&m, 0x1000u, sra_a, sizeof(sra_a));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x80u;
+    m.cpu.sc = MB_SC_FLAG_V;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0xC0u, m.cpu.a);
+    TEST_ASSERT_EQ((uint8_t)(MB_SC_FLAG_V | MB_SC_FLAG_N),
+                   (uint8_t)(m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                         MB_SC_FLAG_V | MB_SC_FLAG_N)));
+
+    /* SRL A: 0x80 -> 0x40; an incoming N must survive. */
+    prepare(&m);
+    poke(&m, 0x1000u, srl_a, sizeof(srl_a));
+    m.cpu.pc = 0x1000u;
+    m.cpu.a = 0x80u;
+    m.cpu.sc = MB_SC_FLAG_N;
+    TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&m, &fault, &cost));
+    TEST_ASSERT_EQ(0x40u, m.cpu.a);
+    TEST_ASSERT_EQ((uint8_t)(MB_SC_FLAG_N),
+                   (uint8_t)(m.cpu.sc & (MB_SC_FLAG_Z | MB_SC_FLAG_C |
+                                         MB_SC_FLAG_V | MB_SC_FLAG_N)));
+    return 0;
+}
+
+/*
  * Hand-computed KAT for CE D0-D7, derived from the manual's operand
  * direction, not from the reference model: D0-D3 load a register from
  * [hhll], D4-D7 store a register to [hhll]. The store case is the one the
@@ -1640,6 +1678,7 @@ static int run_tests(void)
     failures += test_ce_subtable();
     failures += test_cf_subtable();
     failures += test_ce_hhll_load_store_direction();
+    failures += test_shift_unaffected_flags();
     failures += test_relative_branch_base();
     failures += test_nop();
     failures += test_unimplemented_opcodes_fault();
