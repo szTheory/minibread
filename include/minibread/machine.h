@@ -126,6 +126,16 @@ void mb_machine_fast_boot(mb_machine *m);
 void mb_machine_reset(mb_machine *m);
 
 /*
+ * Test-only synthetic exception entry (CPU-03). Latch a pending request for
+ * the vector-table address 00kk with the I1:I0 level (0 IRQ1, 1 IRQ2,
+ * 2 IRQ3, 3 NMI). The run loop samples it at the next instruction boundary,
+ * before the next fetch, so the conformance tests can drive the CPU-level
+ * exception sequence without the Phase 6 PM interrupt controller. A request
+ * latched while an NB/SC-writing instruction runs is deferred one boundary.
+ */
+void mb_machine_inject_irq(mb_machine *m, uint16_t vector, uint8_t level);
+
+/*
  * Run until the marker latches, the budget is spent, the declared frame limit
  * is reached, or the first fault. When frames_limited is set and
  * next_frame_cycle is zero (the state mb_machine_reset leaves), the run arms

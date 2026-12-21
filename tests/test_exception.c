@@ -28,6 +28,7 @@
 
 static uint8_t g_bios[MB_BIOS_SIZE];
 static uint8_t g_cart[MB_CART_SIZE];
+static uint8_t g_full_cart[MB_RETAIL_CART_SIZE];
 static mb_machine g_machine;
 
 static int setup(void)
@@ -36,6 +37,21 @@ static int setup(void)
     memset(g_cart, 0, sizeof(g_cart));
     if (!mb_machine_init_sized(&g_machine, g_bios, sizeof(g_bios), g_cart,
                                sizeof(g_cart))) {
+        return 1;
+    }
+    mb_machine_reset(&g_machine);
+    g_machine.cpu.pc = 0x1000u;
+    g_machine.cpu.sp = 0x1FF0u;
+    return 0;
+}
+
+/* The full layout makes the bank area and the 21-bit mirror reachable. */
+static int setup_full(void)
+{
+    memset(g_bios, 0, sizeof(g_bios));
+    memset(g_full_cart, 0, sizeof(g_full_cart));
+    if (!mb_machine_init_cart(&g_machine, g_bios, sizeof(g_bios), g_full_cart,
+                              sizeof(g_full_cart), MB_CART_LAYOUT_FULL)) {
         return 1;
     }
     mb_machine_reset(&g_machine);
@@ -351,6 +367,228 @@ static int test_exception_stack_fault(void)
     return 0;
 }
 
+/*
+ * Protected interval after LD NB: a request latched after the write is
+ * deferred until the following instruction completes, survives a budget stop
+ * and then enters the handler in the NB bank. The handler is at PC $8000;
+ * the old CB = 1 would fetch the undefined $7C at $8000, while CB = 5 fetches
+ * the NOP at $28000.
+ */
+static int test_protected_after_ld_nb(void)
+{
+    static const uint8_t code[] = {
+        0xCEu, 0xC4u, 0x05u, /* LD NB,#5 */
+        0xFFu,               /* NOP (the following instruction) */
+        0xFFu,               /* NOP */
+        0xCEu, 0xAEu         /* HALT */
+    };
+
+    TEST_ASSERT_EQ(0, setup_full());
+    poke(0x1000u, code, sizeof(code));
+    g_bios[0x20] = 0x00u;
+    g_bios[0x21] = 0x80u;         /* handler PC = $8000 */
+    g_full_cart[0x8000] = 0x7Cu;  /* undefined in the old bank */
+    g_full_cart[0x28000] = 0xFFu; /* NOP in bank 5 */
+    g_machine.cpu.cb = 0x01u;
+    g_machine.cpu.nb = 0x01u;
+    g_machine.cpu.sc = 0xC0u;
+
+    /* Step only LD NB; the protected flag is set. */
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(4u, g_machine.cpu.cycles);
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    TEST_ASSERT_EQ(0x05u, g_machine.cpu.nb);
+    TEST_ASSERT_EQ(0x01u, g_machine.cpu.cb);
+
+    /* The request arrives after the write. */
+    mb_machine_inject_irq(&g_machine, 0x20u, 0u);
+
+    /* One following instruction executes; the request is not accepted yet. */
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(6u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x1004u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, g_machine.cpu.cb);
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_pending);
+    TEST_ASSERT_TRUE(!g_machine.cpu.irq_deferred);
+
+    /* A later run accepts it and the handler runs in bank 5. */
+    g_machine.budget = 14u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(14u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x8001u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x05u, g_machine.cpu.cb);
+    TEST_ASSERT_EQ(0x00u, g_machine.cpu.sc & 0xC0u);
+    TEST_ASSERT_TRUE(!g_machine.cpu.irq_pending);
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, g_machine.fault.reason);
+    return 0;
+}
+
+/* The same one-boundary deferral after LD SC,#nn. */
+static int test_protected_after_ld_sc(void)
+{
+    static const uint8_t code[] = {
+        0x9Fu, 0x40u, /* LD SC,#$40 */
+        0xFFu,        /* NOP (the following instruction) */
+        0xCEu, 0xAEu  /* HALT */
+    };
+    static const uint8_t nop[] = { 0xFFu };
+
+    TEST_ASSERT_EQ(0, setup());
+    poke(0x1000u, code, sizeof(code));
+    poke(0x1008u, nop, sizeof(nop));
+    g_bios[0x20] = 0x08u;
+    g_bios[0x21] = 0x10u; /* handler PC = $1008 */
+    g_machine.cpu.cb = 0x01u;
+    g_machine.cpu.nb = 0x03u;
+    g_machine.cpu.sc = 0xC0u;
+
+    g_machine.budget = 3u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    TEST_ASSERT_EQ(0x40u, g_machine.cpu.sc);
+
+    mb_machine_inject_irq(&g_machine, 0x20u, 1u); /* IRQ2 -> 01 */
+
+    g_machine.budget = 5u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x1003u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x01u, g_machine.cpu.cb);
+    TEST_ASSERT_TRUE(g_machine.cpu.irq_pending);
+
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(13u, g_machine.cpu.cycles);
+    TEST_ASSERT_EQ(0x1009u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(0x03u, g_machine.cpu.cb);
+    TEST_ASSERT_EQ(0x40u, g_machine.cpu.sc & 0xC0u);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    return 0;
+}
+
+/* Every documented NB/SC writer sets the protected flag. */
+static int test_protected_sc_forms(void)
+{
+    static const struct {
+        uint8_t op;
+        uint8_t imm;
+    } forms[] = {
+        { 0x9Cu, 0x0Fu }, /* AND SC,#nn */
+        { 0x9Du, 0x0Fu }, /* OR SC,#nn */
+        { 0x9Eu, 0x0Fu }, /* XOR SC,#nn */
+        { 0x9Fu, 0x40u }  /* LD SC,#nn */
+    };
+    static const uint8_t push_pop[] = { 0xA7u, 0xAFu }; /* PUSH SC; POP SC */
+    static const uint8_t rete[] = { 0xF9u };
+    size_t i;
+
+    for (i = 0u; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        uint8_t code[2];
+        mb_fault fault;
+        uint32_t cost = 0u;
+
+        TEST_ASSERT_EQ(0, setup());
+        code[0] = forms[i].op;
+        code[1] = forms[i].imm;
+        poke(0x1000u, code, sizeof(code));
+        g_machine.cpu.sc = 0xFFu;
+        TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&fault, &cost));
+        TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    }
+
+    {
+        mb_fault fault;
+        uint32_t cost = 0u;
+
+        TEST_ASSERT_EQ(0, setup());
+        poke(0x1000u, push_pop, sizeof(push_pop));
+        TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&fault, &cost)); /* PUSH SC */
+        TEST_ASSERT_TRUE(!g_machine.cpu.irq_deferred);
+        TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&fault, &cost)); /* POP SC */
+        TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    }
+
+    {
+        mb_fault fault;
+        uint32_t cost = 0u;
+
+        TEST_ASSERT_EQ(0, setup());
+        poke(0x1000u, rete, sizeof(rete));
+        g_machine.ram[0x1FF0u - MB_RAM_BASE] = 0x40u;
+        g_machine.ram[0x1FF1u - MB_RAM_BASE] = 0x08u;
+        g_machine.ram[0x1FF2u - MB_RAM_BASE] = 0x10u;
+        g_machine.ram[0x1FF3u - MB_RAM_BASE] = 0x05u;
+        TEST_ASSERT_EQ(MB_STOP_NONE, step_one(&fault, &cost));
+        TEST_ASSERT_TRUE(g_machine.cpu.irq_deferred);
+    }
+    return 0;
+}
+
+/* HALT idle advances by the documented cost until the budget stops it. */
+static int test_halt_idle_advances(void)
+{
+    static const uint8_t code[] = { 0xCEu, 0xAEu }; /* HALT */
+
+    TEST_ASSERT_EQ(0, setup());
+    poke(0x1000u, code, sizeof(code));
+    g_machine.budget = 20u;
+
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                   mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(21u, g_machine.cpu.cycles); /* 3 + 6 idle ticks of 3 */
+    TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+    TEST_ASSERT_TRUE(g_machine.cpu.halted);
+    return 0;
+}
+
+/* HALT and SLP idle accept a pending interrupt and clear the idle state. */
+static int test_halt_and_slp_wake(void)
+{
+    static const uint8_t halt[] = { 0xCEu, 0xAEu };
+    static const uint8_t slp[] = { 0xCEu, 0xAFu };
+    static const uint8_t nop[] = { 0xFFu };
+    const uint8_t *code[2];
+    size_t i;
+
+    code[0] = halt;
+    code[1] = slp;
+    for (i = 0u; i < 2u; i++) {
+        TEST_ASSERT_EQ(0, setup());
+        poke(0x1000u, code[i], 2u);
+        poke(0x1008u, nop, sizeof(nop));
+        g_bios[0x20] = 0x08u;
+        g_bios[0x21] = 0x10u;
+        g_machine.cpu.cb = 0x01u;
+        g_machine.cpu.nb = 0x02u;
+        g_machine.cpu.sc = 0xC0u;
+
+        g_machine.budget = 3u;
+        TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                       mb_machine_run(&g_machine));
+        TEST_ASSERT_TRUE(g_machine.cpu.halted);
+        TEST_ASSERT_EQ(0x1002u, g_machine.cpu.pc);
+
+        mb_machine_inject_irq(&g_machine, 0x20u, 2u); /* IRQ3 -> 10 */
+        g_machine.budget = 11u;
+        TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED,
+                       mb_machine_run(&g_machine));
+        TEST_ASSERT_EQ(11u, g_machine.cpu.cycles);
+        TEST_ASSERT_EQ(0x1009u, g_machine.cpu.pc);
+        TEST_ASSERT_EQ(0x02u, g_machine.cpu.cb);
+        TEST_ASSERT_EQ(0x80u, g_machine.cpu.sc & 0xC0u);
+        TEST_ASSERT_EQ(2u, g_machine.cpu.irq_level);
+        TEST_ASSERT_TRUE(!g_machine.cpu.halted);
+    }
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -365,6 +603,11 @@ static int run_tests(void)
     failures += test_jp_indirect_bank();
     failures += test_jp_hl_bank();
     failures += test_exception_stack_fault();
+    failures += test_protected_after_ld_nb();
+    failures += test_protected_after_ld_sc();
+    failures += test_protected_sc_forms();
+    failures += test_halt_idle_advances();
+    failures += test_halt_and_slp_wake();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: exception suite had %d failing case(s)\n",

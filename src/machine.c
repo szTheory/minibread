@@ -56,6 +56,28 @@ static void fill_context(mb_fault *fault, const mb_cpu *cpu, uint16_t instr_pc)
 }
 
 /*
+ * Sample a latched synthetic exception request at an instruction boundary,
+ * before the next fetch (manual section 3.5.4: the interrupt is sampled at
+ * the rising edge of SYNC at the start of the first opcode fetch). The CPU
+ * owns the protected-interval capture, the push/vector sequence and the
+ * I0/I1 update; the machine only adds the exception cost and continues.
+ */
+static mb_stop_reason service_irq(mb_machine *m, uint32_t *cost_out,
+                                  bool *accepted)
+{
+    mb_fault fault;
+    mb_stop_reason reason;
+
+    memset(&fault, 0, sizeof(fault));
+    reason = mb_cpu_service_irq(&m->cpu, &m->bus, &fault, cost_out, accepted);
+    if (reason != MB_STOP_NONE) {
+        m->fault = fault;
+        fill_context(&m->fault, &m->cpu, m->cpu.pc);
+    }
+    return reason;
+}
+
+/*
  * RTC register device. The control byte at MB_RTC_CTRL_ADDR falls through to
  * plain register storage; the three counter bytes at MB_RTC_SECONDS_ADDR
  * read and write the injected 24-bit seconds value. The counter is advanced
@@ -434,6 +456,13 @@ void mb_machine_reset(mb_machine *m)
     }
 }
 
+void mb_machine_inject_irq(mb_machine *m, uint16_t vector, uint8_t level)
+{
+    m->cpu.irq_request.vector = vector;
+    m->cpu.irq_request.level = (uint8_t)(level & 0x03u);
+    m->cpu.irq_pending = true;
+}
+
 /*
  * Advance the declared 4-bit frame counter in PRC_RATE bits 7-4 so a guest
  * poll of 0x2081 observes a frame change. This is a declared profile
@@ -551,6 +580,25 @@ mb_stop_reason mb_machine_run(mb_machine *m)
             return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
         }
 
+        /*
+         * Instruction boundary: sample a pending exception before the next
+         * fetch. A delivered exception has already loaded the handler PC and
+         * bank; the loop continues at the next boundary.
+         */
+        {
+            bool accepted = false;
+            uint32_t exc_cost = 0u;
+
+            reason = service_irq(m, &exc_cost, &accepted);
+            if (reason != MB_STOP_NONE) {
+                return reason;
+            }
+            if (accepted) {
+                m->cpu.cycles += (uint64_t)exc_cost;
+                continue;
+            }
+        }
+
         memset(&fault, 0, sizeof(fault));
         m->instr_pc = m->cpu.pc;
         reason = mb_cpu_step(&m->cpu, &m->bus, &fault, &cost);
@@ -637,6 +685,21 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
             m->fault.reason = MB_STOP_CYCLE_BUDGET_EXHAUSTED;
             fill_context(&m->fault, &m->cpu, m->cpu.pc);
             return MB_STOP_CYCLE_BUDGET_EXHAUSTED;
+        }
+
+        /* Instruction boundary: sample the exception before the next fetch. */
+        {
+            bool accepted = false;
+            uint32_t exc_cost = 0u;
+
+            reason = service_irq(m, &exc_cost, &accepted);
+            if (reason != MB_STOP_NONE) {
+                return reason;
+            }
+            if (accepted) {
+                m->cpu.cycles += (uint64_t)exc_cost;
+                continue;
+            }
         }
 
         memset(&fault, 0, sizeof(fault));

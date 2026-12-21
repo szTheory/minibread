@@ -365,6 +365,9 @@ mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
 
     *cost_out = 0u;
     *delivered = false;
+    if (!cpu->irq_pending && !cpu->irq_deferred) {
+        return MB_STOP_NONE;
+    }
     memset(fault, 0, sizeof(*fault));
     ctx.cpu = cpu;
     ctx.bus = bus;
@@ -1428,7 +1431,9 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
     /*
      * AE/AF: HALT and SLP. The standby transition belongs to the machine and
      * the Phase 6 interrupt controller; at the CPU level the instruction
-     * retires with the documented cost and changes no register.
+     * retires with the documented cost, sets the idle state and changes no
+     * register. A pending interrupt accepted at the next boundary clears the
+     * idle state.
      */
     if (sub == 0xAEu || sub == 0xAFu) {
         const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
@@ -1436,6 +1441,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
         if (row == NULL || !row->valid) {
             return record_unsupported(ctx);
         }
+        cpu->halted = true;
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -1501,6 +1507,8 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
             break;
         case 0xC3u:
             cpu->sc = cpu->a;
+            /* Protected interval: defer an interrupt one boundary. */
+            cpu->irq_deferred = true;
             break;
         case 0xC4u:
         case 0xC5u:
@@ -1511,6 +1519,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
             }
             if (sub == 0xC4u) {
                 cpu->nb = imm;
+                cpu->irq_deferred = true;
             } else if (sub == 0xC5u) {
                 cpu->ep = imm;
             } else if (sub == 0xC6u) {
@@ -1533,6 +1542,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
             break;
         case 0xCCu:
             cpu->nb = cpu->a;
+            cpu->irq_deferred = true;
             break;
         case 0xCDu:
             cpu->ep = cpu->a;
@@ -2087,6 +2097,20 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
     uint8_t op = 0u;
 
     *cost_out = 0u;
+    if (cpu->halted) {
+        const mb_isa_row *row = mb_isa_lookup(0xCEu, 0xAEu);
+
+        /*
+         * HALT/SLP idle: no fetch and no register change. The documented
+         * cost keeps the cycle count deterministic; the machine's budget or
+         * frame limit still terminates the run, and a pending interrupt is
+         * accepted at the boundary before this call.
+         */
+        memset(fault, 0, sizeof(*fault));
+        fault->instr_pc = cpu->pc;
+        *cost_out = row != NULL ? row_cost(row) : 3u;
+        return MB_STOP_NONE;
+    }
     memset(fault, 0, sizeof(*fault));
     ctx.cpu = cpu;
     ctx.bus = bus;
@@ -2433,6 +2457,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             cpu->sc = (uint8_t)(cpu->sc & nn);
+            cpu->irq_deferred = true;
             break;
         }
         case 0x9Du: { /* OR SC,#nn */
@@ -2442,6 +2467,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             cpu->sc = (uint8_t)(cpu->sc | nn);
+            cpu->irq_deferred = true;
             break;
         }
         case 0x9Eu: { /* XOR SC,#nn */
@@ -2451,6 +2477,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             cpu->sc = (uint8_t)(cpu->sc ^ nn);
+            cpu->irq_deferred = true;
             break;
         }
         default: { /* 0x9F LD SC,#nn */
@@ -2460,6 +2487,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                 return MB_STOP_ILLEGAL_ACCESS;
             }
             cpu->sc = nn;
+            cpu->irq_deferred = true;
             break;
         }
         }
@@ -2543,6 +2571,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
             if (!pop8(&ctx, &cpu->sc)) {
                 return MB_STOP_ILLEGAL_ACCESS;
             }
+            cpu->irq_deferred = true;
             break;
         }
         *cost_out = row_cost(row);
@@ -3224,6 +3253,7 @@ static mb_stop_reason cpu_execute(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
         cpu->pc = ret;
         cpu->cb = cb;
         cpu->nb = cb;
+        cpu->irq_deferred = true;
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
