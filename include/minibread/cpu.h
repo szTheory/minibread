@@ -19,7 +19,13 @@ typedef enum {
      * entry is Phase 6, so this closed reason names the stop without
      * classifying a valid instruction as an unsupported opcode.
      */
-    MB_STOP_ZERO_DIVISION
+    MB_STOP_ZERO_DIVISION,
+    /*
+     * The guest reached the cartridge handoff at MB_CART_VECTOR_ADDR. This is
+     * a success stop, not a fault: the report classifies it as pass and the
+     * machine may continue on a later call when stop_at_handoff is cleared.
+     */
+    MB_STOP_HANDOFF_REACHED
 } mb_stop_reason;
 
 /*

@@ -28,6 +28,8 @@ const char *mb_report_reason_name(mb_stop_reason reason)
         return "frames_elapsed";
     case MB_STOP_ZERO_DIVISION:
         return "zero_division";
+    case MB_STOP_HANDOFF_REACHED:
+        return "handoff_reached";
     }
     return "unknown";
 }
@@ -53,6 +55,23 @@ const char *mb_fault_kind_name(mb_fault_kind kind)
     return "unknown";
 }
 
+/*
+ * One fault_phase mapping for every stop kind. The latch and the current stop
+ * are read together: the handoff stop itself is "none" even though the latch
+ * is set; any stop after the handoff is "game"; every earlier stop (marker,
+ * unsupported, illegal, zero-division, budget or frames) is "bios".
+ */
+static const char *fault_phase_name(const mb_machine *m)
+{
+    if (m->fault.reason == MB_STOP_HANDOFF_REACHED) {
+        return "none";
+    }
+    if (m->handoff.reached) {
+        return "game";
+    }
+    return "bios";
+}
+
 const char *mb_report_status_name(const mb_machine *m)
 {
     if (m->fault.reason == MB_STOP_MARKER_REACHED) {
@@ -64,6 +83,10 @@ const char *mb_report_status_name(const mb_machine *m)
     }
     /* Reaching the declared frame limit is a success stop, not a fault. */
     if (m->fault.reason == MB_STOP_FRAMES_ELAPSED) {
+        return "pass";
+    }
+    /* Reaching the cartridge handoff is the authored path's success stop. */
+    if (m->fault.reason == MB_STOP_HANDOFF_REACHED) {
         return "pass";
     }
     /*
@@ -86,6 +109,10 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
     fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
     fprintf(out, "boot_mode: %s\n", mb_boot_mode_name(m->boot_mode));
+    fprintf(out, "fault_phase: %s\n", fault_phase_name(m));
+    fprintf(out, "handoff: reached=%s cycles=%" PRIu64 " instr_pc=0x%04X\n",
+            m->handoff.reached ? "true" : "false", m->handoff.cycles,
+            (unsigned)m->handoff.instr_pc);
     fprintf(out,
             "bios_identity: checked=%s result=%s size_ok=%s vector_ok=%s "
             "nintendo_ok=%s\n",
@@ -186,6 +213,7 @@ void mb_report_json(const mb_machine *m, FILE *out)
             mb_cart_layout_name(m->cart_layout));
     fprintf(out, "  \"boot_mode\": \"%s\",\n",
             mb_boot_mode_name(m->boot_mode));
+    fprintf(out, "  \"fault_phase\": \"%s\",\n", fault_phase_name(m));
     fprintf(out,
             "  \"bios_identity\": {\"checked\": %s, \"result\": \"%s\", "
             "\"size_ok\": %s, \"vector_ok\": %s, \"nintendo_ok\": %s},\n",
@@ -206,6 +234,10 @@ void mb_report_json(const mb_machine *m, FILE *out)
     fprintf(out, "  \"cycles\": %" PRIu64 ",\n", f->cycles);
     fprintf(out, "  \"fault_kind\": \"%s\",\n", mb_fault_kind_name(f->kind));
     fprintf(out, "  \"step_index\": %" PRIu64 ",\n", f->step_index);
+    fprintf(out, "  \"handoff\": {\"reached\": %s, \"cycles\": %" PRIu64 ", "
+                 "\"instr_pc\": %u, \"instr_pc_hex\": \"0x%04X\"},\n",
+            m->handoff.reached ? "true" : "false", m->handoff.cycles,
+            (unsigned)m->handoff.instr_pc, (unsigned)m->handoff.instr_pc);
     fprintf(out, "  \"frames\": %u,\n", (unsigned)m->frame_index);
     fprintf(out,
             "  \"display\": {\"lit_pixels\": %lu, \"width\": %u, "

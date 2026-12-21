@@ -104,15 +104,27 @@ static mb_stop_reason service_irq(mb_machine *m, uint32_t *cost_out,
  * before IRQ service, so the snapshot is the BIOS state at $2102 and cannot
  * be replaced by a handler entry.
  */
-static void capture_handoff(mb_machine *m)
+static mb_stop_reason capture_handoff(mb_machine *m)
 {
     if (m->handoff.reached || m->boot_mode == MB_BOOT_FAST ||
         m->cpu.step_index == 0u || m->cpu.pc != MB_CART_VECTOR_ADDR) {
-        return;
+        return MB_STOP_NONE;
     }
     m->handoff.reached = true;
     m->handoff.cycles = m->cpu.cycles;
     m->handoff.instr_pc = m->cpu.pc;
+    /*
+     * --stop-at handoff records the success stop with the full stop context
+     * and returns before any IRQ service, so a handler entry cannot replace
+     * the BIOS state snapshot.
+     */
+    if (m->stop_at_handoff) {
+        memset(&m->fault, 0, sizeof(m->fault));
+        m->fault.reason = MB_STOP_HANDOFF_REACHED;
+        fill_context(&m->fault, &m->cpu, m->cpu.pc);
+        return MB_STOP_HANDOFF_REACHED;
+    }
+    return MB_STOP_NONE;
 }
 
 /*
@@ -623,7 +635,10 @@ mb_stop_reason mb_machine_run(mb_machine *m)
         }
 
         /* Latch the BIOS handoff at the instruction boundary, before IRQ service. */
-        capture_handoff(m);
+        reason = capture_handoff(m);
+        if (reason != MB_STOP_NONE) {
+            return reason;
+        }
 
         /*
          * Instruction boundary: sample a pending exception before the next
@@ -732,7 +747,10 @@ mb_stop_reason mb_machine_step_frame(mb_machine *m)
         }
 
         /* Latch the BIOS handoff at the instruction boundary, before IRQ service. */
-        capture_handoff(m);
+        reason = capture_handoff(m);
+        if (reason != MB_STOP_NONE) {
+            return reason;
+        }
 
         /* Instruction boundary: sample the exception before the next fetch. */
         {

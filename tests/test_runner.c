@@ -348,7 +348,17 @@ static int test_refusal_document(void)
     }
     fclose(file);
 
-    TEST_ASSERT_TRUE(strstr(json, "\"schema\": 3") != NULL);
+    {
+        /*
+         * Derive the expectation from the macro, never a literal: a schema
+         * bump must not leave this assertion pinned to a stale version.
+         */
+        char schema[32];
+
+        snprintf(schema, sizeof(schema), "\"schema\": %d",
+                 MB_JSON_SCHEMA_VERSION);
+        TEST_ASSERT_TRUE(strstr(json, schema) != NULL);
+    }
     TEST_ASSERT_TRUE(strstr(json, "\"status\": \"refused\"") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"reason\": \"too_small\"") != NULL);
     TEST_ASSERT_TRUE(strstr(json, "\"cart_layout\": \"auto\"") != NULL);

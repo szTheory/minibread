@@ -20,6 +20,7 @@
 #include "minibread/boot.h"
 #include "minibread/machine.h"
 #include "minibread/profile.h"
+#include "minibread/report.h"
 #include "test.h"
 
 #define MB_HANDOFF_BIOS_FIXTURE "fixtures/bios_handoff.bin"
@@ -65,18 +66,51 @@ static int load_file(const char *path, uint8_t *buffer, size_t capacity,
     return 0;
 }
 
+/* Load the authored BIOS and construct a trimmed machine with a given cart. */
+static int prepare_with_cart(mb_machine *m, uint8_t *bios, size_t *bios_len,
+                             uint8_t *cart, size_t cart_len)
+{
+    if (load_file(MB_HANDOFF_BIOS_FIXTURE, bios, MB_BIOS_SIZE, bios_len) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(mb_machine_init_cart(m, bios, *bios_len, cart, cart_len,
+                                          MB_CART_LAYOUT_TRIMMED));
+    return 0;
+}
+
 /* Load the authored BIOS and construct a trimmed machine with a zero cart. */
 static int prepare(mb_machine *m, uint8_t *bios, size_t *bios_len)
 {
     static uint8_t cart[MB_CART_SIZE];
 
-    if (load_file(MB_HANDOFF_BIOS_FIXTURE, bios, MB_BIOS_SIZE, bios_len) != 0) {
+    memset(cart, 0, sizeof(cart));
+    return prepare_with_cart(m, bios, bios_len, cart, sizeof(cart));
+}
+
+/* Format the machine's JSON report into a caller buffer. */
+static int read_report(mb_machine *m, char *buffer, size_t capacity)
+{
+    FILE *file = tmpfile();
+    size_t count;
+
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot create a report file\n");
         return 1;
     }
-    memset(cart, 0, sizeof(cart));
-    TEST_ASSERT_TRUE(mb_machine_init_cart(m, bios, *bios_len, cart,
-                                          sizeof(cart),
-                                          MB_CART_LAYOUT_TRIMMED));
+    mb_report_json(m, file);
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot rewind the report file\n");
+        return 1;
+    }
+    count = fread(buffer, 1u, capacity - 1u, file);
+    if (ferror(file) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read the report file\n");
+        return 1;
+    }
+    buffer[count] = '\0';
+    fclose(file);
     return 0;
 }
 
@@ -178,6 +212,86 @@ static int test_fast_boot_never_latches(void)
     return 0;
 }
 
+/* --stop-at handoff records a pass stop with the handoff object. */
+static int test_handoff_stop(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    mb_machine m;
+    char json[4096];
+
+    if (prepare(&m, bios, &bios_len) != 0) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.stop_at_handoff = true;
+    m.budget = 20u;
+    TEST_ASSERT_EQ(MB_STOP_HANDOFF_REACHED, mb_machine_run(&m));
+    TEST_ASSERT_TRUE(m.handoff.reached);
+    TEST_ASSERT_EQ(MB_HANDOFF_CYCLES, m.handoff.cycles);
+    TEST_ASSERT_EQ(MB_CART_VECTOR_ADDR, m.handoff.instr_pc);
+    TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "pass") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_report_reason_name(m.fault.reason),
+                            "handoff_reached") == 0);
+
+    if (read_report(&m, json, sizeof(json)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_phase\": \"none\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"handoff\": {\"reached\": true") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"instr_pc_hex\": \"0x2102\"") != NULL);
+    return 0;
+}
+
+/* A stop before the handoff is in the BIOS phase. */
+static int test_phase_before_handoff(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    mb_machine m;
+    char json[4096];
+
+    if (prepare(&m, bios, &bios_len) != 0) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.budget = 10u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&m));
+    TEST_ASSERT_TRUE(!m.handoff.reached);
+
+    if (read_report(&m, json, sizeof(json)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_phase\": \"bios\"") != NULL);
+    return 0;
+}
+
+/* A fault after the handoff is in the game phase. */
+static int test_phase_after_handoff_fault(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    uint8_t cart[MB_CART_SIZE];
+    mb_machine m;
+    char json[4096];
+
+    memset(cart, 0, sizeof(cart));
+    cart[2] = 0x7Cu; /* 0x2102: an undefined first-byte cell. */
+    if (prepare_with_cart(&m, bios, &bios_len, cart, sizeof(cart)) != 0) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.budget = 50u;
+    TEST_ASSERT_EQ(MB_STOP_UNSUPPORTED_OPCODE, mb_machine_run(&m));
+    TEST_ASSERT_TRUE(m.handoff.reached);
+
+    if (read_report(&m, json, sizeof(json)) != 0) {
+        return 1;
+    }
+    TEST_ASSERT_TRUE(strstr(json, "\"fault_phase\": \"game\"") != NULL);
+    return 0;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -186,13 +300,16 @@ int main(void)
     failures += test_reaches_handoff();
     failures += test_reset_clears_latch();
     failures += test_fast_boot_never_latches();
+    failures += test_handoff_stop();
+    failures += test_phase_before_handoff();
+    failures += test_phase_after_handoff_fault();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: handoff suite had %d failing case(s)\n",
                 failures);
         return 1;
     }
-    printf("PASS: authored handoff identity, latch, reset clear and fast-boot "
-           "negative\n");
+    printf("PASS: authored handoff identity, latch, reset clear, stop, "
+           "fast-boot negative and fault phases\n");
     return 0;
 }

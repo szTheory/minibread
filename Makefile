@@ -340,7 +340,7 @@ $(BUILD)/test_save.o: tests/test_save.c tests/test.h include/minibread/save.h in
 $(BUILD)/test_scenario.o: tests/test_scenario.c tests/test.h include/minibread/machine.h include/minibread/eeprom.h include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_scenario.c -o $@
 
-$(BUILD)/test_handoff.o: tests/test_handoff.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/test_handoff.o: tests/test_handoff.c tests/test.h include/minibread/machine.h include/minibread/boot.h include/minibread/report.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_handoff.c -o $@
 
 # machine.h includes cpu.h; make tracks the transitive dependency explicitly so
@@ -413,7 +413,7 @@ $(BUILD)/test_fault_contract: $(CORE_OBJS) $(BUILD)/report.o \
                               $(BUILD)/test_fault_contract.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_handoff: $(CORE_OBJS) $(BUILD)/test_handoff.o
+$(BUILD)/test_handoff: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_handoff.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/report.o \

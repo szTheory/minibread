@@ -223,6 +223,25 @@ static int assert_common(const char *json, const char *expect_status)
     /* Schema 3: the fault kind and step index are fixed fields. */
     TEST_ASSERT_TRUE(find_key(json, "fault_kind") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "step_index") != NULL);
+    /*
+     * Schema 4: every full document carries the handoff object and one
+     * fault_phase string. fault_phase is a closed set; the mapping itself is
+     * asserted by constructed_fault_phase below.
+     */
+    TEST_ASSERT_TRUE(find_key(json, "handoff") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "reached") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "cycles") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "instr_pc") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"handoff\"", "instr_pc_hex") != NULL);
+    {
+        char phase[16];
+
+        TEST_ASSERT_EQ(0, json_string(json, "fault_phase", phase,
+                                      sizeof(phase)));
+        TEST_ASSERT_TRUE(strcmp(phase, "bios") == 0 ||
+                         strcmp(phase, "none") == 0 ||
+                         strcmp(phase, "game") == 0);
+    }
     /* The eeprom object is always present; writes and reads are numbers. */
     TEST_ASSERT_TRUE(find_key(json, "eeprom") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "writes") != NULL);
@@ -794,6 +813,122 @@ static int constructed_fault_kinds(void)
     return 0;
 }
 
+/*
+ * Read the handoff object's cycles and instr_pc and compare them. A tampered
+ * document (a planted wrong field) must not match.
+ */
+static int handoff_fields_match(const char *json, long long cycles,
+                                long long instr_pc)
+{
+    long long got_cycles = -1;
+    long long got_pc = -1;
+
+    if (json_int_in(json, "\"handoff\"", "cycles", &got_cycles) != 0 ||
+        json_int_in(json, "\"handoff\"", "instr_pc", &got_pc) != 0) {
+        return 0;
+    }
+    return got_cycles == cycles && got_pc == instr_pc;
+}
+
+/*
+ * The fault_phase mapping is one rule for every stop kind: "bios" before the
+ * handoff was reached, "none" for the handoff stop itself, and "game" after
+ * the handoff was reached. The handoff stop is a pass stop.
+ */
+static int constructed_fault_phase(void)
+{
+    char json[4096];
+    char phase[16];
+    FILE *file;
+
+    /* A pre-handoff budget stop is a BIOS-phase stop. */
+    {
+        mb_machine m;
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_CYCLE_BUDGET_EXHAUSTED;
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read pre-handoff document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_EQ(0, json_string(json, "fault_phase", phase,
+                                      sizeof(phase)));
+        TEST_ASSERT_TRUE(strcmp(phase, "bios") == 0);
+    }
+
+    /* The handoff stop is a pass stop in phase "none". */
+    {
+        mb_machine m;
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_HANDOFF_REACHED;
+        m.fault.instr_pc = MB_CART_VECTOR_ADDR;
+        m.fault.cycles = 14u;
+        m.handoff.reached = true;
+        m.handoff.cycles = 14u;
+        m.handoff.instr_pc = MB_CART_VECTOR_ADDR;
+
+        TEST_ASSERT_TRUE(strcmp(mb_report_reason_name(MB_STOP_HANDOFF_REACHED),
+                                "handoff_reached") == 0);
+        TEST_ASSERT_TRUE(strcmp(mb_report_status_name(&m), "pass") == 0);
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read handoff document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_TRUE(strstr(json, "\"status\": \"pass\"") != NULL);
+        TEST_ASSERT_TRUE(strstr(json,
+                                "\"reason\": \"handoff_reached\"") != NULL);
+        TEST_ASSERT_EQ(0, json_string(json, "fault_phase", phase,
+                                      sizeof(phase)));
+        TEST_ASSERT_TRUE(strcmp(phase, "none") == 0);
+        TEST_ASSERT_TRUE(handoff_fields_match(json, 14,
+                                              MB_CART_VECTOR_ADDR));
+        /* A planted wrong field must be rejected, not silently accepted. */
+        TEST_ASSERT_TRUE(!handoff_fields_match(json, 15,
+                                               MB_CART_VECTOR_ADDR));
+        TEST_ASSERT_TRUE(!handoff_fields_match(json, 14,
+                                               MB_CART_VECTOR_ADDR + 1));
+    }
+
+    /* A post-handoff fault is a game-phase stop. */
+    {
+        mb_machine m;
+
+        memset(&m, 0, sizeof(m));
+        m.fault.reason = MB_STOP_UNSUPPORTED_OPCODE;
+        m.fault.kind = MB_FAULT_UNSUPPORTED;
+        m.handoff.reached = true;
+        m.handoff.cycles = 14u;
+        m.handoff.instr_pc = MB_CART_VECTOR_ADDR;
+
+        file = tmpfile();
+        TEST_ASSERT_TRUE(file != NULL);
+        mb_report_json(&m, file);
+        if (read_document(file, json, sizeof(json)) != 0) {
+            fclose(file);
+            fprintf(stderr, "FAIL: cannot read post-handoff document\n");
+            return 1;
+        }
+        fclose(file);
+        TEST_ASSERT_EQ(0, json_string(json, "fault_phase", phase,
+                                      sizeof(phase)));
+        TEST_ASSERT_TRUE(strcmp(phase, "game") == 0);
+    }
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -842,6 +977,7 @@ int main(int argc, char **argv)
         failures += constructed_boot_modes();
         failures += constructed_bios_identity();
         failures += constructed_fault_kinds();
+        failures += constructed_fault_phase();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;

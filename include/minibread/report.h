@@ -48,8 +48,16 @@
  * "none" for a non-fault stop; step_index is the number of instructions
  * retired before the stop. The two fields are additive and do not change an
  * existing field's meaning.
+ *
+ * Schema 4 adds the top-level "handoff" object ("reached", "cycles",
+ * "instr_pc", "instr_pc_hex") and the top-level "fault_phase" string. The
+ * handoff object reports the BIOS-to-cartridge latch. fault_phase is one
+ * mapping for every stop kind, read from the latch plus the current stop:
+ * "bios" before the handoff was reached, "none" for the handoff stop itself,
+ * and "game" after the handoff was reached. The handoff stop is a success
+ * stop: reason "handoff_reached" and status "pass".
  */
-#define MB_JSON_SCHEMA_VERSION 3
+#define MB_JSON_SCHEMA_VERSION 4
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1

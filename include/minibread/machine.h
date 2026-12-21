@@ -58,6 +58,8 @@ typedef struct {
     mb_cart_layout cart_layout;
     /* BIOS-to-cartridge handoff latch; cleared by reset, never set in fast mode. */
     mb_handoff handoff;
+    /* When set, the boundary capture stops the run with MB_STOP_HANDOFF_REACHED. */
+    bool stop_at_handoff;
     /*
      * Retail-mode count of reads that no device, region or cartridge decode
      * served. The bus increments it through a pointer; authored/preview mode

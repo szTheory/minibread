@@ -40,9 +40,9 @@ static uint8_t cart_image[MB_CART_MAX_SIZE];
 static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
-                 "[--boot MODE] [--cycles N] [--frames N] [--input PATH] "
-                 "[--frame-out PATH] [--audio-out PATH] [--save PATH] "
-                 "[--rtc SECONDS] [--json] [--version] [--help]\n",
+                 "[--boot MODE] [--cycles N] [--frames N] [--stop-at handoff] "
+                 "[--input PATH] [--frame-out PATH] [--audio-out PATH] "
+                 "[--save PATH] [--rtc SECONDS] [--json] [--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
@@ -52,6 +52,7 @@ static void usage(FILE *out, const char *program)
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
+    fprintf(out, "  --stop-at handoff  stop at the $2102 BIOS-to-cartridge handoff\n");
     fprintf(out, "  --input PATH    replay a frame-to-button input script "
                  "(requires --frames)\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a "
@@ -487,6 +488,7 @@ int main(int argc, char **argv)
     uint32_t frame_limit = 0u;
     uint32_t rtc_seconds = 0u;
     bool frames_limited = false;
+    bool stop_at_handoff = false;
     bool have_cycles = false;
     bool have_rtc = false;
     bool bios_provided = false;
@@ -618,6 +620,20 @@ int main(int argc, char **argv)
             }
             frame_limit = (uint32_t)value;
             frames_limited = true;
+        } else if (strcmp(arg, "--stop-at") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --stop-at requires a value\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "handoff") == 0) {
+                stop_at_handoff = true;
+            } else {
+                fprintf(stderr, "error: invalid --stop-at value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
         } else if (strcmp(arg, "--input") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --input requires a path\n");
@@ -900,6 +916,11 @@ int main(int argc, char **argv)
     }
 
     machine.budget = budget;
+    /*
+     * Arm the handoff stop after reset: reset clears the latch but leaves the
+     * caller-requested stop policy intact, so the flag is set once here.
+     */
+    machine.stop_at_handoff = stop_at_handoff;
     /*
      * Reset clears the frame fields, so arm the frame limit afterwards. The
      * budget and the frame limit stay independent: whichever is reached first
