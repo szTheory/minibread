@@ -7,9 +7,13 @@
  * by the independent reference model in src/isa_ref.c, never by this
  * decoder. A zero-record file is rejected.
  *
- * The fixed path matches the tests/test_runner.c fixture-path style. An
- * optional argv[1] lets tools/check-vectors.sh run the same comparator on a
- * planted wrong-expected-bit file and a zero-record file.
+ * The fixed path matches the tests/test_runner.c fixture-path style. The
+ * path can be overridden with `--vectors <path>` or the MB_SYN_VECTOR_FILE
+ * environment variable, so tools/check-vectors.sh and the local REF
+ * differential can run a planted or sampled subset through the same
+ * comparator. An explicit override runs the vector comparison only; the
+ * full-table coverage manifest stays attached to the committed default, so
+ * a sampled subset can never replace it.
  */
 
 #include <stdbool.h>
@@ -543,9 +547,8 @@ static int check_subtable_coverage(uint8_t prefix, const bool *exec_seen,
     return failures;
 }
 
-static int run_tests(int argc, char **argv)
+static int run_tests(const char *path, bool full_coverage)
 {
-    const char *path = (argc > 1) ? argv[1] : MB_SYN_VECTOR_PATH;
     FILE *file;    char line[2048];
     unsigned long line_no = 0u;
     unsigned long vectors = 0u;
@@ -760,7 +763,7 @@ static int run_tests(int argc, char **argv)
         fprintf(stderr, "FAIL: %s has zero vectors\n", path);
         return 1;
     }
-    {
+    if (full_coverage) {
         unsigned b;
 
         for (b = 0u; b < 256u; b++) {
@@ -795,11 +798,11 @@ static int run_tests(int argc, char **argv)
                 failures++;
             }
         }
+        failures += check_subtable_coverage(0xCEu, exec_seen_ce,
+                                            fault_seen_ce, "CE");
+        failures += check_subtable_coverage(0xCFu, exec_seen_cf,
+                                            fault_seen_cf, "CF");
     }
-    failures += check_subtable_coverage(0xCEu, exec_seen_ce, fault_seen_ce,
-                                        "CE");
-    failures += check_subtable_coverage(0xCFu, exec_seen_cf, fault_seen_cf,
-                                        "CF");
     if (failures != 0) {
         fprintf(stderr, "FAIL: isa suite had %d failing vector(s)\n",
                 failures);
@@ -811,5 +814,33 @@ static int run_tests(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    return run_tests(argc, argv);
+    const char *path = NULL;
+    bool explicit_path = false;
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--vectors") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "usage: %s [--vectors <path>]\n", argv[0]);
+                return 1;
+            }
+            path = argv[++i];
+            explicit_path = true;
+        } else {
+            path = argv[i];
+            explicit_path = true;
+        }
+    }
+    if (path == NULL) {
+        const char *env_path = getenv("MB_SYN_VECTOR_FILE");
+
+        if (env_path != NULL && env_path[0] != '\0') {
+            path = env_path;
+            explicit_path = true;
+        }
+    }
+    if (path == NULL) {
+        path = MB_SYN_VECTOR_PATH;
+    }
+    return run_tests(path, !explicit_path);
 }
