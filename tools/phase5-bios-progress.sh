@@ -79,10 +79,13 @@ classify() {
     last_reason=$(field "$1" reason)
     last_pc=$(field "$1" instr_pc_hex)
     last_opcode=$(field "$1" opcode_hex)
+    last_frames=$(printf '%s\n' "$1" |
+        sed -n 's/.*"frames": \([0-9][0-9]*\).*/\1/p' | head -n 1)
     [ -n "$last_status" ] || last_status=unreadable
     [ -n "$last_reason" ] || last_reason=unreadable
     [ -n "$last_pc" ] || last_pc=-
     [ -n "$last_opcode" ] || last_opcode=-
+    [ -n "$last_frames" ] || last_frames=0
     last_unsupported=0
     if [ "$last_status" = "refused" ] || [ "$last_status" = "unreadable" ] ||
             [ "$last_reason" = "unsupported_opcode" ]; then
@@ -106,8 +109,9 @@ run_case() {
             --boot stock)
     fi
     classify "$case_json"
-    printf '%s reason=%s pc=%s opcode=%s unsupported=%d\n' "$case_label" \
-        "$last_reason" "$last_pc" "$last_opcode" "$last_unsupported"
+    printf '%s reason=%s pc=%s opcode=%s unsupported=%d status=%s frames=%s\n' \
+        "$case_label" "$last_reason" "$last_pc" "$last_opcode" \
+        "$last_unsupported" "$last_status" "$last_frames"
     if [ "$last_unsupported" -ne 0 ]; then
         return 4
     fi
@@ -123,8 +127,9 @@ run_fast_case() {
     case_cycles=$3
     case_json=$(run_json --cart "$case_cart" --boot fast --cycles "$case_cycles")
     classify "$case_json"
-    printf '%s reason=%s pc=%s opcode=%s unsupported=%d\n' "$case_label" \
-        "$last_reason" "$last_pc" "$last_opcode" "$last_unsupported"
+    printf '%s reason=%s pc=%s opcode=%s unsupported=%d status=%s frames=%s\n' \
+        "$case_label" "$last_reason" "$last_pc" "$last_opcode" \
+        "$last_unsupported" "$last_status" "$last_frames"
     if [ "$last_unsupported" -ne 0 ]; then
         return 4
     fi
@@ -176,17 +181,51 @@ mode_check() {
     exit 0
 }
 
+# Run one opaque image through the stock path and print its fixed counts. The
+# ID is the only identifier; the filename and path never reach the output.
+run_image() {
+    image_id=$1
+    image_path=$2
+    case "$image_id" in
+    img-02) image_role=title ;;
+    *) image_role=control ;;
+    esac
+    image_json=$(run_json --bios "$bios_path" --cart "$image_path" \
+        --boot stock)
+    classify "$image_json"
+    printf '%s role=%s reason=%s pc=%s opcode=%s unsupported=%d status=%s frames=%s\n' \
+        "$image_id" "$image_role" "$last_reason" "$last_pc" "$last_opcode" \
+        "$last_unsupported" "$last_status" "$last_frames"
+    if [ "$last_unsupported" -ne 0 ]; then
+        return 4
+    fi
+    return 0
+}
+
 mode_report() {
     if [ ! -d "$local_root" ] || [ ! -f "$bios_path" ]; then
         printf '%s\n' "NOT RUN"
         exit 0
     fi
 
+    map_file=$local_root/nomination-map.txt
+
+    # Count the images that will run. A missing map falls back to the sorted
+    # cartridge files as img-01..img-03.
     images=0
-    for path in "$carts_dir"/*.min; do
-        [ -f "$path" ] || continue
-        images=$((images + 1))
-    done
+    if [ -f "$map_file" ]; then
+        while IFS="$(printf '\t')" read -r id filename; do
+            [ -n "$id" ] || continue
+            [ -n "$filename" ] || continue
+            [ -f "$carts_dir/$filename" ] || continue
+            images=$((images + 1))
+        done < "$map_file"
+    else
+        for path in "$carts_dir"/*.min; do
+            [ -f "$path" ] || continue
+            images=$((images + 1))
+        done
+    fi
     if [ "$images" -eq 0 ]; then
         printf '%s\n' "NOT RUN"
         exit 0
@@ -202,26 +241,36 @@ mode_report() {
     fi
 
     unsupported=0
-    first_cart=1
-    for path in "$carts_dir"/*.min; do
-        [ -f "$path" ] || continue
-        if [ "$first_cart" -eq 1 ]; then
-            label=cart_first_fault
-            first_cart=0
-        else
-            label=cart_control
-        fi
-        if run_case "$bios_path" "$path" "$label"; then
-            cart_rc=0
-        else
-            cart_rc=$?
-        fi
-        if [ "$cart_rc" -eq 4 ]; then
-            unsupported=$((unsupported + 1))
-        fi
-    done
     if [ "$bios_rc" -eq 4 ]; then
         unsupported=$((unsupported + 1))
+    fi
+
+    if [ -f "$map_file" ]; then
+        while IFS="$(printf '\t')" read -r id filename; do
+            [ -n "$id" ] || continue
+            [ -n "$filename" ] || continue
+            path=$carts_dir/$filename
+            [ -f "$path" ] || continue
+            if run_image "$id" "$path"; then
+                :
+            else
+                rc=$?
+                [ "$rc" -eq 4 ] && unsupported=$((unsupported + 1))
+            fi
+        done < "$map_file"
+    else
+        n=0
+        for path in "$carts_dir"/*.min; do
+            [ -f "$path" ] || continue
+            n=$((n + 1))
+            id=$(printf 'img-%02d' "$n")
+            if run_image "$id" "$path"; then
+                :
+            else
+                rc=$?
+                [ "$rc" -eq 4 ] && unsupported=$((unsupported + 1))
+            fi
+        done
     fi
 
     printf 'unsupported_opcodes=%d\n' "$unsupported"

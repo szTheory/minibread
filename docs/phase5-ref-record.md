@@ -79,3 +79,23 @@ for a fixed frame budget between MiniBread and a pinned reference.
 The LOCAL results below are counts-only and identity-free. Opaque identifiers
 (img-01, img-02, img-03) stand in for the owner's images. No path, filename,
 hash or title is recorded.
+
+## LOCAL result
+
+Run date: 2026-12-20.
+
+- Images run: 3 (opaque IDs img-01, img-02, img-03; img-02 is the selected
+  title, img-01 and img-03 are controls).
+- BIOS first fault class: cycle_budget_exhausted (the documented budget stop
+  in the delay loop, not an unsupported opcode).
+- Title first fault class: cycle_budget_exhausted.
+- Control first fault classes: cycle_budget_exhausted, cycle_budget_exhausted.
+- Unsupported-opcode count: 0.
+- Frames reached: 0 in the budget-limited run (the run stops on the cycle
+  budget, not on a frame limit).
+- Core artifact: build/libminibread.a (static library). Its hash is carried by
+  the public claims table, not by this record.
+- 5A exit evidence: the authored delay-loop fixture stops at the budget with
+  no unsupported opcode; the real BIOS and all three images stop at the budget
+  with no unsupported opcode. The first fault is the documented budget stop in
+  the delay loop, not an unsupported opcode.
