@@ -1,8 +1,8 @@
 /*
  * Audio sampler properties: exact sample count, non-silence, bounded
  * amplitude, no clipping, mute/zero-volume/low-line silence, the three volume
- * steps, a mid-frame volume write, 72-frame window statistics, the
- * constant-level negative and determinism.
+ * steps, a mid-frame volume write, 72-frame window statistics, the 4,320-frame
+ * window bound, the constant-level negative and determinism.
  *
  * The checks are property-based, never a golden waveform: a correct sampler
  * may change its exact sample sequence without failing these tests, but it
@@ -21,6 +21,9 @@
 #define MB_TEST_AUDIO_BUFFER 4096u
 #define MB_TEST_TONE_SAMPLES 22050u
 #define MB_TEST_HALF_FRAME_CYCLES (MB_BUS_CYCLES_PER_FRAME / 2u)
+
+/* A whole 4,320-frame run at the declared sample rate. */
+static int16_t big_buffer[MB_AUDIO_MAX_SAMPLES];
 
 /* Drive a speaker-high sampler for one declared frame. */
 static void run_frame(mb_audio *a, bool high, uint8_t volume)
@@ -205,6 +208,36 @@ static int test_constant_high_not_audible(void)
 }
 
 /*
+ * The 4,320-frame session bound: exactly 60 windows, every sample stored, and
+ * the derived worst-case buffer is 1,327,320 samples.
+ */
+static int test_window_60_retained(void)
+{
+    mb_audio audio;
+    uint32_t i;
+    uint32_t audible = 0u;
+
+    TEST_ASSERT_EQ(1327320u, MB_AUDIO_MAX_SAMPLES);
+
+    mb_audio_init(&audio, big_buffer, MB_AUDIO_MAX_SAMPLES);
+    run_window(&audio, MB_AUDIO_MAX_FRAMES);
+
+    TEST_ASSERT_EQ(60u, audio.window_count);
+    TEST_ASSERT_EQ(audio.generated, audio.count);
+    TEST_ASSERT_EQ((uint64_t)MB_AUDIO_MAX_SAMPLES, audio.capacity);
+    TEST_ASSERT_TRUE(audio.generated > 0u);
+    for (i = 0u; i < audio.window_count; i++) {
+        TEST_ASSERT_TRUE(audio.windows[i].samples > 0u);
+        if (audio.windows[i].mean_abs >= MB_AUDIO_AUDIBLE_MEAN_ABS &&
+            audio.windows[i].zcr > 0u) {
+            audible++;
+        }
+    }
+    TEST_ASSERT_TRUE(audible > 0u);
+    return 0;
+}
+
+/*
  * The per-frame cursor verb clears only the per-frame output state: count,
  * peak and clipped. The sample clock, the cumulative generated count, the
  * bound buffer and the window evidence survive, so a consumer that emits one
@@ -274,6 +307,7 @@ static int run_tests(void)
     failures += test_mid_frame_volume_write();
     failures += test_window_72_frames();
     failures += test_constant_high_not_audible();
+    failures += test_window_60_retained();
     failures += test_frame_begin_continuity();
     failures += test_determinism();
 

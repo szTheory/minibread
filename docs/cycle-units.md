@@ -110,7 +110,8 @@ frequency is `tick_rate / (preset + 1)` and the duty is `pivot / preset`. The
 authored 440 Hz, 50% tone is OSC3/PST0 (2 MHz) with preset 4544 and pivot 2272.
 
 **Audio windows.** The sampler emits 22,050 Hz samples per instruction from the
-speaker line; a window closes every 72 declared frames. Each window records its
-sample count, peak, integer mean absolute amplitude, level-change (zero-crossing)
-count, clip count and clip permille. A constant level has zero level changes, so
-a DC offset cannot pass on peak or mean amplitude alone.
+speaker line; a window closes every 72 declared frames, so a 4,320-frame
+session yields exactly 60 windows. Each window records its sample count, peak,
+integer mean absolute amplitude, level-change (zero-crossing) count, clip count
+and clip permille. A constant level has zero level changes, so a DC offset
+cannot pass on peak or mean amplitude alone.
