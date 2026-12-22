@@ -180,7 +180,7 @@ $(BUILD)/irq.o: src/irq.c include/minibread/irq.h include/minibread/bus.h includ
 $(BUILD)/save.o: src/save.c include/minibread/save.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/save.c -o $@
 
-$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/ptm.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+$(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/save.h include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/display.h include/minibread/input.h include/minibread/audio.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/ptm.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/report.c -o $@
 
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/ptm.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
@@ -473,7 +473,7 @@ $(BUILD)/test_bank: $(CORE_OBJS) $(BUILD)/test_bank.o
 $(BUILD)/test_exception: $(CORE_OBJS) $(BUILD)/test_exception.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_report.o
+$(BUILD)/test_report: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/test_report.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_bus: $(CORE_OBJS) $(BUILD)/test_bus.o
@@ -535,17 +535,17 @@ $(BUILD)/test_irq_stub: $(CORE_OBJS) $(BUILD)/test_irq_stub.o
 $(BUILD)/test_save: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/test_save.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_faults.o
+$(BUILD)/test_faults: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/test_faults.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_fault_contract: $(CORE_OBJS) $(BUILD)/report.o \
-                              $(BUILD)/test_fault_contract.o
+$(BUILD)/test_fault_contract: $(CORE_OBJS) $(BUILD)/save.o \
+                              $(BUILD)/report.o $(BUILD)/test_fault_contract.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_handoff: $(CORE_OBJS) $(BUILD)/report.o $(BUILD)/test_handoff.o
+$(BUILD)/test_handoff: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/test_handoff.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/report.o \
+$(BUILD)/test_runner: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o \
                       $(BUILD)/reset_witness_bytes.o \
                       $(BUILD)/bios_stock_shaped_bytes.o \
                       $(BUILD)/play_scene_bytes.o $(BUILD)/test_runner.o
@@ -681,6 +681,7 @@ test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario $(BUILD)/minibread
 	./tests/run_tests.sh
 	sh tests/prc_scene.sh
+	sh tests/save_fresh_process.sh
 
 # Build the clean and mutant runners, then prove every injected defect,
 # including the deliberate CPU mutation, turns the expected check red.

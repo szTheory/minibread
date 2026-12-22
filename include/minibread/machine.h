@@ -90,6 +90,16 @@ typedef struct {
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;
+    /*
+     * Runner-set save evidence. The core never reads a file: src/main.c loads
+     * before reset, computes the raw 8 KiB payload CRC32 after a successful
+     * load and before reset, and computes the after hash before the store.
+     * Both hashes cover the raw payload, never the 14-byte MBSV container.
+     */
+    bool save_loaded;
+    uint32_t eeprom_before_crc32;
+    uint32_t eeprom_after_crc32;
+    bool have_eeprom_hashes;
     /* Explicit boot mode (D-08); always reported and never inferred. */
     mb_boot_mode boot_mode;
     /*

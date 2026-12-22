@@ -932,16 +932,34 @@ int main(int argc, char **argv)
                          &save_len);
 
         if (load_result != MB_SAVE_OK && load_result != MB_SAVE_MISSING) {
-            fprintf(stderr, "error: save %s: %s\n", save_path,
-                    mb_save_result_name(load_result));
+            if (json_output) {
+                mb_report_save_refusal_json(load_result, stdout);
+            } else {
+                fprintf(stderr, "error: save %s: %s\n", save_path,
+                        mb_save_result_name(load_result));
+            }
             return MB_EXIT_USAGE;
         }
         if (load_result == MB_SAVE_OK && save_len != MB_EEPROM_SIZE) {
-            fprintf(stderr,
-                    "error: save %s: expected %u payload bytes, got %lu\n",
-                    save_path, (unsigned)MB_EEPROM_SIZE,
-                    (unsigned long)save_len);
+            if (json_output) {
+                mb_report_save_refusal_json(MB_SAVE_ERR_LENGTH, stdout);
+            } else {
+                fprintf(stderr,
+                        "error: save %s: expected %u payload bytes, got %lu\n",
+                        save_path, (unsigned)MB_EEPROM_SIZE,
+                        (unsigned long)save_len);
+            }
             return MB_EXIT_USAGE;
+        }
+        if (load_result == MB_SAVE_OK) {
+            machine.save_loaded = true;
+            /*
+             * Hash the raw 8 KiB payload after the load and before reset.
+             * Reset preserves the array; the hash never covers the 14-byte
+             * MBSV container header.
+             */
+            machine.eeprom_before_crc32 =
+                mb_crc32(machine.eeprom.data, MB_EEPROM_SIZE);
         }
     }
 
@@ -1024,7 +1042,17 @@ int main(int argc, char **argv)
      * leaves any existing save byte-identical.
      */
     if (save_path != NULL && strcmp(mb_report_status_name(&machine), "pass") == 0) {
-        mb_save_result store_result =
+        mb_save_result store_result;
+
+        /*
+         * Hash the raw payload before the store so the report compares the
+         * loaded state with the state the guest produced. A failed store is
+         * bounded and leaves any existing save byte-identical.
+         */
+        machine.eeprom_after_crc32 =
+            mb_crc32(machine.eeprom.data, MB_EEPROM_SIZE);
+        machine.have_eeprom_hashes = true;
+        store_result =
             mb_save_store(save_path, machine.eeprom.data, MB_EEPROM_SIZE);
 
         if (store_result != MB_SAVE_OK) {

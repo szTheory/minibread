@@ -378,6 +378,58 @@ void mb_report_human(const mb_machine *m, FILE *out)
         fprintf(out, "eeprom: writes=%u reads=%u readback=none\n",
                 (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads);
     }
+    /*
+     * Save evidence: the raw-payload before/after hashes and the first/last
+     * written addresses. Hash fields print none when no save was loaded or
+     * stored; addresses print none when no byte was written.
+     */
+    fprintf(out, "eeprom_save: before_crc32=");
+    if (m->save_loaded) {
+        fprintf(out, "%u", (unsigned)m->eeprom_before_crc32);
+    } else {
+        fprintf(out, "none");
+    }
+    fprintf(out, " after_crc32=");
+    if (m->have_eeprom_hashes) {
+        fprintf(out, "%u", (unsigned)m->eeprom_after_crc32);
+    } else {
+        fprintf(out, "none");
+    }
+    fprintf(out, " changed=");
+    if (m->save_loaded && m->have_eeprom_hashes) {
+        fprintf(out, "%s",
+                m->eeprom_before_crc32 != m->eeprom_after_crc32 ? "true"
+                                                                : "false");
+    } else {
+        fprintf(out, "none");
+    }
+    fprintf(out, " first_write_addr=");
+    if (m->eeprom.writes > 0u) {
+        fprintf(out, "%u", (unsigned)m->eeprom.first_write_addr);
+    } else {
+        fprintf(out, "none");
+    }
+    fprintf(out, " last_write_addr=");
+    if (m->eeprom.writes > 0u) {
+        fprintf(out, "%u\n", (unsigned)m->eeprom.last_write_addr);
+    } else {
+        fprintf(out, "none\n");
+    }
+    fprintf(out,
+            "eeprom_fresh: loaded=%s reads=%u writes=%u before_crc32=",
+            m->save_loaded ? "true" : "false", (unsigned)m->eeprom.reads,
+            (unsigned)m->eeprom.writes);
+    if (m->save_loaded) {
+        fprintf(out, "%u", (unsigned)m->eeprom_before_crc32);
+    } else {
+        fprintf(out, "none");
+    }
+    fprintf(out, " after_crc32=");
+    if (m->have_eeprom_hashes) {
+        fprintf(out, "%u\n", (unsigned)m->eeprom_after_crc32);
+    } else {
+        fprintf(out, "none\n");
+    }
 
     /*
      * Input causality counters: the loaded script, the applied events, the
@@ -608,8 +660,11 @@ void mb_report_json(const mb_machine *m, FILE *out)
         fprintf(out, "}},\n");
     }
     /*
-     * Fixed eeprom object: "writes", "reads" and "readback". readback is the
-     * decoded stored value and is null when no byte was read.
+     * Fixed eeprom object: counts, decoded readback and the raw-payload save
+     * evidence. readback is the decoded stored value and is null when no byte
+     * was read. The hashes are null when no save was loaded or stored; the
+     * addresses are null when no byte was written. fresh_process repeats the
+     * runner-set load state and hashes for the second-process proof.
      */
     fprintf(out, "  \"eeprom\": {\"writes\": %u, \"reads\": %u, "
                  "\"readback\": ",
@@ -619,7 +674,54 @@ void mb_report_json(const mb_machine *m, FILE *out)
     } else {
         fprintf(out, "null");
     }
-    fprintf(out, "},\n");
+    fprintf(out, ", \"before_crc32\": ");
+    if (m->save_loaded) {
+        fprintf(out, "%u", (unsigned)m->eeprom_before_crc32);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"after_crc32\": ");
+    if (m->have_eeprom_hashes) {
+        fprintf(out, "%u", (unsigned)m->eeprom_after_crc32);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"changed\": ");
+    if (m->save_loaded && m->have_eeprom_hashes) {
+        fprintf(out, "%s",
+                m->eeprom_before_crc32 != m->eeprom_after_crc32 ? "true"
+                                                                : "false");
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"first_write_addr\": ");
+    if (m->eeprom.writes > 0u) {
+        fprintf(out, "%u", (unsigned)m->eeprom.first_write_addr);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"last_write_addr\": ");
+    if (m->eeprom.writes > 0u) {
+        fprintf(out, "%u", (unsigned)m->eeprom.last_write_addr);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"fresh_process\": {\"loaded\": %s, \"reads\": %u, "
+                 "\"writes\": %u, \"before_crc32\": ",
+            m->save_loaded ? "true" : "false", (unsigned)m->eeprom.reads,
+            (unsigned)m->eeprom.writes);
+    if (m->save_loaded) {
+        fprintf(out, "%u", (unsigned)m->eeprom_before_crc32);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"after_crc32\": ");
+    if (m->have_eeprom_hashes) {
+        fprintf(out, "%u", (unsigned)m->eeprom_after_crc32);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, "}},\n");
     /*
      * Fixed input object: the loaded event count, the delivered count, the
      * poll count, the fixed edge byte and the two causality frames. The frame
@@ -723,6 +825,20 @@ void mb_report_refusal_json(mb_cart_load_result result,
             mb_cart_layout_name(requested));
     fprintf(out, "  \"boot_mode\": \"%s\"\n",
             mb_boot_mode_name(boot_mode));
+    fprintf(out, "}\n");
+}
+
+void mb_report_save_refusal_json(mb_save_result result, FILE *out)
+{
+    /*
+     * A malformed --save is refused before the guest runs. Every value is a
+     * fixed string or the closed reason name; the path, filename and any hash
+     * are deliberately absent.
+     */
+    fprintf(out, "{\n");
+    fprintf(out, "  \"schema\": %d,\n", MB_JSON_SCHEMA_VERSION);
+    fprintf(out, "  \"status\": \"refused\",\n");
+    fprintf(out, "  \"reason\": \"%s\"\n", mb_save_result_name(result));
     fprintf(out, "}\n");
 }
 

@@ -313,6 +313,25 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "reads") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "readback") != NULL);
     /*
+     * Schema 8 save evidence: the raw-payload hashes, the change flag, the
+     * first/last write addresses and the fresh-process object.
+     */
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "before_crc32") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "after_crc32") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "changed") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"",
+                                 "first_write_addr") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"",
+                                 "last_write_addr") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "fresh_process") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"fresh_process\"", "loaded") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"fresh_process\"", "reads") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"fresh_process\"", "writes") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"fresh_process\"",
+                                 "before_crc32") != NULL);
+    TEST_ASSERT_TRUE(find_key_in(json, "\"fresh_process\"",
+                                 "after_crc32") != NULL);
+    /*
      * Schema 8: the input causality object. events, events_delivered, polls
      * and edge are counts; the two first-frame fields are null before the
      * first apply, so only their presence is asserted here.
@@ -605,6 +624,80 @@ static int constructed_frames(void)
     fclose(file);
     return assert_frames(json, 1, 2, 1, 2, 1, 612, 1, 16384,
                          1, 1, 1, 1, 1, 0xA5);
+}
+
+static int constructed_save_evidence(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    long long value = -1;
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.eeprom.writes = 2u;
+    m.eeprom.reads = 1u;
+    m.eeprom.first_write_addr = 0x0004u;
+    m.eeprom.last_write_addr = 0x0005u;
+    m.save_loaded = true;
+    m.eeprom_before_crc32 = 0x11111111u;
+    m.eeprom_after_crc32 = 0x22222222u;
+    m.have_eeprom_hashes = true;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed save document\n");
+        return 1;
+    }
+    fclose(file);
+
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "before_crc32",
+                                  &value));
+    TEST_ASSERT_EQ(0x11111111LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "after_crc32", &value));
+    TEST_ASSERT_EQ(0x22222222LL, value);
+    TEST_ASSERT_TRUE(strstr(json, "\"changed\": true") != NULL);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "first_write_addr",
+                                  &value));
+    TEST_ASSERT_EQ(4LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"eeprom\"", "last_write_addr",
+                                  &value));
+    TEST_ASSERT_EQ(5LL, value);
+    TEST_ASSERT_TRUE(strstr(json, "\"loaded\": true") != NULL);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"fresh_process\"", "before_crc32",
+                                  &value));
+    TEST_ASSERT_EQ(0x11111111LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"fresh_process\"", "after_crc32",
+                                  &value));
+    TEST_ASSERT_EQ(0x22222222LL, value);
+    return 0;
+}
+
+static int constructed_save_refusal(void)
+{
+    FILE *file;
+    char json[4096];
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_save_refusal_json(MB_SAVE_ERR_MAGIC, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read save refusal document\n");
+        return 1;
+    }
+    fclose(file);
+
+    TEST_ASSERT_TRUE(strstr(json, "\"status\": \"refused\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"reason\": \"bad_magic\"") != NULL);
+    TEST_ASSERT_TRUE(strstr(json, "\"schema\": 8") != NULL);
+    /* The refusal document never carries a path or filename. */
+    TEST_ASSERT_TRUE(strstr(json, "\"path\"") == NULL);
+    TEST_ASSERT_TRUE(strstr(json, ".bin") == NULL);
+    return 0;
 }
 
 /*
@@ -1197,6 +1290,8 @@ int main(int argc, char **argv)
 
         failures += constructed_pass();
         failures += constructed_frames();
+        failures += constructed_save_evidence();
+        failures += constructed_save_refusal();
         failures += constructed_wide_audio();
         failures += constructed_unsupported();
         failures += constructed_illegal();

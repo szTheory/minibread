@@ -318,6 +318,25 @@ static int test_symlink_temp_not_followed(void)
     return 0;
 }
 
+static int test_malformed_fixture(void)
+{
+    const char *path = "fixtures/malformed_save.bin";
+    size_t len = 0u;
+    mb_save_result result;
+
+    memset(loaded, 0xEE, sizeof(loaded));
+    result = mb_save_load(path, loaded, sizeof(loaded), &len);
+    TEST_ASSERT_TRUE(result != MB_SAVE_OK);
+    TEST_ASSERT_TRUE(result != MB_SAVE_MISSING);
+    TEST_ASSERT_EQ(MB_SAVE_ERR_MAGIC, result);
+    /* The closed reason name is fixed and the payload is untouched. */
+    TEST_ASSERT_TRUE(strcmp(mb_save_result_name(result), "bad_magic") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_save_result_name(MB_SAVE_ERR_CHECKSUM),
+                            "checksum_error") == 0);
+    TEST_ASSERT_MEM_EQ(sentinel, loaded, sizeof(loaded));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -335,6 +354,7 @@ static int run_tests(void)
     failures += test_store_rejects_bad_length();
     failures += test_no_temp_left();
     failures += test_symlink_temp_not_followed();
+    failures += test_malformed_fixture();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: save suite had %d failing case(s)\n", failures);

@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "machine.h"
+#include "save.h"
 
 /*
  * Report contract (BOOT-02).
@@ -101,6 +102,16 @@
  * causality frames "first_event_frame" and "first_applied_frame", each null
  * before the first apply. The object carries counts only, never a button
  * source or a private path.
+ *
+ * Schema 8 also extends the "eeprom" object with the raw-payload save
+ * evidence: "before_crc32" (after a successful load and before reset),
+ * "after_crc32" (before the store), "changed" (before != after, or null when
+ * either hash is absent), "first_write_addr" and "last_write_addr" (null when
+ * no byte was written), and a "fresh_process" object ("loaded", "reads",
+ * "writes", "before_crc32", "after_crc32"). Every hash covers the raw 8 KiB
+ * payload, never the 14-byte MBSV container. A malformed --save is refused
+ * with a fixed document carrying "status": "refused", the closed save reason
+ * and the schema version; it never carries the path or filename.
  */
 #define MB_JSON_SCHEMA_VERSION 8
 
@@ -160,5 +171,12 @@ void mb_report_boot_refusal_json(const char *reason, mb_cart_layout requested,
                                  mb_boot_mode boot_mode,
                                  const mb_bios_identity_detail *detail,
                                  FILE *out);
+
+/*
+ * Fixed-schema refusal for a malformed --save file. It carries the current
+ * schema version, "status": "refused" and the closed mb_save_result_name
+ * reason. It emits no path, filename or hash.
+ */
+void mb_report_save_refusal_json(mb_save_result result, FILE *out);
 
 #endif /* MB_REPORT_H */
