@@ -131,8 +131,9 @@ typedef struct {
     /*
      * The PTM timebase and the factor mask it raised since the last boundary.
      * It stores through to regs[] and drives the 22,050 Hz audio sampler; the
-     * boundary forwards the PTM_C bits to the PM controller and clears the
-     * mask, exactly as the 256 Hz timer mask is forwarded.
+     * boundary forwards every unit/channel bit to its declared PM-controller
+     * vector and clears the mask, exactly as the 256 Hz timer mask is
+     * forwarded.
      */
     mb_ptm ptm;
     uint16_t ptm_raised;

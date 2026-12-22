@@ -383,7 +383,17 @@
 #define MB_PTM_RAISE_C_HI_UNDERFLOW 0x0400u
 #define MB_PTM_RAISE_C_HI_COMPARE 0x0800u
 
-/* PTM_C low-channel vectors forwarded to the PM controller. */
+/*
+ * PTM vectors forwarded to the PM controller. Each unit owns one underflow
+ * and one compare vector; the low and high channels of a unit share that
+ * pair. The underflow-vs-compare assignment within each pair is a declared
+ * choice (source conflict C8) pinned by the authored probe and the local
+ * title trace. These are declared profile values, not vendor facts.
+ */
+#define MB_PTM_VECTOR_A_UNDERFLOW 0x0Eu
+#define MB_PTM_VECTOR_A_COMPARE 0x10u
+#define MB_PTM_VECTOR_B_UNDERFLOW 0x0Au
+#define MB_PTM_VECTOR_B_COMPARE 0x0Cu
 #define MB_PTM_VECTOR_C_UNDERFLOW 0x12u
 #define MB_PTM_VECTOR_C_COMPARE 0x14u
 

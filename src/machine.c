@@ -183,24 +183,44 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
 }
 
 /*
- * Forward the PTM_C low-channel raised-factor bits to the PM controller and
- * clear them. Plan 08-01 wires only the PTM_C underflow/compare pair to vectors
- * $12/$14; plan 08-02 adds PTM_A/B and the high channels. The controller
- * latches the factor until the handler writes 1 to clear it, and the mask is
- * cleared so one event is reported exactly once.
+ * Forward every PTM raised-factor bit to the PM controller and clear the
+ * mask. Each unit owns one underflow and one compare vector; the low and high
+ * channels of a unit share that pair, so a 16-bit pair and its 8-bit halves
+ * report through the same vectors. The controller latches the factor until
+ * the handler writes 1 to clear it, and the mask is cleared so one edge is
+ * reported exactly once.
  */
+static const struct {
+    uint16_t bit;
+    uint8_t vector;
+} mb_ptm_vector_map[] = {
+    { MB_PTM_RAISE_A_UNDERFLOW, MB_PTM_VECTOR_A_UNDERFLOW },
+    { MB_PTM_RAISE_A_COMPARE, MB_PTM_VECTOR_A_COMPARE },
+    { MB_PTM_RAISE_A_HI_UNDERFLOW, MB_PTM_VECTOR_A_UNDERFLOW },
+    { MB_PTM_RAISE_A_HI_COMPARE, MB_PTM_VECTOR_A_COMPARE },
+    { MB_PTM_RAISE_B_UNDERFLOW, MB_PTM_VECTOR_B_UNDERFLOW },
+    { MB_PTM_RAISE_B_COMPARE, MB_PTM_VECTOR_B_COMPARE },
+    { MB_PTM_RAISE_B_HI_UNDERFLOW, MB_PTM_VECTOR_B_UNDERFLOW },
+    { MB_PTM_RAISE_B_HI_COMPARE, MB_PTM_VECTOR_B_COMPARE },
+    { MB_PTM_RAISE_C_UNDERFLOW, MB_PTM_VECTOR_C_UNDERFLOW },
+    { MB_PTM_RAISE_C_COMPARE, MB_PTM_VECTOR_C_COMPARE },
+    { MB_PTM_RAISE_C_HI_UNDERFLOW, MB_PTM_VECTOR_C_UNDERFLOW },
+    { MB_PTM_RAISE_C_HI_COMPARE, MB_PTM_VECTOR_C_COMPARE }
+};
+
 static void forward_ptm_raised(mb_machine *m)
 {
     uint16_t raised = m->ptm_raised;
+    size_t i;
 
     if (raised == 0u) {
         return;
     }
-    if ((raised & MB_PTM_RAISE_C_UNDERFLOW) != 0u) {
-        mb_irq_raise(&m->irq, (uint8_t)MB_PTM_VECTOR_C_UNDERFLOW);
-    }
-    if ((raised & MB_PTM_RAISE_C_COMPARE) != 0u) {
-        mb_irq_raise(&m->irq, (uint8_t)MB_PTM_VECTOR_C_COMPARE);
+    for (i = 0u; i < sizeof(mb_ptm_vector_map) / sizeof(mb_ptm_vector_map[0]);
+         i++) {
+        if ((raised & mb_ptm_vector_map[i].bit) != 0u) {
+            mb_irq_raise(&m->irq, mb_ptm_vector_map[i].vector);
+        }
     }
     m->ptm_raised = 0u;
 }

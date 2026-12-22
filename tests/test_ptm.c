@@ -86,6 +86,25 @@ static uint32_t block_addr_for_test(size_t index)
     return bases[index];
 }
 
+static uint32_t scale_addr_for_test(size_t index)
+{
+    static const uint32_t addrs[MB_PTM_UNIT_COUNT] = {
+        MB_PTM_UNIT0_SCALE_ADDR, MB_PTM_UNIT1_SCALE_ADDR,
+        MB_PTM_UNIT2_SCALE_ADDR
+    };
+
+    return addrs[index];
+}
+
+static uint32_t osc_addr_for_test(size_t index)
+{
+    static const uint32_t addrs[MB_PTM_UNIT_COUNT] = {
+        MB_PTM_UNIT0_OSC_ADDR, MB_PTM_UNIT1_OSC_ADDR, MB_PTM_UNIT2_OSC_ADDR
+    };
+
+    return addrs[index];
+}
+
 static uint8_t read_cnt_byte(const mb_ptm *p, size_t index, uint8_t offset)
 {
     uint8_t value = 0u;
@@ -603,6 +622,63 @@ static int test_prescaler_rates_all_pairs(void)
     return 0;
 }
 
+/* Advance all three units exactly one 2 MHz tick (both channel phases armed). */
+static void step_all_tick(mb_ptm *p, uint16_t *raised)
+{
+    size_t i;
+
+    for (i = 0u; i < (size_t)MB_PTM_UNIT_COUNT; i++) {
+        p->unit[i].phase_l = MB_TEST_TICK_PHASE;
+        p->unit[i].phase_h = MB_TEST_TICK_PHASE;
+    }
+    mb_ptm_advance(p, 1u, false, raised);
+}
+
+/*
+ * The raised mask carries all twelve bits: three units x two 8-bit channels x
+ * underflow/compare. Each channel raises its own bit.
+ */
+static int test_raised_mask_all_channels(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+    size_t i;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    for (i = 0u; i < (size_t)MB_PTM_UNIT_COUNT; i++) {
+        mb_ptm_write(&p, scale_addr_for_test(i), 0x00u);
+        if (i != 0u) {
+            mb_ptm_write(&p, osc_addr_for_test(i), 0x00u);
+        }
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_CTRL_L_OFF,
+                     (uint8_t)MB_PTM_CTRL_PTRUN);
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_CTRL_H_OFF,
+                     (uint8_t)MB_PTM_CTRL_PTRUN);
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_PRE_L_OFF, 1u);
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_PRE_H_OFF, 1u);
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_PVT_L_OFF, 1u);
+        mb_ptm_write(&p, block_addr_for_test(i) + MB_PTM_PVT_H_OFF, 1u);
+    }
+
+    /* Counter 1 equals the pivot: all six compare bits, no underflow. */
+    step_all_tick(&p, &raised);
+    TEST_ASSERT_EQ((MB_PTM_RAISE_A_COMPARE | MB_PTM_RAISE_A_HI_COMPARE |
+                    MB_PTM_RAISE_B_COMPARE | MB_PTM_RAISE_B_HI_COMPARE |
+                    MB_PTM_RAISE_C_COMPARE | MB_PTM_RAISE_C_HI_COMPARE),
+                   raised);
+
+    /* Counter 0 underflows: all six underflow bits, no compare. */
+    raised = 0u;
+    step_all_tick(&p, &raised);
+    TEST_ASSERT_EQ((MB_PTM_RAISE_A_UNDERFLOW | MB_PTM_RAISE_A_HI_UNDERFLOW |
+                    MB_PTM_RAISE_B_UNDERFLOW | MB_PTM_RAISE_B_HI_UNDERFLOW |
+                    MB_PTM_RAISE_C_UNDERFLOW | MB_PTM_RAISE_C_HI_UNDERFLOW),
+                   raised);
+    return 0;
+}
+
 /* A 16-bit CNT read returns the live high byte, not the last written byte. */
 static int test_live_count_high_byte(void)
 {
@@ -640,6 +716,7 @@ static int run_tests(void)
     failures += test_sixteen_bit_interrupt_source();
     failures += test_speaker_channel_selection();
     failures += test_prescaler_rates_all_pairs();
+    failures += test_raised_mask_all_channels();
     failures += test_live_count_high_byte();
 
     if (failures != 0) {

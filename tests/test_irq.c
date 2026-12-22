@@ -386,6 +386,125 @@ static int test_timer_register_raises_delivery(void)
     return 0;
 }
 
+/* A PTM raised bit is forwarded once, cleared, and delivered as its vector. */
+static int test_ptm_mask_forwarded_once(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    /* LD A,#$08; LD BR,#$20; LD [BR:$27],A; RETE */
+    static const uint8_t handler[] = { 0xB0u, 0x08u, 0xB4u, 0x20u,
+                                       0x78u, 0x27u, 0xF9u };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x0E] = 0x08u;
+    g_bios[0x0F] = 0x10u; /* vector 0x0E (PTM_A underflow) -> $1008 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x04u)); /* group 2 p1 */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x08u));   /* 0x0E */
+
+    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_UNDERFLOW;
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+
+    /* The handler's $2027 write of 1 clears the latched factor. */
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+
+    /*
+     * Re-forwarding the same bit re-latches exactly one factor bit. The
+     * boundary is reached by the RETE, before the handler can clear it again.
+     */
+    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_UNDERFLOW;
+    g_machine.budget = 16u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x08u, g_machine.irq.active[0] & 0x08u);
+    TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
+
+    /* The handler then clears the one-bit factor. */
+    g_machine.budget = 100u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+    return 0;
+}
+
+/* Every PTM unit and channel bit maps to its declared underflow/compare vector. */
+static int test_ptm_all_unit_vectors(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xF9u }; /* RETE, factor stays latched */
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1200u, handler, sizeof(handler));
+    g_bios[0x0A] = 0x00u;
+    g_bios[0x0B] = 0x12u;
+    g_bios[0x0C] = 0x00u;
+    g_bios[0x0D] = 0x12u;
+    g_bios[0x0E] = 0x00u;
+    g_bios[0x0F] = 0x12u;
+    g_bios[0x10] = 0x00u;
+    g_bios[0x11] = 0x12u;
+    g_bios[0x12] = 0x00u;
+    g_bios[0x13] = 0x12u;
+    g_bios[0x14] = 0x00u;
+    g_bios[0x15] = 0x12u;
+    /* Groups 1, 2 and 3 all priority 1; enable all six PTM vectors. */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x15u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x3Fu));
+
+    g_machine.ptm_raised = (uint16_t)(MB_PTM_RAISE_A_UNDERFLOW |
+                                      MB_PTM_RAISE_B_COMPARE |
+                                      MB_PTM_RAISE_C_HI_UNDERFLOW |
+                                      MB_PTM_RAISE_C_COMPARE);
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_PTM_VECTOR_B_COMPARE));
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_PTM_VECTOR_C_UNDERFLOW));
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_PTM_VECTOR_C_COMPARE));
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_PTM_VECTOR_A_COMPARE));
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_PTM_VECTOR_B_UNDERFLOW));
+    return 0;
+}
+
+/* A stopped PTM advances no counter and raises no factor. */
+static int test_ptm_disabled_raises_nothing(void)
+{
+    TEST_ASSERT_EQ(0, setup_machine());
+    TEST_ASSERT_EQ(0, ctrl_write(MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF, 0u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 3u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_L_OFF, 1u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_PTM_UNIT0_OSC_ADDR,
+                                 (uint8_t)MB_PTM_OSC3_EN));
+
+    mb_ptm_advance(&g_machine.ptm, MB_BUS_CYCLES_PER_FRAME, false,
+                   &g_machine.ptm_raised);
+    TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
+    TEST_ASSERT_EQ(3u, g_machine.ptm.unit[0].cnt_l);
+
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.irq.active[0] | g_machine.irq.active[1] |
+                           g_machine.irq.active[2] | g_machine.irq.active[3]);
+    return 0;
+}
+
 /* Priority 0 and the I1:I0 mask each block delivery. */
 static int test_priority_zero_and_i_mask_block(void)
 {
@@ -672,6 +791,9 @@ static int run_tests(void)
     failures += test_machine_delivery_and_ack();
     failures += test_timer_mask_forwarded_once();
     failures += test_timer_register_raises_delivery();
+    failures += test_ptm_mask_forwarded_once();
+    failures += test_ptm_all_unit_vectors();
+    failures += test_ptm_disabled_raises_nothing();
     failures += test_priority_zero_and_i_mask_block();
     failures += test_cb_nb_gate_until_branch();
     failures += test_deferred_acceptance();
