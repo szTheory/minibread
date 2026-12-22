@@ -16,7 +16,8 @@ core_sha256=323120160865d5815fc761c9b2d00262d26d842b77e9055a8c70d3b4d3a08b44
 
 The 16-frame stock-BIOS run covers the direct-LCD clear, the display
 initialization, display-on at frame 13, the frame-14 art decode, the frame-15
-copy-enable write and the `$014A` clear, and reaches the handoff at 427136
+window where the research places the copy-enable write, and the `$014A` clear,
+and reaches the handoff at 427136
 cycles (frame 15.38). The window is not pre-copy: it includes the copy-enable
 frame and the handoff, so it can measure the whole pre-handoff picture path.
 `copy_enabled_writes` counts mode writes with the copy/LCD bit set, which the

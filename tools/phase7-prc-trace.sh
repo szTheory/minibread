@@ -59,11 +59,12 @@ map_file=$local_root/nomination-map.txt
 evidence_dir=$local_root/evidence
 primary_label=img-02
 # 16 frames covers the direct-LCD clear, display init, display-on at frame 13,
-# the frame-14 art decode, the frame-15 copy-enable write and the $014A clear,
-# and reaches the handoff at 427136 cycles (frame 15.38). The window is not
-# pre-copy: it includes the copy-enable frame, and the copy_enabled_writes
-# count in the report measures a gate the BIOS may open and clear inside one
-# frame, which the frame-tick sample alone cannot see.
+# the frame-14 art decode, the frame-15 window where the research places the
+# copy-enable write, and the $014A clear, and reaches the handoff at 427136
+# cycles (frame 15.38). The window is not pre-copy: it includes the copy-enable
+# frame, and the copy_enabled_writes count in the report measures a gate the
+# BIOS may open and clear inside one frame, which the frame-tick sample alone
+# cannot see.
 boot_frames=16
 bios_fixture=fixtures/bios_handoff.bin
 boot_fixture=fixtures/prc_boot_scene.min
@@ -629,10 +630,10 @@ mode_self_test_fixtures() {
     }
     trap cleanup_self_test EXIT HUP INT TERM
 
-    boot_ok=0
+    boot_fixture_ok=0
     if boot_fixture_gate "$boot_fixture" "$tmpdir/boot.hashes" \
             "$tmpdir/boot.json"; then
-        boot_ok=1
+        boot_fixture_ok=1
     fi
     probe_ok=0
     if title_fixture_gate "$probe_fixture" trimmed "$tmpdir/probe.hashes" \
@@ -741,14 +742,14 @@ mode_self_test_fixtures() {
         decision_fail=1
     fi
 
-    if [ "$boot_ok" = "1" ] && [ "$probe_ok" = "1" ] &&
+    if [ "$boot_fixture_ok" = "1" ] && [ "$probe_ok" = "1" ] &&
             [ "$static_ok" = "0" ] && [ "$header_ok" = "0" ] &&
             [ "$blank_ok" = "0" ] && [ "$decision_fail" = "0" ]; then
         printf '%s\n' "self-test-fixtures: ok"
         exit 0
     fi
     printf 'self-test-fixtures: FAIL (boot=%s probe=%s static=%s header_only=%s blank=%s decision=%s)\n' \
-        "$boot_ok" "$probe_ok" "$static_ok" "$header_ok" "$blank_ok" \
+        "$boot_fixture_ok" "$probe_ok" "$static_ok" "$header_ok" "$blank_ok" \
         "$decision_fail" >&2
     exit 4
 }
