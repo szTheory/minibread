@@ -112,6 +112,7 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_boot $(BUILD)/test_report \
      $(BUILD)/test_display $(BUILD)/test_input $(BUILD)/test_audio \
      $(BUILD)/test_ptm $(BUILD)/test_eeprom $(BUILD)/test_save \
+     $(BUILD)/test_eeprom_slots \
      $(BUILD)/test_faults $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
      $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub \
@@ -412,6 +413,9 @@ $(BUILD)/test_ptm.o: tests/test_ptm.c tests/test.h include/minibread/ptm.h inclu
 $(BUILD)/test_eeprom.o: tests/test_eeprom.c tests/test.h include/minibread/eeprom.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_eeprom.c -o $@
 
+$(BUILD)/test_eeprom_slots.o: tests/test_eeprom_slots.c tests/test.h include/minibread/eeprom.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_eeprom_slots.c -o $@
+
 $(BUILD)/test_rtc.o: tests/test_rtc.c tests/test.h include/minibread/rtc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_rtc.c -o $@
 
@@ -513,6 +517,9 @@ $(BUILD)/test_ptm: $(CORE_OBJS) $(BUILD)/diag_audio_t3_bytes.o \
 $(BUILD)/test_eeprom: $(CORE_OBJS) $(BUILD)/test_eeprom.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_eeprom_slots: $(CORE_OBJS) $(BUILD)/test_eeprom_slots.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_rtc: $(CORE_OBJS) $(BUILD)/test_rtc.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -559,7 +566,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_loader \
            $(BUILD)/test_boot $(BUILD)/test_report $(BUILD)/test_display \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_ptm \
-           $(BUILD)/test_eeprom $(BUILD)/test_save $(BUILD)/test_fault_contract \
+           $(BUILD)/test_eeprom $(BUILD)/test_eeprom_slots $(BUILD)/test_save \
+           $(BUILD)/test_fault_contract \
            $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
            $(BUILD)/test_irq $(BUILD)/test_irq_stub $(BUILD)/test_prc \
            $(BUILD)/test_prc_probe $(BUILD)/test_prc_boot \
@@ -579,6 +587,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_ptm
 	./$(BUILD)/test_eeprom
+	./$(BUILD)/test_eeprom_slots
 	./$(BUILD)/test_save
 	./$(BUILD)/test_fault_contract
 	./$(BUILD)/test_handoff
@@ -610,13 +619,14 @@ prc-smoke: $(BUILD)/test_prc $(BUILD)/test_prc_probe $(BUILD)/test_prc_boot \
 # extend this list as their device binaries land.
 av-smoke: $(BUILD)/test_ptm $(BUILD)/test_audio $(BUILD)/test_report \
           $(BUILD)/test_scenario $(BUILD)/test_input $(BUILD)/test_eeprom \
-          $(BUILD)/test_rtc
+          $(BUILD)/test_eeprom_slots $(BUILD)/test_rtc
 	./$(BUILD)/test_ptm
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_report
 	./$(BUILD)/test_scenario
 	./$(BUILD)/test_input
 	./$(BUILD)/test_eeprom
+	./$(BUILD)/test_eeprom_slots
 	./$(BUILD)/test_rtc
 
 # Coverage manifest: derive the eight counts from the fact table and the

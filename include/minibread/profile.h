@@ -268,6 +268,21 @@
 #define MB_EEPROM_SIZE 8192u
 #define MB_EEPROM_PAGE 32u
 #define MB_EEPROM_ADDR_MASK 0x1FFFu
+
+/*
+ * The EEPROM self-timed write window, in bus cycles.
+ *
+ * The cited community page gives no write-cycle duration, so this is a
+ * declared profile value calibrated from the local title trace (D-09, D-15).
+ * It starts at 4,096 bus cycles (~2 ms at 2,000,016 bus cycles/s), short
+ * enough that the title's 36-poll loop completes inside one frame. It may
+ * only be shortened to fit that budget, never lengthened past it. The busy
+ * window advances per instruction from advance_devices, not at the frame
+ * tick, so a poll loop inside one frame sees it elapse.
+ *
+ * Unit: bus cycles.
+ */
+#define MB_EEPROM_WRITE_BUSY_BUS_CYCLES 4096u
 #define MB_IO_DIR_ADDR 0x2060u
 #define MB_IO_DATA_ADDR 0x2061u
 #define MB_EEPROM_SDA_BIT 0x04u

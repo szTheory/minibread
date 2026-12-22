@@ -25,7 +25,7 @@ it.
 
 | Constant | Value | Unit | Source quality | Consumed by |
 |----------|-------|------|----------------|-------------|
-| `MB_BUS_CYCLES_PER_FRAME` | 27,778 (`27778u`) | bus cycles per frame | declared profile | `src/machine.c` frame tick, `src/main.c` budget derivation, `src/libretro.c` frame arm, `src/eeprom.c` busy window, `tests/test_display.c` |
+| `MB_BUS_CYCLES_PER_FRAME` | 27,778 (`27778u`) | bus cycles per frame | declared profile | `src/machine.c` frame tick, `src/main.c` budget derivation, `src/libretro.c` frame arm, `tests/test_display.c` |
 | `MB_CYCLES_PER_SECOND` | `MB_BUS_CYCLES_PER_FRAME * MB_FPS` = 2,000,016 | bus cycles per second | derived | `src/rtc.c` one-second advance, `src/timer256.c` tick phase, `src/machine.c` `advance_devices` |
 | `MB_FPS` | 72 (`72u`) | frames per second | declared profile | `src/audio.c` sample accumulator, `src/libretro.c` timing metadata |
 | `MB_DEFAULT_CYCLE_BUDGET` | 1,000,000 (`1000000u`) | bus cycles | declared profile | `src/machine.c` default run bound, `src/main.c` usage and default budget |
@@ -34,6 +34,7 @@ it.
 | `MB_AUDIO_MAX_SAMPLES` | `22050 * 4320 / 72 + 4320` = 1,327,320 | samples | derived | `src/main.c` sample buffer bound, `tests/test_audio.c` |
 | `MB_AUDIO_WINDOW_FRAMES` | 72 (`72u`) | frames per window | declared profile | `src/machine.c` frame tick, `src/report.c` |
 | `MB_AUDIO_WINDOW_CAP` | 64 (`64u`) | retained windows | declared profile | `src/audio.c`, `src/report.c` |
+| `MB_EEPROM_WRITE_BUSY_BUS_CYCLES` | 4,096 (`4096u`) | bus cycles | declared profile (calibrated from the local title trace) | `src/eeprom.c` write window; `src/machine.c` `advance_devices` advances it per instruction |
 | `MB_TIMER3_CLOCK_HZ` | 2,000,000 (`2000000u`) | clocks per second (not bus cycles) | declared profile | `src/ptm.c` OSC3/PST0 tick rate |
 | PTM tick rate | OSC select + PST prescaler (OSC3/PST0 = 2 MHz; OSC1/PST0 = 32,768 Hz) | ticks per second | declared profile | `src/ptm.c` `unit_tick_rate` |
 | PTM tick | 1 tick per `MB_CYCLES_PER_SECOND / tick_rate` bus cycles | bus cycles per tick | derived from the canonical second | `src/ptm.c` `mb_ptm_advance` |
@@ -43,9 +44,13 @@ it.
 | `MB_TIMER256_TICKS_PER_SECOND` | 256 (`256u`) | count increments per second | declared profile (32,768 Hz / 128) | `src/timer256.c` `mb_timer256_advance` |
 | 256 Hz timer tick | 1 increment per `MB_CYCLES_PER_SECOND / 256` bus cycles | bus cycles per tick | derived from the canonical second | `src/timer256.c`, `src/machine.c` `timer_raised` |
 
-The EEPROM self-timed write window is one declared frame, so it is
-`MB_BUS_CYCLES_PER_FRAME` (27,778) bus cycles in `src/eeprom.c`; it is not a
-separate profile constant.
+The EEPROM self-timed write window is the named
+`MB_EEPROM_WRITE_BUSY_BUS_CYCLES` (4,096 bus cycles) in
+`include/minibread/profile.h`. `advance_devices` in `src/machine.c` advances
+it by each instruction's (and exception entry's) cost, so the title's
+36-poll loop can complete inside one frame; the retired per-frame tick is
+gone. The value is a declared profile value calibrated from the local title
+trace and may only be shortened to fit the poll budget.
 
 ## Re-baseline record
 
@@ -56,7 +61,7 @@ in one commit:
 |------|---------------------|-----------|
 | Frame boundary (`MB_CYCLES_PER_FRAME` → `MB_BUS_CYCLES_PER_FRAME`) | 55,556 clocks | 27,778 bus cycles |
 | `MB_CYCLES_PER_SECOND` | 55,556 × 72 = 4,000,032 | 27,778 × 72 = 2,000,016 |
-| EEPROM busy window (one frame) | 55,556 cycles | 27,778 bus cycles |
+| EEPROM busy window (one frame) | 55,556 cycles | replaced by the named 4,096-bus-cycle window advanced per instruction |
 | `tests/test_display.c` budget-precedence comment | 55,556 cycles | 27,778 bus cycles |
 | `tests/test_display.c` RTC injection run (80 frames) | 80 × 55,556 = 4,444,480 cycles | 80 × 27,778 = 2,222,240 cycles |
 

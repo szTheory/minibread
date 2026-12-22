@@ -171,6 +171,13 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
     mb_rtc_advance(&m->rtc, cycles);
     mb_timer256_advance(&m->timer256, cycles, &m->timer_raised);
     /*
+     * The EEPROM's self-timed write window advances with instruction time, so
+     * a guest poll loop inside one frame sees the named window elapse. The
+     * retired per-frame tick made the window invisible until the next frame
+     * boundary, so a 36-poll loop NACKed all 36 times.
+     */
+    mb_eeprom_tick(&m->eeprom, cycles);
+    /*
      * The PTM advances first so the speaker line the sampler reads is the
      * level at the end of this instruction's cycles. A guest write in the
      * instruction is therefore visible at the next sample boundary, not at the
@@ -897,12 +904,6 @@ static void frame_tick(mb_machine *m)
      * 72-frame boundary after the frame index advances; 4,320 frames yield
      * exactly 60 windows.
      */
-    /*
-     * Advance the EEPROM's self-timed write window by the same frame of
-     * cycles, so a busy device becomes ready for the next poll.
-     */
-    mb_eeprom_tick(&m->eeprom, MB_BUS_CYCLES_PER_FRAME);
-
     m->frame_index++;
     if (m->frame_index % MB_AUDIO_WINDOW_FRAMES == 0u) {
         mb_audio_window_close(&m->audio);

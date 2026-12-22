@@ -81,6 +81,10 @@ static void finish_write_byte(mb_eeprom *e)
         e->after_ack = MB_I2C_DATA;
         break;
     case MB_I2C_DATA:
+        if (e->writes == 0u) {
+            e->first_write_addr = (uint16_t)(e->address & MB_EEPROM_ADDR_MASK);
+        }
+        e->last_write_addr = (uint16_t)(e->address & MB_EEPROM_ADDR_MASK);
         e->data[e->address & MB_EEPROM_ADDR_MASK] = byte;
         e->writes++;
         e->wrote = true;
@@ -110,11 +114,12 @@ static void on_stop(mb_eeprom *e)
 {
     if (e->wrote) {
         /*
-         * The declared busy window is one frame. The unit correction from the
-         * retired clock count to 27,778 bus cycles halves this window; that is
-         * the intended frame-unit value, not a timing regression.
+         * The declared self-timed window is a named profile constant, not a
+         * frame: 4,096 bus cycles is short enough for the title's 36-poll
+         * loop to complete inside one frame. advance_devices advances it per
+         * instruction, so the poll sees it elapse within a frame.
          */
-        e->busy_cycles = MB_BUS_CYCLES_PER_FRAME;
+        e->busy_cycles = MB_EEPROM_WRITE_BUSY_BUS_CYCLES;
     }
     e->state = MB_I2C_IDLE;
     e->bits = 0u;
@@ -251,7 +256,14 @@ static void apply_lines(mb_eeprom *e)
 
 void mb_eeprom_init(mb_eeprom *e)
 {
+    /*
+     * A 24xx EEPROM erases to 0xFF. The read path drives the complement of
+     * the stored byte, so a stored 0xFF appears as wire 0x00 and the guest
+     * decodes it back to 0xFF. Filling with zero would make the guest see a
+     * blank of 0x00 and misread the slot magic.
+     */
     memset(e, 0, sizeof(*e));
+    memset(e->data, 0xFF, sizeof(e->data));
     e->state = MB_I2C_IDLE;
     e->sda_line = true;
     e->scl_line = true;
@@ -294,4 +306,16 @@ bool mb_eeprom_sda(const mb_eeprom *e)
         return e->sda_out;
     }
     return true;
+}
+
+uint16_t mb_eeprom_slot_header_offset(uint8_t index)
+{
+    return (uint16_t)(MB_EEPROM_SLOT_HEADER_BASE +
+                      (uint16_t)index * MB_EEPROM_SLOT_HEADER_STRIDE);
+}
+
+uint16_t mb_eeprom_slot_data_offset(uint8_t index)
+{
+    return (uint16_t)(MB_EEPROM_SLOT_DATA_BASE +
+                      (uint16_t)index * MB_EEPROM_SLOT_DATA_STRIDE);
 }

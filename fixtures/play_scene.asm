@@ -28,8 +28,8 @@
 ; transaction, 4 = success, 5 = failure. The framebuffer renderer
 ; overwrites every byte of 0x1000-0x12FF each frame, so state above 0x12FF
 ; is required. The busy/NACK path is exercised by tests/test_eeprom.c; the
-; machine frame tick advances the declared one-frame write window, so this
-; scene observes an ACK on its first poll.
+; machine advances the named EEPROM write window per instruction, so this
+; scene observes an ACK within its bounded poll loop.
 ;
 ; The keypad register is read-only and active-low: a pressed A reads 0 on
 ; bit 0. `AND A,#0x01` and `CP A,#0x00` make the Z flag the pressed test.
@@ -54,9 +54,9 @@
 ; profile value, not a hardware-verified claim. The keypad bit order is the
 ; register-table / MAME consensus; the active-low polarity is a cited fact.
 ; The EEPROM is a 24xx64-like 8 KiB device on PIO bits 2/3 with control
-; bytes 0xA0/0xA1, a two-byte address, 32-byte pages and a declared
-; one-frame busy window; every value is declared profile, not a
-; hardware-verified timing claim.
+; bytes 0xA0/0xA1, a two-byte address, 32-byte pages and the named
+; MB_EEPROM_WRITE_BUSY_BUS_CYCLES window advanced per instruction; every value
+; is declared profile, not a hardware-verified timing claim.
 ;
 ; Address map (declared profile):
 ;   BIOS       0x0000-0x0FFF  read-only   4096 bytes
