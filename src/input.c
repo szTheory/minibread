@@ -24,12 +24,14 @@ void mb_input_init(mb_input *in)
 {
     memset(in, 0, sizeof(*in));
     in->latched = 0xFFu;
+    in->prev_latched = 0xFFu;
 }
 
 void mb_input_reset(mb_input *in)
 {
     memset(in->pressed, 0, sizeof(in->pressed));
     in->latched = 0xFFu;
+    in->prev_latched = 0xFFu;
     in->next_event = 0u;
     /* events and event_count survive so a loaded script can replay. */
 }
@@ -80,6 +82,11 @@ void mb_input_latch(mb_input *in)
 }
 
 uint8_t mb_input_read(const mb_input *in)
+{
+    return in->latched;
+}
+
+uint8_t mb_input_poll(mb_input *in)
 {
     return in->latched;
 }

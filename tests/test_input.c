@@ -276,6 +276,171 @@ static int test_scene_transition(void)
     return 0;
 }
 
+/*
+ * Polling increments the poll counter and returns the active-low latch. The
+ * const accessor stays non-counting so a test read is not a guest poll.
+ */
+static int test_poll_counter(void)
+{
+    mb_input in;
+
+    mb_input_init(&in);
+    TEST_ASSERT_EQ(0u, in.polls);
+    TEST_ASSERT_EQ(0xFF, mb_input_poll(&in));
+    TEST_ASSERT_EQ(1u, in.polls);
+
+    in.pressed[MB_BTN_A] = true;
+    mb_input_latch(&in);
+    TEST_ASSERT_EQ(0xFE, mb_input_poll(&in));
+    TEST_ASSERT_EQ(2u, in.polls);
+    TEST_ASSERT_EQ(0xFE, mb_input_read(&in));
+    TEST_ASSERT_EQ(2u, in.polls);
+    return 0;
+}
+
+/*
+ * Applying a scripted event counts it and records both causality frames: the
+ * event's own frame and the frame argument of the first applying call.
+ */
+static int test_apply_counters(void)
+{
+    mb_input in;
+
+    mb_input_init(&in);
+    TEST_ASSERT_TRUE(mb_input_add_event(&in, 5u, MB_BTN_A, true));
+    TEST_ASSERT_TRUE(mb_input_add_event(&in, 6u, MB_BTN_A, false));
+
+    mb_input_apply(&in, 4u);
+    TEST_ASSERT_EQ(0u, in.events_delivered);
+    TEST_ASSERT_TRUE(!in.have_first_event);
+    TEST_ASSERT_TRUE(!in.have_first_applied);
+
+    mb_input_apply(&in, 5u);
+    TEST_ASSERT_EQ(1u, in.events_delivered);
+    TEST_ASSERT_TRUE(in.have_first_event);
+    TEST_ASSERT_EQ(5u, in.first_event_frame);
+    TEST_ASSERT_TRUE(in.have_first_applied);
+    TEST_ASSERT_EQ(5u, in.first_applied_frame);
+
+    /* The first frames stay pinned when later events apply. */
+    mb_input_apply(&in, 9u);
+    TEST_ASSERT_EQ(2u, in.events_delivered);
+    TEST_ASSERT_EQ(5u, in.first_event_frame);
+    TEST_ASSERT_EQ(5u, in.first_applied_frame);
+
+    /* A reset clears the counters and the edge state, keeping the script. */
+    in.edge = 0x80u;
+    in.raised = 0xFFu;
+    mb_input_reset(&in);
+    TEST_ASSERT_EQ(0u, in.polls);
+    TEST_ASSERT_EQ(0u, in.events_delivered);
+    TEST_ASSERT_TRUE(!in.have_first_event);
+    TEST_ASSERT_TRUE(!in.have_first_applied);
+    TEST_ASSERT_EQ(0u, in.edge);
+    TEST_ASSERT_EQ(0u, in.raised);
+    TEST_ASSERT_EQ(0xFF, in.prev_latched);
+    TEST_ASSERT_EQ(2u, in.event_count);
+    return 0;
+}
+
+/*
+ * Per-key edge detection. A clear edge bit selects the falling (press)
+ * transition and a set bit selects the rising (release) transition; a held key
+ * raises once and the opposite transition raises nothing.
+ */
+static int test_latch_edge_detection(void)
+{
+    mb_input in;
+    uint8_t bit;
+
+    for (bit = 0u; bit < (uint8_t)MB_BTN_COUNT; bit++) {
+        mb_input_init(&in);
+        in.edge = 0x00u;
+        in.pressed[bit] = true;
+        mb_input_latch(&in);
+        TEST_ASSERT_EQ((uint8_t)(1u << bit), in.raised);
+
+        /* A held key raises nothing more. */
+        in.raised = 0u;
+        mb_input_latch(&in);
+        TEST_ASSERT_EQ(0u, in.raised);
+
+        /* A release under falling-edge selection raises nothing. */
+        in.pressed[bit] = false;
+        mb_input_latch(&in);
+        TEST_ASSERT_EQ(0u, in.raised);
+    }
+
+    for (bit = 0u; bit < (uint8_t)MB_BTN_COUNT; bit++) {
+        mb_input_init(&in);
+        in.edge = (uint8_t)(1u << bit);
+
+        /* The press is not the selected edge. */
+        in.pressed[bit] = true;
+        mb_input_latch(&in);
+        TEST_ASSERT_EQ(0u, in.raised);
+
+        /* The release is. */
+        in.pressed[bit] = false;
+        mb_input_latch(&in);
+        TEST_ASSERT_EQ((uint8_t)(1u << bit), in.raised);
+    }
+    return 0;
+}
+
+/* A script with no events raises nothing. */
+static int test_no_event_raises_nothing(void)
+{
+    mb_input in;
+
+    mb_input_init(&in);
+    mb_input_apply(&in, 100u);
+    mb_input_latch(&in);
+    TEST_ASSERT_EQ(0u, in.raised);
+    TEST_ASSERT_EQ(0u, in.events_delivered);
+    return 0;
+}
+
+/*
+ * The expanded keypad device spans $2050-$2052: $2050 stores the edge byte,
+ * $2051 falls through to the register array, $2052 counts polls and rejects a
+ * guest write.
+ */
+static int test_keypad_register_device(void)
+{
+    mb_machine m;
+    uint8_t value = 0u;
+
+    memset(device_bios, 0, sizeof(device_bios));
+    memset(device_cart, 0, sizeof(device_cart));
+    device_bios[0] = 0x02u;
+    device_bios[1] = 0x21u;
+
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, device_bios, MB_BIOS_SIZE,
+                                           device_cart, MB_TEST_CART_SIZE));
+    mb_machine_reset(&m);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_KEYPAD_EDGE_ADDR, 0xA5u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_read8(&m.bus, MB_KEYPAD_EDGE_ADDR, &value));
+    TEST_ASSERT_EQ(0xA5u, value);
+    TEST_ASSERT_EQ(0xA5u, m.input.edge);
+
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_KEYPAD_EDGE_ADDR + 1u, 0x33u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_read8(&m.bus, MB_KEYPAD_EDGE_ADDR + 1u, &value));
+    TEST_ASSERT_EQ(0x33u, value);
+
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus, MB_KEYPAD_ADDR, &value));
+    TEST_ASSERT_EQ(0xFF, value);
+    TEST_ASSERT_EQ(1u, m.input.polls);
+    TEST_ASSERT_EQ(MB_BUS_FAULT,
+                   mb_bus_write8(&m.bus, MB_KEYPAD_ADDR, 0x00u));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -286,6 +451,11 @@ static int run_tests(void)
     failures += test_button_names();
     failures += test_keypad_device();
     failures += test_scene_transition();
+    failures += test_poll_counter();
+    failures += test_apply_counters();
+    failures += test_latch_edge_detection();
+    failures += test_no_event_raises_nothing();
+    failures += test_keypad_register_device();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: input suite had %d failing case(s)\n",

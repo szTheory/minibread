@@ -312,6 +312,30 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "writes") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "reads") != NULL);
     TEST_ASSERT_TRUE(find_key_in(json, "\"eeprom\"", "readback") != NULL);
+    /*
+     * Schema 8: the input causality object. events, events_delivered, polls
+     * and edge are counts; the two first-frame fields are null before the
+     * first apply, so only their presence is asserted here.
+     */
+    {
+        static const char *const input_keys[] = {
+            "events", "events_delivered", "polls", "edge"
+        };
+        long long value = -1;
+        size_t k;
+
+        TEST_ASSERT_TRUE(find_key(json, "input") != NULL);
+        for (k = 0u; k < sizeof(input_keys) / sizeof(input_keys[0]); k++) {
+            TEST_ASSERT_EQ(0,
+                           json_int_in(json, "\"input\"", input_keys[k],
+                                       &value));
+            TEST_ASSERT_TRUE(value >= 0);
+        }
+        TEST_ASSERT_TRUE(find_key_in(json, "\"input\"",
+                                     "first_event_frame") != NULL);
+        TEST_ASSERT_TRUE(find_key_in(json, "\"input\"",
+                                     "first_applied_frame") != NULL);
+    }
     return 0;
 }
 

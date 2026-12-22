@@ -44,9 +44,31 @@ typedef struct {
 typedef struct {
     bool pressed[MB_BTN_COUNT];
     uint8_t latched;
+    /*
+     * Edge-detection state (plan 08-03). prev_latched is the active-low byte
+     * from the previous latch; edge selects, per key, the transition that
+     * raises the interrupt: a clear bit selects the falling (press) edge and a
+     * set bit selects the rising (release) edge. raised is the per-key mask
+     * raised since the machine last forwarded it (bit i = button i).
+     */
+    uint8_t prev_latched;
+    uint8_t edge;
+    uint8_t raised;
     mb_input_event events[MB_INPUT_MAX_EVENTS];
     size_t event_count;
     size_t next_event;
+    /*
+     * Causality counters for the Phase 9 predicate. polls counts keypad
+     * status reads, events_delivered counts applied scripted events, and the
+     * two frame fields separate the scripted event frame from the frame at
+     * which the machine first applied an event.
+     */
+    uint32_t polls;
+    uint32_t events_delivered;
+    uint32_t first_event_frame;
+    uint32_t first_applied_frame;
+    bool have_first_event;
+    bool have_first_applied;
 } mb_input;
 
 /* Zero the whole model and latch the all-released value (0xFF). */
@@ -76,6 +98,13 @@ void mb_input_latch(mb_input *in);
 
 /* The current active-low keypad byte (0xFF is all released). */
 uint8_t mb_input_read(const mb_input *in);
+
+/*
+ * Poll the keypad status register: increment polls and return the current
+ * active-low latch. mb_input_read stays the const, non-counting accessor for
+ * tests and callers that are not guest polls.
+ */
+uint8_t mb_input_poll(mb_input *in);
 
 /*
  * Map an exact uppercase button name (A, B, C, UP, DOWN, LEFT, RIGHT, POWER)
