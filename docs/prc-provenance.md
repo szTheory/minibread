@@ -31,6 +31,7 @@ violation of each family.
 | Sprite priority | painter order 23 down to 0, sprite 0 on top | all three sources | HIGH | probe S16 |
 | Frame buffer | 0x1000-0x12FF, index (y/8)*96 + x, bit y%8 | both documentation pages; Data Crystal | HIGH | existing direct-copy unit case |
 | Frame copy | eight pages of 96 columns, sequential | logicplace frame-copy description | HIGH | direct-copy unit case and probe S1 |
+| Direct LCD command/data port | 0x20FE command, 0x20FF data; page 0xB0-0xB7, column upper 0x10 and lower 0x00, 96 data bytes per page | stock BIOS write trace (local) | HIGH for the observed sequence | direct LCD unit case and the local boot trace |
 | Copy gate | a clear bit 3 disables rendering and copy; the logical frame persists | both documentation pages, one self-marked unconfirmed | MEDIUM | probe S0/S1 and the boot-shaped fixture |
 | Sprite clipping | per pixel at every screen edge | pokemon-mini.net; per-pixel emulator behavior | MEDIUM | probe S14/S15 |
 | Bus steal shares | 67.7 percent and 16.9 percent | pm-dev-docs timing table | LOW-MEDIUM | deferred to v0.3 |
@@ -66,6 +67,38 @@ decision and measured, never silently resolved.
    right-edge partial that the coarse rule would drop, and S14 proves raw X 0
    is fully off the left edge.
 
+## Direct LCD command path
+
+The stock BIOS drives the panel through a SED1565-style command/data port at
+0x20FE (command) and 0x20FF (data) before the PRC copy gate is ever enabled.
+A local trace of the stock BIOS write stream observed this command set in the
+pre-handoff window:
+
+| Command | Meaning | Data writes observed |
+|---|---|---|
+| 0xE3 | NOP | 0 |
+| 0xB0-0xB7 | set page 0-7 | 0 |
+| 0x10 | set column upper nibble 0 | 0 |
+| 0x00 | set column lower nibble 0 | 96 per page |
+| 0x81 0x1F | electronic volume | 0 |
+| 0xA4 | display all points normal | 0 |
+| 0xAD 0x02 | static indicator | 0 |
+| 0xEE | end read-modify-write | 0 |
+| 0x40 | display start line 0 | 0 |
+| 0xA2 | LCD bias 1/9 | 0 |
+| 0xA0 | ADC select normal | 0 |
+| 0xC0 | common scan normal | 0 |
+| 0xA6 | normal display | 0 |
+| 0x2F | power control all on | 0 |
+| 0xAF | display on (frame 13) | 0 |
+
+The observed data stream is 768 zero bytes, 96 per page, covering the 96x64
+panel from column 0. The boot art decoded at frame 14 lands in the PRC tile
+RAM, not in the direct data port, and the map is not populated; the valid-cart
+path clears RAM and hands off at frame 16. The direct path is implemented and
+proven by the authored unit case, but the real boot window is a zero clear and
+stays blank. The non-blank and distinct boot thresholds are not lowered.
+
 ## Timing boundary
 
 Frame-accurate rendering proves the stage order, the PRC_MODE gating, tile and
@@ -95,6 +128,7 @@ timing claim. Bus-steal and frame-divider fidelity are deferred to v0.3.
 | Boot-shaped non-blank frame and stable hash | the authored boot-shaped fixture and its unit case | tracked |
 | Per-scene hashes for every pinned behaviour | the authored bit-probe and its unit case | tracked |
 | Planted one-byte failing direction | the planted probe variant | tracked |
+| Direct LCD command set and counts | the direct LCD unit case and the local boot trace | tracked plus LOCAL |
 | Stock boot screen and retail title window | the local counts-only trace | LOCAL |
 
 The stock boot screen is sampled only by the local trace in the next plan. The

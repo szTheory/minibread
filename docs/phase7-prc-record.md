@@ -14,37 +14,47 @@ core_sha256=b65f13bce231f6a00cf00c1a00210217d77a06c79a13796e45e4153ca2fb02de
 
 ## Boot screen window
 
-The 12-frame stock-BIOS run stops before the BIOS clears the PRC at `$014A`
-and RAM at `$0161-$0169`. The handoff fields are derived from the separate
-120-frame title run, because a run that stops before the handoff reports zero
-cycles.
+The 14-frame stock-BIOS run covers the direct-LCD clear, the display
+initialization, display-on at frame 13 and the frame-14 art decode. It stops
+before the BIOS clears the PRC at `$014A` and RAM at `$0161-$0169` (frame 15)
+and before the handoff (frame 16). The handoff fields are derived from the
+separate 120-frame title run, because a run that stops before the handoff
+reports zero cycles.
 
 | Field | Value |
 |---|---|
 | Evidence class | LOCAL |
-| Frames sampled | 12 |
+| Frames sampled | 14 |
 | Handoff reached (derived from the title run) | 1 |
 | Handoff cycles (derived from the title run) | 427136 |
-| Handoff reached in the 12-frame run | 0 |
+| Handoff reached in the 14-frame run | 0 |
 | Fault phase | bios |
 | Distinct pre-handoff hashes | 1 |
 | Non-blank boot frames | 0 |
 | Hashes differing from the blank control | 0 |
-| PRC_MODE writes | 4 |
+| PRC_MODE writes | 5 |
 | PRC_MODE last | 0x02 (2) |
 | PRC_RATE last | 0x09 (9) |
 | PRC map base last | 0x1830 (6192) |
 | PRC sprite base last | 0 |
 | OAM flag bytes with bit 6 set | 0 |
 | OAM flag histogram, buckets 0-15 | 24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
-| Boot gate | fail: distinct 1, lit 0, mode 0x02 |
+| Direct LCD command writes | 39 |
+| Direct LCD data writes | 768 |
+| Direct LCD unknown commands | 0 |
+| Direct LCD display on | 1 |
+| Boot gate | fail: distinct 1, lit 0, direct LCD display on 1, PRC mode 0x02 |
 
-The boot gate is recorded as a partial oracle. The owner stock BIOS enables
-the map stage but never the copy stage before the handoff, and the frame
-buffer stays zero; the boot art is drawn through the direct LCD command path
-at `$20FE`/`$20FF`, which is out of scope for Phase 7. The tracked boot-shaped
-fixture proves the PRC map and copy mechanism in CI; it is not a
-firmware-derived golden. The retail title remains the acceptance signal.
+The direct LCD command/data path is implemented and the real boot window now
+exercises it: 39 command writes, a 768-byte data stream (96 bytes for each of
+eight pages), and display-on at frame 13. The observed data stream is a zero
+clear. The boot art decoded at frame 14 lands in PRC tile RAM, not in the
+direct data port, and the map is not populated; the valid-cart path clears RAM
+and hands off at frame 16. The panel therefore stays blank in the real boot
+window. The non-blank and distinct thresholds are not lowered. The authored
+direct-LCD unit case proves the page/column mapping, the display gate, and two
+distinct non-blank pre-handoff frames; it is not a firmware-derived golden.
+The retail title remains the acceptance signal.
 
 ## Title window
 
