@@ -19,6 +19,11 @@
 #include "test.h"
 
 #define MB_TEST_CART_SIZE 512u
+#define MB_INPUT_FIXTURE_CART_SIZE 1024u
+
+/* The byte-for-byte C mirror of fixtures/diag_input_irq.min. */
+extern const size_t mb_fixture_diag_input_irq_size;
+extern uint8_t mb_fixture_diag_input_irq[];
 
 /* Latch one or more pressed buttons and return the active-low byte. */
 static uint8_t latch_of(const mb_button *buttons, size_t count)
@@ -441,6 +446,82 @@ static int test_keypad_register_device(void)
     return 0;
 }
 
+static uint8_t fixture_bios[MB_BIOS_SIZE];
+static uint8_t fixture_cart[MB_INPUT_FIXTURE_CART_SIZE];
+
+static void run_fixture_cycles(mb_machine *m, uint64_t target)
+{
+    m->budget = target;
+    (void)mb_machine_run(m);
+}
+
+/*
+ * The authored diag_input_irq probe enables every keypad factor, selects the
+ * edge polarity from a RAM mode byte and records the $2029 factor byte it
+ * observes. The test drives the buttons: a press under falling-edge selection
+ * raises the press vector, a release under rising-edge selection raises the
+ * release vector, and the power key raises $2A.
+ */
+static int test_authored_input_irq_probe(void)
+{
+    mb_machine m;
+    uint8_t observed = 0u;
+
+    TEST_ASSERT_EQ(MB_INPUT_FIXTURE_CART_SIZE,
+                   mb_fixture_diag_input_irq_size);
+    memset(fixture_bios, 0, sizeof(fixture_bios));
+    fixture_bios[0] = 0x02u;
+    fixture_bios[1] = 0x21u;
+    memcpy(fixture_cart, mb_fixture_diag_input_irq,
+           MB_INPUT_FIXTURE_CART_SIZE);
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, fixture_bios, MB_BIOS_SIZE,
+                                           fixture_cart,
+                                           MB_INPUT_FIXTURE_CART_SIZE));
+    mb_machine_reset(&m);
+
+    /* Let the probe enable $2025 and enter its recording loop. */
+    run_fixture_cycles(&m, 100u);
+
+    /* Falling edge (mode 0): pressing A raises vector $38. */
+    mb_machine_set_buttons(&m, (uint8_t)(1u << MB_BTN_A));
+    run_fixture_cycles(&m, 200u);
+    TEST_ASSERT_TRUE(mb_irq_pending(&m.irq, (uint8_t)MB_KEYPAD_VECTOR_A));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus, 0x1500u, &observed));
+    TEST_ASSERT_TRUE((observed & 0x01u) != 0u);
+
+    /* Clear the factor: a release under falling-edge selection raises none. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_IRQ_ACTIVE_ADDR + 2u, 0xFFu));
+    mb_machine_set_buttons(&m, 0u);
+    run_fixture_cycles(&m, 300u);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&m.irq, (uint8_t)MB_KEYPAD_VECTOR_A));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus, 0x1500u, &observed));
+    TEST_ASSERT_EQ(0u, observed & 0x01u);
+
+    /* The power key is bit 7 and raises $2A. */
+    mb_machine_set_buttons(&m, (uint8_t)(1u << MB_BTN_POWER));
+    run_fixture_cycles(&m, 400u);
+    TEST_ASSERT_TRUE(mb_irq_pending(&m.irq,
+                                    (uint8_t)MB_KEYPAD_VECTOR_POWER));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus, 0x1500u, &observed));
+    TEST_ASSERT_TRUE((observed & 0x80u) != 0u);
+
+    /* Rising edge (mode 0xFF): the release raises and the press raises none. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_IRQ_ACTIVE_ADDR + 2u, 0xFFu));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&m.bus, 0x1501u, 0xFFu));
+    run_fixture_cycles(&m, 500u);
+    mb_machine_set_buttons(&m, (uint8_t)(1u << MB_BTN_A));
+    run_fixture_cycles(&m, 600u);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&m.irq, (uint8_t)MB_KEYPAD_VECTOR_A));
+    mb_machine_set_buttons(&m, 0u);
+    run_fixture_cycles(&m, 700u);
+    TEST_ASSERT_TRUE(mb_irq_pending(&m.irq, (uint8_t)MB_KEYPAD_VECTOR_A));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus, 0x1500u, &observed));
+    TEST_ASSERT_TRUE((observed & 0x01u) != 0u);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -456,6 +537,7 @@ static int run_tests(void)
     failures += test_latch_edge_detection();
     failures += test_no_event_raises_nothing();
     failures += test_keypad_register_device();
+    failures += test_authored_input_irq_probe();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: input suite had %d failing case(s)\n",
@@ -463,8 +545,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: keypad polarity, event order, script bounds and the "
-           "frame-5/6/7 scene transition\n");
+    printf("PASS: keypad polarity, event order, script bounds, the "
+           "frame-5/6/7 scene transition and the authored keypad IRQ probe\n");
     return 0;
 }
 

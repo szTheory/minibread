@@ -343,6 +343,9 @@ $(BUILD)/diag_audio_t3_bytes.o: fixtures/diag_audio_t3_bytes.c | $(BUILD)
 $(BUILD)/diag_ptm_bytes.o: fixtures/diag_ptm_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/diag_ptm_bytes.c -o $@
 
+$(BUILD)/diag_input_irq_bytes.o: fixtures/diag_input_irq_bytes.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/diag_input_irq_bytes.c -o $@
+
 $(BUILD)/test_tracer.o: tests/test_tracer.c include/minibread/machine.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_tracer.c -o $@
 
@@ -496,7 +499,8 @@ $(BUILD)/test_prc_boot: $(CORE_OBJS) $(BUILD)/test_prc_boot.o
 $(BUILD)/test_lcd: $(CORE_OBJS) $(BUILD)/test_lcd.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
+$(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/diag_input_irq_bytes.o \
+                     $(BUILD)/test_input.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_audio: $(CORE_OBJS) $(BUILD)/test_audio.o
