@@ -291,25 +291,41 @@ static mb_stop_reason service_boundary(mb_machine *m, uint32_t *cost_out,
 }
 
 /*
- * Keypad register device. MB_KEYPAD_ADDR is read-only and active-low: the
- * read returns the value latched for the current frame. A write is rejected
- * with a bus fault rather than silently changing the latch.
+ * Keypad register device over $2050-$2052.
+ *
+ * $2052 is the read-only active-low status byte: a read counts a guest poll
+ * and returns the value latched for the current frame. $2050 is the writable
+ * per-key IRQ edge byte. $2051 is not modelled and falls through to the plain
+ * register array (MB_DEV_PASS). A write to $2052 is rejected with a bus fault
+ * rather than silently changing the latch.
  */
 static mb_dev_result keypad_read(void *ctx, uint32_t addr, uint8_t *out)
 {
-    const mb_machine *m = ctx;
+    mb_machine *m = ctx;
 
-    (void)addr;
-    *out = mb_input_read(&m->input);
-    return MB_DEV_HANDLED;
+    if (addr == MB_KEYPAD_EDGE_ADDR) {
+        *out = m->input.edge;
+        return MB_DEV_HANDLED;
+    }
+    if (addr == MB_KEYPAD_ADDR) {
+        *out = mb_input_poll(&m->input);
+        return MB_DEV_HANDLED;
+    }
+    return MB_DEV_PASS;
 }
 
 static mb_dev_result keypad_write(void *ctx, uint32_t addr, uint8_t value)
 {
-    (void)ctx;
-    (void)addr;
-    (void)value;
-    return MB_DEV_FAULT;
+    mb_machine *m = ctx;
+
+    if (addr == MB_KEYPAD_EDGE_ADDR) {
+        m->input.edge = value;
+        return MB_DEV_HANDLED;
+    }
+    if (addr == MB_KEYPAD_ADDR) {
+        return MB_DEV_FAULT;
+    }
+    return MB_DEV_PASS;
 }
 
 /*
@@ -490,12 +506,13 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     }
 
     /*
-     * Register the read-only keypad once per instance, after the region
-     * mappings. Like the RTC device it is never registered from reset, which
+     * Register the keypad once per instance over $2050-$2052, after the
+     * region mappings. It is one device, so the eight-device bound is
+     * unchanged. Like the RTC device it is never registered from reset, which
      * runs repeatedly and would append a duplicate device.
      */
-    keypad.base = MB_KEYPAD_ADDR;
-    keypad.size = 1u;
+    keypad.base = MB_KEYPAD_EDGE_ADDR;
+    keypad.size = 3u;
     keypad.read = keypad_read;
     keypad.write = keypad_write;
     keypad.ctx = m;

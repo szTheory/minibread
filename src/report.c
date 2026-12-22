@@ -379,6 +379,29 @@ void mb_report_human(const mb_machine *m, FILE *out)
                 (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads);
     }
 
+    /*
+     * Input causality counters: the loaded script, the applied events, the
+     * guest polls and the two first frames. The frame fields print null
+     * before the first apply.
+     */
+    fprintf(out,
+            "input: events=%u events_delivered=%u polls=%u edge=0x%02X "
+            "first_event_frame=",
+            (unsigned)m->input.event_count,
+            (unsigned)m->input.events_delivered,
+            (unsigned)m->input.polls, (unsigned)m->input.edge);
+    if (m->input.have_first_event) {
+        fprintf(out, "%u", (unsigned)m->input.first_event_frame);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, " first_applied_frame=");
+    if (m->input.have_first_applied) {
+        fprintf(out, "%u\n", (unsigned)m->input.first_applied_frame);
+    } else {
+        fprintf(out, "null\n");
+    }
+
     if (m->bus.marker_written) {
         fprintf(out, "marker: 0x%04X = 0x%02X\n",
                 (unsigned)m->bus.marker_addr, (unsigned)m->bus.marker_value);
@@ -593,6 +616,29 @@ void mb_report_json(const mb_machine *m, FILE *out)
             (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads);
     if (m->eeprom.has_last_read) {
         fprintf(out, "%u", (unsigned)m->eeprom.last_read);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, "},\n");
+    /*
+     * Fixed input object: the loaded event count, the delivered count, the
+     * poll count, the fixed edge byte and the two causality frames. The frame
+     * fields are null before the first apply.
+     */
+    fprintf(out,
+            "  \"input\": {\"events\": %u, \"events_delivered\": %u, "
+            "\"polls\": %u, \"edge\": %u, \"first_event_frame\": ",
+            (unsigned)m->input.event_count,
+            (unsigned)m->input.events_delivered,
+            (unsigned)m->input.polls, (unsigned)m->input.edge);
+    if (m->input.have_first_event) {
+        fprintf(out, "%u", (unsigned)m->input.first_event_frame);
+    } else {
+        fprintf(out, "null");
+    }
+    fprintf(out, ", \"first_applied_frame\": ");
+    if (m->input.have_first_applied) {
+        fprintf(out, "%u", (unsigned)m->input.first_applied_frame);
     } else {
         fprintf(out, "null");
     }

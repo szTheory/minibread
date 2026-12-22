@@ -94,6 +94,13 @@
  * audible. The counts are evidence for the Phase 9 predicate; this schema does
  * not classify a rung. The only later breaking change (the rtc scalar becoming
  * an object) lands in plan 08-05, which keeps schema 8.
+ *
+ * Schema 8 also adds the top-level "input" object: "events" (the loaded
+ * scripted event count), "events_delivered" (the applied count), "polls" (guest
+ * keypad status reads), "edge" (the fixed $2050 edge byte) and the two
+ * causality frames "first_event_frame" and "first_applied_frame", each null
+ * before the first apply. The object carries counts only, never a button
+ * source or a private path.
  */
 #define MB_JSON_SCHEMA_VERSION 8
 
