@@ -638,6 +638,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->boot_mode = MB_BOOT_AUTHORED;
+    m->evidence = MB_EVIDENCE_SYN;
     m->cart_layout = layout;
     return true;
 }

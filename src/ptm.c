@@ -147,7 +147,8 @@ static void advance_channel(mb_ptm_unit *u, uint64_t *phase, uint8_t *cnt,
                             uint8_t pre, uint8_t pvt, bool running,
                             uint32_t rate, uint32_t cycles,
                             uint16_t under_bit, uint16_t compare,
-                            uint16_t *raised)
+                            uint16_t *raised, uint32_t *underflow_total,
+                            uint32_t *compare_total)
 {
     uint16_t preset = pre;
     uint16_t pivot = pvt;
@@ -165,6 +166,7 @@ static void advance_channel(mb_ptm_unit *u, uint64_t *phase, uint8_t *cnt,
             if (raised != NULL) {
                 *raised |= compare;
             }
+            (*compare_total)++;
         }
         if (counter == 0u) {
             counter = preset;
@@ -172,6 +174,7 @@ static void advance_channel(mb_ptm_unit *u, uint64_t *phase, uint8_t *cnt,
             if (raised != NULL) {
                 *raised |= under_bit;
             }
+            (*underflow_total)++;
         } else {
             counter--;
         }
@@ -220,6 +223,7 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
                 if (raised != NULL) {
                     *raised |= hi_compare_bit[index];
                 }
+                p->compare_raises++;
             }
             if (counter == 0u) {
                 counter = preset;
@@ -227,6 +231,7 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
                 if (raised != NULL) {
                     *raised |= hi_underflow_bit[index];
                 }
+                p->underflow_raises++;
             } else {
                 counter--;
             }
@@ -238,10 +243,12 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
     /* 8-bit mode: the low and high halves are independent channels. */
     advance_channel(u, &u->phase_l, &u->cnt_l, u->pre_l, u->pvt_l,
                     u->running_l, rate, cycles, underflow_bit[index],
-                    compare_bit[index], raised);
+                    compare_bit[index], raised, &p->underflow_raises,
+                    &p->compare_raises);
     advance_channel(u, &u->phase_h, &u->cnt_h, u->pre_h, u->pvt_h,
                     u->running_h, rate, cycles, hi_underflow_bit[index],
-                    hi_compare_bit[index], raised);
+                    hi_compare_bit[index], raised, &p->underflow_raises,
+                    &p->compare_raises);
 }
 
 void mb_ptm_advance(mb_ptm *p, uint32_t cycles, bool paused, uint16_t *raised)
@@ -363,6 +370,7 @@ mb_dev_result mb_ptm_write(void *ctx, uint32_t addr, uint8_t value)
         return MB_DEV_PASS;
     }
     u = &p->unit[index];
+    p->writes[index]++;
 
     if (offset == 0xFFu) {
         if (addr == scale_addr[index]) {

@@ -24,6 +24,22 @@
 #define MB_FRAME_HASH_CAP 128u
 
 /*
+ * Evidence class (D-14): a closed set naming what produced a report. Authored
+ * fixtures are SYN; a reference-emulator comparison is REF; actual hardware is
+ * HW; an installed frontend is FRONTEND; the owner's local stock-BIOS plus
+ * retail-cartridge trace is LOCAL. The runner sets it explicitly with
+ * --evidence and never infers it from a path or a hash. It is a tag only:
+ * Phase 9 classifies the rungs and this schema does not.
+ */
+typedef enum {
+    MB_EVIDENCE_SYN = 0,
+    MB_EVIDENCE_REF,
+    MB_EVIDENCE_HW,
+    MB_EVIDENCE_FRONTEND,
+    MB_EVIDENCE_LOCAL
+} mb_evidence_class;
+
+/*
  * The stock-BIOS handoff snapshot (D-09). The machine latches it exactly once
  * when the guest reaches MB_CART_VECTOR_ADDR from a non-fast boot after at
  * least one retired instruction. Every field is the guest state at the
@@ -102,6 +118,8 @@ typedef struct {
     bool have_eeprom_hashes;
     /* Explicit boot mode (D-08); always reported and never inferred. */
     mb_boot_mode boot_mode;
+    /* Explicit evidence class; defaults to SYN and is set only by the runner. */
+    mb_evidence_class evidence;
     /*
      * Stored stock-BIOS identity detail. Every report boolean is read from
      * this struct; fast boot leaves it checked=false/result=unknown, so a

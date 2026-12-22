@@ -116,8 +116,24 @@
  * payload, never the 14-byte MBSV container. A malformed --save is refused
  * with a fixed document carrying "status": "refused", the closed save reason
  * and the schema version; it never carries the path or filename.
+ *
+ * Schema 8 also adds the top-level evidence tags: "evidence" (one of the
+ * closed names SYN, REF, HW, FRONTEND, LOCAL), "cart_mode" ("retail" only for
+ * a full retail image on a non-fast boot, otherwise "preview") and
+ * "predicate_profile" (the fixed Phase 8 profile name "phase8-v1"). A fast or
+ * preview run therefore can never carry a stock/retail tag, and a run never
+ * infers its evidence class from a path or hash. The tags are reported, never
+ * used to change pass/fail.
+ *
+ * Schema 8 also adds the top-level "ptm" object: per-unit register write
+ * counts ("unit_writes", three entries) and the total underflow and compare
+ * raise events ("underflow_raises", "compare_raises"). It is counts only; no
+ * PTM register value is emitted, so it cannot carry private content.
  */
 #define MB_JSON_SCHEMA_VERSION 8
+
+/* The fixed Phase 8 predicate profile name; Phase 9 reads it, never tunes it. */
+#define MB_PREDICATE_PROFILE "phase8-v1"
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1
@@ -129,6 +145,12 @@ const char *mb_report_reason_name(mb_stop_reason reason);
 
 /* Fixed string for a fault kind; never NULL. A closed set. */
 const char *mb_fault_kind_name(mb_fault_kind kind);
+
+/*
+ * Fixed string for an evidence class; never NULL. The set is closed: SYN, REF,
+ * HW, FRONTEND and LOCAL. An out-of-range value reports "unknown".
+ */
+const char *mb_evidence_class_name(mb_evidence_class evidence);
 
 /*
  * The single authority for pass/check-failure/fault classification. A

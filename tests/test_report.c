@@ -258,6 +258,50 @@ static int assert_common(const char *json, const char *expect_status)
     TEST_ASSERT_TRUE(strcmp(boot_mode, "authored") == 0 ||
                      strcmp(boot_mode, "stock") == 0 ||
                      strcmp(boot_mode, "fast") == 0);
+    /*
+     * Schema 8 tags: evidence is the closed class, cart_mode is retail or
+     * preview, and predicate_profile is the fixed Phase 8 name. A fast or
+     * preview run can never carry "retail".
+     */
+    {
+        char evidence[16];
+        char cart_mode[16];
+        char profile[16];
+
+        TEST_ASSERT_EQ(0, json_string(json, "evidence", evidence,
+                                      sizeof(evidence)));
+        TEST_ASSERT_TRUE(strcmp(evidence, "SYN") == 0 ||
+                         strcmp(evidence, "REF") == 0 ||
+                         strcmp(evidence, "HW") == 0 ||
+                         strcmp(evidence, "FRONTEND") == 0 ||
+                         strcmp(evidence, "LOCAL") == 0);
+        TEST_ASSERT_EQ(0, json_string(json, "cart_mode", cart_mode,
+                                      sizeof(cart_mode)));
+        TEST_ASSERT_TRUE(strcmp(cart_mode, "retail") == 0 ||
+                         strcmp(cart_mode, "preview") == 0);
+        TEST_ASSERT_EQ(0, json_string(json, "predicate_profile", profile,
+                                      sizeof(profile)));
+        TEST_ASSERT_TRUE(strcmp(profile, "phase8-v1") == 0);
+        if (strcmp(boot_mode, "fast") == 0) {
+            TEST_ASSERT_TRUE(strcmp(cart_mode, "retail") != 0);
+        }
+    }
+    /*
+     * Schema 8: the ptm object carries per-unit write counts and the total
+     * underflow/compare raise counts. It is counts only.
+     */
+    {
+        long long value = -1;
+
+        TEST_ASSERT_TRUE(find_key(json, "ptm") != NULL);
+        TEST_ASSERT_TRUE(find_key_in(json, "\"ptm\"", "unit_writes") != NULL);
+        TEST_ASSERT_EQ(0, json_int_in(json, "\"ptm\"", "underflow_raises",
+                                      &value));
+        TEST_ASSERT_TRUE(value >= 0);
+        TEST_ASSERT_EQ(0, json_int_in(json, "\"ptm\"", "compare_raises",
+                                      &value));
+        TEST_ASSERT_TRUE(value >= 0);
+    }
     /* Schema 3: every document carries the stored BIOS identity detail. */
     TEST_ASSERT_TRUE(find_key(json, "bios_identity") != NULL);
     TEST_ASSERT_TRUE(find_key(json, "checked") != NULL);
@@ -1320,6 +1364,159 @@ static int constructed_handoff_state(void)
     return 0;
 }
 
+/*
+ * Schema 8 evidence tags. A full retail layout on a stock boot reports
+ * "retail"; the labelled fast diagnostic on the same layout reports
+ * "preview", so a fast run can never claim a retail tag. The evidence name
+ * function is a closed set.
+ */
+static int constructed_evidence_tags(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    char name[16];
+
+    TEST_ASSERT_TRUE(strcmp(mb_evidence_class_name(MB_EVIDENCE_SYN), "SYN") ==
+                     0);
+    TEST_ASSERT_TRUE(strcmp(mb_evidence_class_name(MB_EVIDENCE_REF), "REF") ==
+                     0);
+    TEST_ASSERT_TRUE(strcmp(mb_evidence_class_name(MB_EVIDENCE_HW), "HW") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_evidence_class_name(MB_EVIDENCE_FRONTEND),
+                            "FRONTEND") == 0);
+    TEST_ASSERT_TRUE(strcmp(mb_evidence_class_name(MB_EVIDENCE_LOCAL),
+                            "LOCAL") == 0);
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.evidence = MB_EVIDENCE_LOCAL;
+    m.boot_mode = MB_BOOT_STOCK;
+    m.cart_layout = MB_CART_LAYOUT_FULL;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read local evidence document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_string(json, "evidence", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "LOCAL") == 0);
+    TEST_ASSERT_EQ(0, json_string(json, "cart_mode", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "retail") == 0);
+
+    /* The fast diagnostic cannot claim retail even on a full layout. */
+    m.boot_mode = MB_BOOT_FAST;
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read fast evidence document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_string(json, "cart_mode", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "preview") == 0);
+
+    /* A trimmed preview image is always preview. */
+    m.boot_mode = MB_BOOT_STOCK;
+    m.cart_layout = MB_CART_LAYOUT_TRIMMED;
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read preview evidence document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_EQ(0, json_string(json, "cart_mode", name, sizeof(name)));
+    TEST_ASSERT_TRUE(strcmp(name, "preview") == 0);
+    return 0;
+}
+
+/*
+ * The ptm object reports the exact per-unit write counts and the total
+ * underflow/compare raise counts in both the JSON and the human report.
+ */
+static int constructed_ptm_object(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    long long value = -1;
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.ptm.writes[0] = 3u;
+    m.ptm.writes[1] = 0u;
+    m.ptm.writes[2] = 7u;
+    m.ptm.underflow_raises = 5u;
+    m.ptm.compare_raises = 2u;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed ptm document\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json, "\"unit_writes\": [3, 0, 7]") != NULL);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"ptm\"", "underflow_raises",
+                                  &value));
+    TEST_ASSERT_EQ(5LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"ptm\"", "compare_raises", &value));
+    TEST_ASSERT_EQ(2LL, value);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_human(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed ptm text\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json,
+                            "ptm: unit_writes=3,0,7 underflow_raises=5 "
+                            "compare_raises=2") != NULL);
+    return 0;
+}
+
+/*
+ * A fixed schema 7 document still parses: the schema-8 fields are additive,
+ * and the retired scalar "rtc" value and the schema 7 audio object keep their
+ * shape. This proves the parser is not gated on the new schema.
+ */
+static int constructed_schema7_sample(void)
+{
+    static const char sample[] =
+        "{\n"
+        "  \"schema\": 7,\n"
+        "  \"status\": \"pass\",\n"
+        "  \"reason\": \"frames_elapsed\",\n"
+        "  \"rtc\": 1,\n"
+        "  \"audio\": {\"samples\": 1837, \"rate\": 22050, \"peak\": 0, "
+        "\"clipped\": false},\n"
+        "  \"eeprom\": {\"writes\": 0, \"reads\": 0, \"readback\": null}\n"
+        "}\n";
+    long long value = -1;
+
+    TEST_ASSERT_EQ(0, json_int(sample, "schema", &value));
+    TEST_ASSERT_EQ(7, value);
+    TEST_ASSERT_EQ(0, json_int(sample, "rtc", &value));
+    TEST_ASSERT_EQ(1, value);
+    TEST_ASSERT_EQ(0, json_int(sample, "samples", &value));
+    TEST_ASSERT_EQ(1837, value);
+    TEST_ASSERT_TRUE(strstr(sample, "\"rtc\": 1") != NULL);
+    return 0;
+}
+
 static void usage(const char *program)
 {
     fprintf(stderr,
@@ -1373,6 +1570,9 @@ int main(int argc, char **argv)
         failures += constructed_fault_kinds();
         failures += constructed_fault_phase();
         failures += constructed_handoff_state();
+        failures += constructed_evidence_tags();
+        failures += constructed_ptm_object();
+        failures += constructed_schema7_sample();
         if (failures != 0) {
             fprintf(stderr, "FAIL: constructed report validation\n");
             return 1;

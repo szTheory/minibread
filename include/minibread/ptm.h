@@ -63,6 +63,14 @@ typedef struct {
     mb_ptm_unit unit[MB_PTM_UNIT_COUNT];
     /* The mapped register array; write-through keeps one register authority. */
     uint8_t *regs;
+    /*
+     * Schema 8 evidence counters: per-unit register writes and the total
+     * underflow/compare raise events. Counts only; no register values that
+     * could carry private content.
+     */
+    uint32_t writes[MB_PTM_UNIT_COUNT];
+    uint32_t underflow_raises;
+    uint32_t compare_raises;
 } mb_ptm;
 
 /*

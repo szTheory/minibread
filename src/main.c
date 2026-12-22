@@ -40,7 +40,8 @@ static uint8_t cart_image[MB_CART_MAX_SIZE];
 static void usage(FILE *out, const char *program)
 {
     fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
-                 "[--boot MODE] [--cycles N] [--frames N] [--stop-at handoff] "
+                 "[--boot MODE] [--evidence CLASS] [--cycles N] [--frames N] "
+                 "[--stop-at handoff] "
                  "[--input PATH] [--frame-out PATH] [--frame-hashes PATH] "
                  "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
                  "[--version] [--help]\n",
@@ -49,6 +50,7 @@ static void usage(FILE *out, const char *program)
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
     fprintf(out, "  --cart-layout MODE  auto (default), full or trimmed\n");
     fprintf(out, "  --boot MODE     authored (default), stock or fast\n");
+    fprintf(out, "  --evidence CLASS  SYN (default), REF, HW, FRONTEND or LOCAL\n");
     fprintf(out, "  --cycles N      cycle budget (default %u, or derived "
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
@@ -538,6 +540,7 @@ int main(int argc, char **argv)
     bool json_output = false;
     mb_bios_identity_detail bios_identity;
     mb_boot_mode boot_mode = MB_BOOT_AUTHORED;
+    mb_evidence_class evidence_class = MB_EVIDENCE_SYN;
     mb_cart_layout cart_layout_request = MB_CART_LAYOUT_AUTO;
     mb_cart_layout cart_layout = MB_CART_LAYOUT_UNKNOWN;
     uint8_t bios[MB_BIOS_SIZE];
@@ -588,8 +591,29 @@ int main(int argc, char **argv)
                 fprintf(stderr, "error: invalid --boot value %s\n", text);
                 return MB_EXIT_USAGE;
             }
-        } else if (strcmp(arg, "--cart-layout") == 0) {
+        } else if (strcmp(arg, "--evidence") == 0) {
             const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --evidence requires a class\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "SYN") == 0) {
+                evidence_class = MB_EVIDENCE_SYN;
+            } else if (strcmp(text, "REF") == 0) {
+                evidence_class = MB_EVIDENCE_REF;
+            } else if (strcmp(text, "HW") == 0) {
+                evidence_class = MB_EVIDENCE_HW;
+            } else if (strcmp(text, "FRONTEND") == 0) {
+                evidence_class = MB_EVIDENCE_FRONTEND;
+            } else if (strcmp(text, "LOCAL") == 0) {
+                evidence_class = MB_EVIDENCE_LOCAL;
+            } else {
+                fprintf(stderr, "error: invalid --evidence value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
+        } else if (strcmp(arg, "--cart-layout") == 0) {            const char *text;
 
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --cart-layout requires a mode\n");
@@ -910,6 +934,7 @@ int main(int argc, char **argv)
         return MB_EXIT_USAGE;
     }
     mb_machine_set_boot_mode(&machine, boot_mode);
+    machine.evidence = evidence_class;
     if (boot_mode == MB_BOOT_STOCK) {
         mb_machine_set_bios_identity(&machine, &bios_identity);
     }

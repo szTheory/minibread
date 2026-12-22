@@ -56,6 +56,37 @@ const char *mb_fault_kind_name(mb_fault_kind kind)
     return "unknown";
 }
 
+const char *mb_evidence_class_name(mb_evidence_class evidence)
+{
+    switch (evidence) {
+    case MB_EVIDENCE_SYN:
+        return "SYN";
+    case MB_EVIDENCE_REF:
+        return "REF";
+    case MB_EVIDENCE_HW:
+        return "HW";
+    case MB_EVIDENCE_FRONTEND:
+        return "FRONTEND";
+    case MB_EVIDENCE_LOCAL:
+        return "LOCAL";
+    }
+    return "unknown";
+}
+
+/*
+ * Cart mode is derived from the resolved layout and the boot mode. Only a
+ * full retail image on a non-fast boot is "retail"; a trimmed/preview image
+ * and the labelled fast diagnostic are always "preview", so a fast or preview
+ * run can never carry a stock/retail tag.
+ */
+static const char *cart_mode_name(const mb_machine *m)
+{
+    if (m->cart_layout == MB_CART_LAYOUT_FULL && m->boot_mode != MB_BOOT_FAST) {
+        return "retail";
+    }
+    return "preview";
+}
+
 /*
  * One fault_phase mapping for every stop kind. The latch and the current stop
  * are read together: the handoff stop itself is "none" even though the latch
@@ -270,6 +301,9 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "reason: %s\n", mb_report_reason_name(f->reason));
     fprintf(out, "cart_layout: %s\n", mb_cart_layout_name(m->cart_layout));
     fprintf(out, "boot_mode: %s\n", mb_boot_mode_name(m->boot_mode));
+    fprintf(out, "evidence: %s\n", mb_evidence_class_name(m->evidence));
+    fprintf(out, "cart_mode: %s\n", cart_mode_name(m));
+    fprintf(out, "predicate_profile: %s\n", MB_PREDICATE_PROFILE);
     fprintf(out, "fault_phase: %s\n", fault_phase_name(m));
     fprintf(out,
             "handoff: reached=%s cycles=%" PRIu64 " instr_pc=0x%04X "
@@ -457,6 +491,13 @@ void mb_report_human(const mb_machine *m, FILE *out)
         fprintf(out, "null\n");
     }
 
+    fprintf(out,
+            "ptm: unit_writes=%u,%u,%u underflow_raises=%u compare_raises=%u\n",
+            (unsigned)m->ptm.writes[0], (unsigned)m->ptm.writes[1],
+            (unsigned)m->ptm.writes[2],
+            (unsigned)m->ptm.underflow_raises,
+            (unsigned)m->ptm.compare_raises);
+
     if (m->bus.marker_written) {
         fprintf(out, "marker: 0x%04X = 0x%02X\n",
                 (unsigned)m->bus.marker_addr, (unsigned)m->bus.marker_value);
@@ -524,6 +565,10 @@ void mb_report_json(const mb_machine *m, FILE *out)
             mb_cart_layout_name(m->cart_layout));
     fprintf(out, "  \"boot_mode\": \"%s\",\n",
             mb_boot_mode_name(m->boot_mode));
+    fprintf(out, "  \"evidence\": \"%s\",\n",
+            mb_evidence_class_name(m->evidence));
+    fprintf(out, "  \"cart_mode\": \"%s\",\n", cart_mode_name(m));
+    fprintf(out, "  \"predicate_profile\": \"%s\",\n", MB_PREDICATE_PROFILE);
     fprintf(out, "  \"fault_phase\": \"%s\",\n", fault_phase_name(m));
     fprintf(out,
             "  \"bios_identity\": {\"checked\": %s, \"result\": \"%s\", "
@@ -752,6 +797,17 @@ void mb_report_json(const mb_machine *m, FILE *out)
         fprintf(out, "null");
     }
     fprintf(out, "},\n");
+    /*
+     * Fixed ptm object: per-unit register write counts and the total
+     * underflow/compare raise events. Counts only, never a register value.
+     */
+    fprintf(out,
+            "  \"ptm\": {\"unit_writes\": [%u, %u, %u], "
+            "\"underflow_raises\": %u, \"compare_raises\": %u},\n",
+            (unsigned)m->ptm.writes[0], (unsigned)m->ptm.writes[1],
+            (unsigned)m->ptm.writes[2],
+            (unsigned)m->ptm.underflow_raises,
+            (unsigned)m->ptm.compare_raises);
 
     if (m->bus.marker_written) {
         fprintf(out,
