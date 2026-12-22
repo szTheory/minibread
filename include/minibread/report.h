@@ -78,8 +78,14 @@
  * values for the direct command/data port at $20FE/$20FF (command_writes,
  * data_writes, unknown_commands, out_of_range_writes, reads, display_on,
  * page_last, column_last). It carries no path, filename, hash or title.
+ *
+ * Schema 7 adds two counts to the "prc" object: "map_nonzero" (nonzero entries
+ * in the selected tilemap, so a blank boot window can be told from an empty
+ * map) and "copy_enabled_writes" (writes to PRC_MODE with the copy/LCD bit set,
+ * which measures a gate the BIOS opens and clears inside one frame). Both are
+ * counts only.
  */
-#define MB_JSON_SCHEMA_VERSION 6
+#define MB_JSON_SCHEMA_VERSION 7
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1
@@ -117,9 +123,9 @@ void mb_report_json(const mb_machine *m, FILE *out);
 
 /*
  * Fixed-schema refusal document for an image refused before any guest cycle.
- * It carries schema 4, "status": "refused", the fixed reason string, the
- * requested layout name and the actual requested boot mode. It emits no path,
- * filename or hash.
+ * It carries the current MB_JSON_SCHEMA_VERSION, "status": "refused", the fixed
+ * reason string, the requested layout name and the actual requested boot mode.
+ * It emits no path, filename or hash.
  */
 void mb_report_refusal_json(mb_cart_load_result result,
                             mb_cart_layout requested, mb_boot_mode boot_mode,

@@ -208,7 +208,8 @@ static int assert_common(const char *json, const char *expect_status)
             "mode_writes", "mode_last", "rate_writes", "rate_last",
             "scroll_x_writes", "scroll_y_writes", "scroll_x_last",
             "scroll_y_last", "origin_x", "origin_y", "map_base_last",
-            "sprite_base_last", "oam_bit6_set"
+            "sprite_base_last", "map_nonzero", "copy_enabled_writes",
+            "oam_bit6_set"
         };
         long long value = -1;
         size_t k;

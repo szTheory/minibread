@@ -14,47 +14,57 @@ core_sha256=b65f13bce231f6a00cf00c1a00210217d77a06c79a13796e45e4153ca2fb02de
 
 ## Boot screen window
 
-The 14-frame stock-BIOS run covers the direct-LCD clear, the display
-initialization, display-on at frame 13 and the frame-14 art decode. It stops
-before the BIOS clears the PRC at `$014A` and RAM at `$0161-$0169` (frame 15)
-and before the handoff (frame 16). The handoff fields are derived from the
-separate 120-frame title run, because a run that stops before the handoff
-reports zero cycles.
+The 16-frame stock-BIOS run covers the direct-LCD clear, the display
+initialization, display-on at frame 13, the frame-14 art decode, the frame-15
+copy-enable write and the `$014A` clear, and reaches the handoff at 427136
+cycles (frame 15.38). The window is not pre-copy: it includes the copy-enable
+frame and the handoff, so it can measure the whole pre-handoff picture path.
+`copy_enabled_writes` counts mode writes with the copy/LCD bit set, which the
+frame-tick sample alone would miss if the BIOS opened and cleared the gate
+inside one frame.
 
 | Field | Value |
 |---|---|
 | Evidence class | LOCAL |
-| Frames sampled | 14 |
-| Handoff reached (derived from the title run) | 1 |
-| Handoff cycles (derived from the title run) | 427136 |
-| Handoff reached in the 14-frame run | 0 |
-| Fault phase | bios |
-| Distinct pre-handoff hashes | 1 |
+| Frames sampled | 16 |
+| Handoff reached | 1 |
+| Handoff cycles | 427136 |
+| Fault phase | game |
+| Distinct boot-window hashes | 1 |
 | Non-blank boot frames | 0 |
 | Hashes differing from the blank control | 0 |
-| PRC_MODE writes | 5 |
-| PRC_MODE last | 0x02 (2) |
-| PRC_RATE last | 0x09 (9) |
-| PRC map base last | 0x1830 (6192) |
+| PRC_MODE writes | 6 |
+| PRC_MODE last | 0x00 (0) |
+| PRC_RATE last | 0x07 (7) |
+| PRC map base last | 0 |
 | PRC sprite base last | 0 |
+| Tilemap entries nonzero | 0 |
+| PRC_MODE writes with copy enabled | 0 |
 | OAM flag bytes with bit 6 set | 0 |
 | OAM flag histogram, buckets 0-15 | 24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 |
 | Direct LCD command writes | 39 |
 | Direct LCD data writes | 768 |
+| Direct LCD out-of-range writes | 0 |
 | Direct LCD unknown commands | 0 |
 | Direct LCD display on | 1 |
-| Boot gate | fail: distinct 1, lit 0, direct LCD display on 1, PRC mode 0x02 |
+| Boot gate | fail: distinct 1, lit 0, map entries nonzero 0, copy-enabled writes 0, out-of-range writes 0 |
 
 The direct LCD command/data path is implemented and the real boot window now
 exercises it: 39 command writes, a 768-byte data stream (96 bytes for each of
-eight pages), and display-on at frame 13. The observed data stream is a zero
-clear. The boot art decoded at frame 14 lands in PRC tile RAM, not in the
-direct data port, and the map is not populated; the valid-cart path clears RAM
-and hands off at frame 16. The panel therefore stays blank in the real boot
-window. The non-blank and distinct thresholds are not lowered. The authored
-direct-LCD unit case proves the page/column mapping, the display gate, and two
-distinct non-blank pre-handoff frames; it is not a firmware-derived golden.
-The retail title remains the acceptance signal.
+eight pages), zero out-of-range writes and display-on at frame 13. The
+out-of-range count proves the 96-bytes-per-page store rather than inferring it
+from the command listing. The observed data stream is a zero clear. The boot
+art decoded at frame 14 lands in PRC tile RAM, not in the direct data port,
+the tilemap has no nonzero entries, and the BIOS never writes a PRC_MODE value
+with the copy bit set; the valid-cart path clears RAM and hands off at frame
+15.38. The panel therefore stays blank in the real boot window. The non-blank
+and distinct thresholds are not lowered. The authored direct-LCD unit case
+proves the page/column mapping, the display gate, and two distinct non-blank
+pre-handoff frames; it is not a firmware-derived golden. The real boot gate is
+a non-blank boot-screen check over either the direct-LCD path or the PRC
+map+copy path; it is not a PRC-path proof. The authored boot-shaped fixture
+and `tests/test_prc_boot.c` are the PRC-path proof. The retail title remains
+the acceptance signal.
 
 ## Title window
 

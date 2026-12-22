@@ -58,10 +58,13 @@ carts_dir=$local_root/carts
 map_file=$local_root/nomination-map.txt
 evidence_dir=$local_root/evidence
 primary_label=img-02
-# 14 frames covers the direct-LCD clear, display init, display-on at frame 13
-# and the frame-14 art decode, and still stops before the BIOS clears the PRC
-# at $014A and RAM at $0161-$0169 (frame 15) and before the handoff (frame 16).
-boot_frames=14
+# 16 frames covers the direct-LCD clear, display init, display-on at frame 13,
+# the frame-14 art decode, the frame-15 copy-enable write and the $014A clear,
+# and reaches the handoff at 427136 cycles (frame 15.38). The window is not
+# pre-copy: it includes the copy-enable frame, and the copy_enabled_writes
+# count in the report measures a gate the BIOS may open and clear inside one
+# frame, which the frame-tick sample alone cannot see.
+boot_frames=16
 bios_fixture=fixtures/bios_handoff.bin
 boot_fixture=fixtures/prc_boot_scene.min
 probe_fixture=fixtures/prc_probe.min
@@ -607,11 +610,14 @@ mode_boot() {
     rate_last=$(number_field "$body" rate_last)
     map_base=$(number_field "$body" map_base_last)
     sprite_base=$(number_field "$body" sprite_base_last)
+    map_nonzero=$(number_field "$body" map_nonzero)
+    copy_writes=$(number_field "$body" copy_enabled_writes)
     oam_bit6=$(number_field "$body" oam_bit6_set)
     histogram=$(oam_histogram "$body")
     lcd_cmd_writes=$(number_field "$body" command_writes)
     lcd_data_writes=$(number_field "$body" data_writes)
     lcd_unknown=$(number_field "$body" unknown_commands)
+    lcd_oor=$(number_field "$body" out_of_range_writes)
     lcd_display_on=$(number_field "$body" display_on)
     [ -n "$cycles" ] || cycles=0
 
@@ -619,8 +625,12 @@ mode_boot() {
     differs=$(hashes_differ_from "$hashes" "$blank_hash")
 
     # The direct-LCD path is accepted as the stage evidence when it was driven
-    # and the display was turned on. The non-blank and distinct thresholds are
-    # not lowered: the real boot window is still allowed to fail honestly.
+    # and the display was turned on. This makes the real gate a non-blank
+    # boot-screen check over either the direct-LCD path or the PRC map+copy
+    # path, not a PRC-path proof: the authored boot-shaped fixture and
+    # tests/test_prc_boot.c are the PRC proof. The non-blank and distinct
+    # thresholds are not lowered: the real boot window is still allowed to fail
+    # honestly.
     lcd_ok=0
     if [ "${lcd_display_on:-0}" -eq 1 ] && [ "${lcd_data_writes:-0}" -gt 0 ]; then
         lcd_ok=1
@@ -642,30 +652,39 @@ mode_boot() {
     if [ "$distinct" -ge 2 ]; then
         distinct_ok=1
     fi
+    # The 768-byte data-stream claim is only true when every write landed in
+    # the page/column window. A nonzero out-of-range count means the panel was
+    # not fully written, so the gate must not pass on it.
+    lcd_oor_ok=0
+    if [ "${lcd_oor:-0}" -eq 0 ]; then
+        lcd_oor_ok=1
+    fi
 
     printf 'boot: status=%s handoff_reached=%s handoff_cycles=%s frames=%s fault_phase=%s\n' \
         "${status:-missing}" "${reached:-false}" "$cycles" "${frames:-0}" \
         "${phase:-none}"
-    printf 'boot: distinct_pre_handoff=%s last_lit_pixels=%s hashes_differ_from_blank=%s\n' \
+    printf 'boot: distinct_boot_window=%s last_lit_pixels=%s hashes_differ_from_blank=%s\n' \
         "$distinct" "${lit:-0}" "$differs"
-    printf 'boot: prc mode_writes=%s mode_last=%s rate_last=%s map_base_last=%s sprite_base_last=%s oam_bit6_set=%s\n' \
+    printf 'boot: prc mode_writes=%s mode_last=%s rate_last=%s map_base_last=%s sprite_base_last=%s map_nonzero=%s copy_enabled_writes=%s oam_bit6_set=%s\n' \
         "${mode_writes:-0}" "${mode_last:-0}" "${rate_last:-0}" \
-        "${map_base:-0}" "${sprite_base:-0}" "${oam_bit6:-0}"
+        "${map_base:-0}" "${sprite_base:-0}" "${map_nonzero:-0}" \
+        "${copy_writes:-0}" "${oam_bit6:-0}"
     printf 'boot: oam_flag_histogram=%s\n' \
         "${histogram:-0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0}"
-    printf 'boot: lcd command_writes=%s data_writes=%s unknown_commands=%s display_on=%s\n' \
+    printf 'boot: lcd command_writes=%s data_writes=%s unknown_commands=%s out_of_range_writes=%s display_on=%s\n' \
         "${lcd_cmd_writes:-0}" "${lcd_data_writes:-0}" \
-        "${lcd_unknown:-0}" "${lcd_display_on:-0}"
-    printf 'boot: handoff_fields_source=title_run\n'
+        "${lcd_unknown:-0}" "${lcd_oor:-0}" "${lcd_display_on:-0}"
+    printf 'boot: handoff_fields_source=boot_run\n'
 
     if [ "$nonblank" = "1" ] && [ "$distinct_ok" = "1" ] &&
             [ "$differs" = "1" ] && [ "$mode_ok" = "1" ] &&
-            [ "$map_ok" = "1" ]; then
+            [ "$map_ok" = "1" ] && [ "$lcd_oor_ok" = "1" ]; then
         printf 'boot_gate: pass (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
         exit 0
     fi
-    printf 'boot_gate: fail (distinct_%s lit_%s differs_%s mode_%s map_%s)\n' \
-        "$distinct" "${lit:-0}" "$differs" "$mode_ok" "$map_ok"
+    printf 'boot_gate: fail (distinct_%s lit_%s differs_%s mode_%s map_%s map_nonzero_%s copy_writes_%s oor_%s)\n' \
+        "$distinct" "${lit:-0}" "$differs" "$mode_ok" "$map_ok" \
+        "${map_nonzero:-0}" "${copy_writes:-0}" "${lcd_oor:-0}"
     exit 4
 }
 

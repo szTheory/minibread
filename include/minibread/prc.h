@@ -28,6 +28,13 @@ typedef struct {
     uint8_t last[MB_PRC_REG_SIZE];       /* last written value */
     uint8_t origin_x;
     uint8_t origin_y;
+    /*
+     * Number of writes to PRC_MODE with the copy/LCD bit (bit 3) set. The
+     * frame-tick sample can miss a gate the BIOS opens and clears inside one
+     * frame, so this count is the direct measurement of whether the copy stage
+     * was ever enabled in the run.
+     */
+    uint32_t mode_copy_writes;
 } mb_prc;
 
 /* Bind the device to the machine register array and clear its state. */
@@ -63,9 +70,20 @@ void mb_prc_map_limits(uint8_t mode, uint8_t *width, uint8_t *height,
                        uint8_t *max_x, uint8_t *max_y);
 
 /*
+ * Count the nonzero entries in the selected tilemap at MB_TILEMAP_BASE.
+ * prc_mode is the full PRC_MODE byte; bits 5-4 select the map size and the
+ * count covers width*height entries (192 or 384). ram is the machine's 4 KiB
+ * RAM base. A NULL ram reports zero. The map layout stays in this module; the
+ * caller only sees a count.
+ */
+uint32_t mb_prc_map_nonzero(const uint8_t *ram, uint8_t prc_mode);
+
+/*
  * Count the OAM flag bytes at $1300 over the 24 entries: histogram[flags & 0x0F]
  * and the number of entries with bit 6 set. ram is the machine's 4 KiB RAM
- * base. The OAM layout stays in this module; the caller only sees counts.
+ * base. The OAM layout stays in this module; the caller only sees counts. A
+ * NULL histogram is a safe no-op that still reports bit6_set; a NULL ram
+ * reports zero for both outputs.
  */
 void mb_prc_oam_histogram(const uint8_t *ram, uint32_t histogram[16],
                           uint32_t *bit6_set);

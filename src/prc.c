@@ -109,6 +109,7 @@ void mb_prc_reset(mb_prc *p)
     memset(p->last, 0, sizeof(p->last));
     p->origin_x = 0u;
     p->origin_y = 0u;
+    p->mode_copy_writes = 0u;
 
     /*
      * The origin is cleared, never re-latched from the register bytes. Both
@@ -145,6 +146,10 @@ mb_dev_result mb_prc_write(void *ctx, uint32_t addr, uint8_t value)
     index = addr - MB_PRC_BASE;
     p->writes[index]++;
     p->last[index] = value;
+    if (addr == MB_PRC_MODE_ADDR &&
+        ((uint32_t)value & MB_PRC_MODE_LCD_ENABLE) != 0u) {
+        p->mode_copy_writes++;
+    }
 
     if (addr == MB_PRC_SCROLL_X_ADDR || addr == MB_PRC_SCROLL_Y_ADDR) {
         latch_scroll(p, addr, value);
@@ -164,14 +169,44 @@ uint8_t mb_prc_origin_y(const mb_prc *p)
     return p->origin_y;
 }
 
+uint32_t mb_prc_map_nonzero(const uint8_t *ram, uint8_t prc_mode)
+{
+    uint8_t width = 0u;
+    uint8_t height = 0u;
+    uint32_t entries;
+    uint32_t count = 0u;
+    uint32_t i;
+    uint8_t index = (uint8_t)(((uint32_t)prc_mode & MB_PRC_MODE_SIZE_MASK) >>
+                              MB_PRC_MODE_SIZE_SHIFT);
+
+    if (ram == NULL) {
+        return 0u;
+    }
+    mb_prc_map_limits(index, &width, &height, NULL, NULL);
+    entries = (uint32_t)width * (uint32_t)height;
+    for (i = 0u; i < entries; i++) {
+        size_t offset = (size_t)(MB_TILEMAP_BASE - MB_RAM_BASE) + (size_t)i;
+
+        if (offset >= (size_t)MB_RAM_SIZE) {
+            break;
+        }
+        if (ram[offset] != 0u) {
+            count++;
+        }
+    }
+    return count;
+}
+
 void mb_prc_oam_histogram(const uint8_t *ram, uint32_t histogram[16],
                           uint32_t *bit6_set)
 {
     uint32_t i;
 
-    memset(histogram, 0, 16u * sizeof(histogram[0]));
     if (bit6_set != NULL) {
         *bit6_set = 0u;
+    }
+    if (histogram != NULL) {
+        memset(histogram, 0, 16u * sizeof(histogram[0]));
     }
     if (ram == NULL) {
         return;
@@ -183,7 +218,9 @@ void mb_prc_oam_histogram(const uint8_t *ram, uint32_t histogram[16],
                         (size_t)MB_OAM_ENTRY_BYTES - 1u;
         uint8_t flags = ram[offset];
 
-        histogram[flags & 0x0Fu]++;
+        if (histogram != NULL) {
+            histogram[flags & 0x0Fu]++;
+        }
         if ((flags & 0x40u) != 0u && bit6_set != NULL) {
             (*bit6_set)++;
         }

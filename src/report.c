@@ -225,6 +225,8 @@ void mb_report_human(const mb_machine *m, FILE *out)
     {
         uint32_t histogram[16];
         uint32_t bit6 = 0u;
+        uint8_t mode = m->regs[MB_PRC_MODE_ADDR - MB_REG_BASE];
+        uint32_t map_nonzero = mb_prc_map_nonzero(m->ram, mode);
 
         mb_prc_oam_histogram(m->ram, histogram, &bit6);
         fprintf(out,
@@ -239,7 +241,7 @@ void mb_report_human(const mb_machine *m, FILE *out)
                 "rate_last=0x%02X scroll_x_writes=%u scroll_y_writes=%u "
                 "scroll_x_last=0x%02X scroll_y_last=0x%02X origin_x=%u "
                 "origin_y=%u map_base_last=0x%06X sprite_base_last=0x%06X "
-                "oam_bit6_set=%u\n",
+                "map_nonzero=%u copy_enabled_writes=%u oam_bit6_set=%u\n",
                 (unsigned)m->prc.writes[MB_PRC_MODE_ADDR - MB_PRC_BASE],
                 (unsigned)m->prc.last[MB_PRC_MODE_ADDR - MB_PRC_BASE],
                 (unsigned)m->prc.writes[MB_PRC_RATE_ADDR - MB_PRC_BASE],
@@ -251,6 +253,8 @@ void mb_report_human(const mb_machine *m, FILE *out)
                 (unsigned)m->prc.origin_x, (unsigned)m->prc.origin_y,
                 (unsigned)prc_last24(&m->prc, MB_PRC_MAP_ADDR),
                 (unsigned)prc_last24(&m->prc, MB_PRC_SPR_ADDR),
+                (unsigned)map_nonzero,
+                (unsigned)m->prc.mode_copy_writes,
                 (unsigned)bit6);
         fprintf(out,
                 "lcd: command_writes=%u data_writes=%u unknown_commands=%u "
@@ -397,6 +401,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
     {
         uint32_t histogram[16];
         uint32_t bit6 = 0u;
+        uint8_t mode = m->regs[MB_PRC_MODE_ADDR - MB_REG_BASE];
+        uint32_t map_nonzero = mb_prc_map_nonzero(m->ram, mode);
 
         mb_prc_oam_histogram(m->ram, histogram, &bit6);
         fprintf(out,
@@ -406,6 +412,7 @@ void mb_report_json(const mb_machine *m, FILE *out)
                 "\"scroll_x_last\": %u, \"scroll_y_last\": %u, "
                 "\"origin_x\": %u, \"origin_y\": %u, "
                 "\"map_base_last\": %u, \"sprite_base_last\": %u, "
+                "\"map_nonzero\": %u, \"copy_enabled_writes\": %u, "
                 "\"oam_flag_histogram\": [%u, %u, %u, %u, %u, %u, %u, %u, "
                 "%u, %u, %u, %u, %u, %u, %u, %u], \"oam_bit6_set\": %u},\n",
                 (unsigned)m->prc.writes[MB_PRC_MODE_ADDR - MB_PRC_BASE],
@@ -419,6 +426,8 @@ void mb_report_json(const mb_machine *m, FILE *out)
                 (unsigned)m->prc.origin_x, (unsigned)m->prc.origin_y,
                 (unsigned)prc_last24(&m->prc, MB_PRC_MAP_ADDR),
                 (unsigned)prc_last24(&m->prc, MB_PRC_SPR_ADDR),
+                (unsigned)map_nonzero,
+                (unsigned)m->prc.mode_copy_writes,
                 (unsigned)histogram[0], (unsigned)histogram[1],
                 (unsigned)histogram[2], (unsigned)histogram[3],
                 (unsigned)histogram[4], (unsigned)histogram[5],

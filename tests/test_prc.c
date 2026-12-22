@@ -274,8 +274,8 @@ static int test_four_map_sizes(void)
             return 1;
         }
         if (program_prc_map(&bus, 0x2200u) != 0) {
-        return 1;
-    }
+            return 1;
+        }
         write_tile(0x2210u, block);
         TEST_ASSERT_EQ(MB_BUS_OK,
                        mb_bus_write8(&bus,
@@ -1150,6 +1150,49 @@ static int test_oam_histogram(void)
         sum += histogram[i];
     }
     TEST_ASSERT_EQ(24u, sum);
+
+    /* A NULL histogram is a safe no-op that still reports the bit-6 count. */
+    bit6 = 0u;
+    mb_prc_oam_histogram(oam_ram, NULL, &bit6);
+    TEST_ASSERT_EQ(2u, bit6);
+    return 0;
+}
+
+/*
+ * The map-populated count covers the selected map size only. Mode 0 (12x16)
+ * counts 192 entries; mode 3 (24x16) counts 384. Entries past the mode-0 map
+ * must not leak into the count, and a NULL RAM base reports zero.
+ */
+static int test_map_nonzero_and_copy_writes(void)
+{
+    mb_bus bus;
+    mb_prc prc;
+
+    if (setup_bus(&bus, &prc) != 0) {
+        return 1;
+    }
+
+    /* Entry 0 is inside every map; entry 200 is inside only mode 3. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE, 0x05u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&bus, MB_TILEMAP_BASE + 200u, 0x07u));
+    TEST_ASSERT_EQ(1u, mb_prc_map_nonzero(ram, 0x0Au));  /* mode 0 */
+    TEST_ASSERT_EQ(2u, mb_prc_map_nonzero(ram, 0x3Au));  /* mode 3 */
+    TEST_ASSERT_EQ(0u, mb_prc_map_nonzero(NULL, 0x3Au));
+
+    /* Only a mode write with the copy/LCD bit set increments the count. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Au));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x02u));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x0Bu));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&bus, MB_PRC_MODE_ADDR, 0x00u));
+    TEST_ASSERT_EQ(2u, prc.mode_copy_writes);
+
+    /* Reset clears the count and the origin without re-reading the window. */
+    mb_prc_reset(&prc);
+    TEST_ASSERT_EQ(0u, prc.mode_copy_writes);
+    TEST_ASSERT_EQ(0u, mb_prc_origin_x(&prc));
+    TEST_ASSERT_EQ(0u, mb_prc_origin_y(&prc));
     return 0;
 }
 
@@ -1332,6 +1375,7 @@ static int run_tests(void)
     failures += test_sprite_out_of_range_base();
     failures += test_sprite_xy_mask_and_tile_index();
     failures += test_oam_histogram();
+    failures += test_map_nonzero_and_copy_writes();
     failures += test_crc32_vector();
     failures += test_map_scene_hash();
     failures += test_authored_scene();
