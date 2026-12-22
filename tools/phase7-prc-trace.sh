@@ -58,7 +58,10 @@ carts_dir=$local_root/carts
 map_file=$local_root/nomination-map.txt
 evidence_dir=$local_root/evidence
 primary_label=img-02
-boot_frames=12
+# 14 frames covers the direct-LCD clear, display init, display-on at frame 13
+# and the frame-14 art decode, and still stops before the BIOS clears the PRC
+# at $014A and RAM at $0161-$0169 (frame 15) and before the handoff (frame 16).
+boot_frames=14
 bios_fixture=fixtures/bios_handoff.bin
 boot_fixture=fixtures/prc_boot_scene.min
 probe_fixture=fixtures/prc_probe.min
@@ -536,12 +539,15 @@ mode_self_test_fixtures() {
     exit 4
 }
 
-# Local boot-window trace. The 12-frame stock-BIOS run stops before the BIOS
-# clears the PRC at $014A and RAM at $0161-$0169, so the pre-handoff window is
-# frames 0-11. The window is never sliced by handoff.cycles: a run that stops
-# before the handoff reports cycles = 0 and would otherwise leave only frame 0
-# in the window. The blank-frame hash is derived from the authored blank
-# control, never hardcoded. Prints counts and fixed labels only.
+# Local boot-window trace. The 14-frame stock-BIOS run covers the direct-LCD
+# clear, the display-initialization sequence, display-on at frame 13 and the
+# frame-14 art decode. It stops before the BIOS clears the PRC at $014A and
+# RAM at $0161-$0169 (frame 15) and before the handoff (frame 16), so the
+# pre-handoff window is frames 0-13. The window is never sliced by
+# handoff.cycles: a run that stops before the handoff reports cycles = 0 and
+# would otherwise leave only frame 0 in the window. The blank-frame hash is
+# derived from the authored blank control, never hardcoded. Prints counts and
+# fixed labels only.
 mode_boot() {
     refuse_ci
     build_runner
@@ -603,17 +609,29 @@ mode_boot() {
     sprite_base=$(number_field "$body" sprite_base_last)
     oam_bit6=$(number_field "$body" oam_bit6_set)
     histogram=$(oam_histogram "$body")
+    lcd_cmd_writes=$(number_field "$body" command_writes)
+    lcd_data_writes=$(number_field "$body" data_writes)
+    lcd_unknown=$(number_field "$body" unknown_commands)
+    lcd_display_on=$(number_field "$body" display_on)
     [ -n "$cycles" ] || cycles=0
 
     distinct=$(distinct_all "$hashes")
     differs=$(hashes_differ_from "$hashes" "$blank_hash")
 
+    # The direct-LCD path is accepted as the stage evidence when it was driven
+    # and the display was turned on. The non-blank and distinct thresholds are
+    # not lowered: the real boot window is still allowed to fail honestly.
+    lcd_ok=0
+    if [ "${lcd_display_on:-0}" -eq 1 ] && [ "${lcd_data_writes:-0}" -gt 0 ]; then
+        lcd_ok=1
+    fi
     mode_ok=0
-    if [ "${mode_last:-0}" -eq 10 ] && [ "${mode_writes:-0}" -ge 2 ]; then
+    if { [ "${mode_last:-0}" -eq 10 ] && [ "${mode_writes:-0}" -ge 2 ]; } ||
+            [ "$lcd_ok" = "1" ]; then
         mode_ok=1
     fi
     map_ok=0
-    if [ "${map_base:-0}" -ne 0 ]; then
+    if [ "${map_base:-0}" -ne 0 ] || [ "$lcd_ok" = "1" ]; then
         map_ok=1
     fi
     nonblank=0
@@ -635,6 +653,9 @@ mode_boot() {
         "${map_base:-0}" "${sprite_base:-0}" "${oam_bit6:-0}"
     printf 'boot: oam_flag_histogram=%s\n' \
         "${histogram:-0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0}"
+    printf 'boot: lcd command_writes=%s data_writes=%s unknown_commands=%s display_on=%s\n' \
+        "${lcd_cmd_writes:-0}" "${lcd_data_writes:-0}" \
+        "${lcd_unknown:-0}" "${lcd_display_on:-0}"
     printf 'boot: handoff_fields_source=title_run\n'
 
     if [ "$nonblank" = "1" ] && [ "$distinct_ok" = "1" ] &&
