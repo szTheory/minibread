@@ -194,10 +194,14 @@ static int test_underflow_and_compare(void)
     TEST_ASSERT_EQ(5u, read_counter(&p));
     TEST_ASSERT_TRUE(raised == 0u);
 
-    /* The tick that starts at the pivot raises compare and does not reset. */
+    /*
+     * The tick that starts at the pivot raises compare and does not reset.
+     * This is the 16-bit pair, so the high channel supplies the factor.
+     */
     step_tick(&p, &raised);
     TEST_ASSERT_EQ(4u, read_counter(&p));
-    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_COMPARE) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_HI_COMPARE) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_COMPARE) == 0u);
     TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_UNDERFLOW) == 0u);
 
     /* Count to zero, then one more tick underflows and reloads the preset. */
@@ -209,8 +213,9 @@ static int test_underflow_and_compare(void)
     raised = 0u;
     step_tick(&p, &raised);
     TEST_ASSERT_EQ(10u, read_counter(&p));
-    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_UNDERFLOW) != 0u);
-    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_COMPARE) == 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_HI_UNDERFLOW) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_UNDERFLOW) == 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_C_HI_COMPARE) == 0u);
     return 0;
 }
 

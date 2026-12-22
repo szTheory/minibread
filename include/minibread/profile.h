@@ -321,8 +321,25 @@
 #define MB_CLK_32K 32768u
 #define MB_CLK_4M 4000000u
 
+/*
+ * Declared SCALE layout (the chosen starting layout, source conflict C1).
+ *
+ * The timers page places the 3-bit PST field at bits 0-2 and PRPRT at bit 3;
+ * the registers page places a 2-bit PST field at bits 3-2 and PRPRT at bit 4.
+ * The declared field is the timers-page 3-bit PST because it is the only one
+ * that can encode the cited eight-rate prescaler table the engine uses; the
+ * registers-page 2-bit field is the rejected alternate. The control layout
+ * below follows the registers page. Plan 08-02's authored probe proves the
+ * declared field in both directions and the local title trace pins the real
+ * one. These are declared profile values, not vendor facts.
+ */
 #define MB_PTM_SCALE_PST_SHIFT 0u
 #define MB_PTM_SCALE_PST_MASK 0x07u
+#define MB_PTM_SCALE_PRPRT 0x08u
+/* Rejected alternate SCALE layout (registers page): PST bits 3-2, PRPRT bit 4. */
+#define MB_PTM_SCALE_PST_ALT_SHIFT 2u
+#define MB_PTM_SCALE_PST_ALT_MASK 0x0Cu
+#define MB_PTM_SCALE_PRPRT_ALT 0x10u
 
 /* OSC register: bit 3 selects the 32.768 kHz crystal (clear = 4 MHz). */
 #define MB_PTM_OSC_PRTF 0x08u
@@ -335,13 +352,16 @@
  * chosen: MODE16 in CTRL_L bit 7, PTRUN bit 4, PSET bit 3, PTOUT bit 2 and
  * CKSEL bit 0. The timers page places PTRUN at bit 2; plan 08-02's authored
  * probe and the title trace pin the winner. Only PTRUN is exercised for the
- * Phase 8 audio path.
+ * Phase 8 audio path. PSET, PTOUT and CKSEL are stored as written but not
+ * modeled; the provenance record marks them stored-not-modeled.
  */
 #define MB_PTM_CTRL_MODE16 0x80u
 #define MB_PTM_CTRL_PTRUN 0x10u
 #define MB_PTM_CTRL_PSET 0x08u
 #define MB_PTM_CTRL_PTOUT 0x04u
 #define MB_PTM_CTRL_CKSEL 0x01u
+/* Rejected alternate PTRUN position (timers page). */
+#define MB_PTM_CTRL_PTRUN_ALT 0x04u
 
 /*
  * Raised-factor mask bits, 12 in total (3 units x 2 channels x 2 events).

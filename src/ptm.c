@@ -31,6 +31,14 @@ static const uint16_t underflow_bit[MB_PTM_UNIT_COUNT] = {
 static const uint16_t compare_bit[MB_PTM_UNIT_COUNT] = {
     MB_PTM_RAISE_A_COMPARE, MB_PTM_RAISE_B_COMPARE, MB_PTM_RAISE_C_COMPARE
 };
+static const uint16_t hi_underflow_bit[MB_PTM_UNIT_COUNT] = {
+    MB_PTM_RAISE_A_HI_UNDERFLOW, MB_PTM_RAISE_B_HI_UNDERFLOW,
+    MB_PTM_RAISE_C_HI_UNDERFLOW
+};
+static const uint16_t hi_compare_bit[MB_PTM_UNIT_COUNT] = {
+    MB_PTM_RAISE_A_HI_COMPARE, MB_PTM_RAISE_B_HI_COMPARE,
+    MB_PTM_RAISE_C_HI_COMPARE
+};
 
 static uint16_t unit_preset(const mb_ptm_unit *u)
 {
@@ -129,6 +137,48 @@ void mb_ptm_reset(mb_ptm *p)
     }
 }
 
+/*
+ * Advance one 8-bit channel. The phase accumulator is exact 64-bit integer
+ * arithmetic against MB_CYCLES_PER_SECOND; the counter counts down from the
+ * channel preset, a compare match raises its factor without changing the
+ * counter, and a zero counter reloads the preset and raises underflow.
+ */
+static void advance_channel(mb_ptm_unit *u, uint64_t *phase, uint8_t *cnt,
+                            uint8_t pre, uint8_t pvt, bool running,
+                            uint32_t rate, uint32_t cycles,
+                            uint16_t under_bit, uint16_t compare,
+                            uint16_t *raised)
+{
+    uint16_t preset = pre;
+    uint16_t pivot = pvt;
+    uint16_t counter = *cnt;
+
+    if (!running || preset == 0u) {
+        return;
+    }
+    *phase += (uint64_t)cycles * (uint64_t)rate;
+    while (*phase >= (uint64_t)MB_CYCLES_PER_SECOND) {
+        *phase -= (uint64_t)MB_CYCLES_PER_SECOND;
+
+        if (counter == pivot) {
+            u->raised |= compare;
+            if (raised != NULL) {
+                *raised |= compare;
+            }
+        }
+        if (counter == 0u) {
+            counter = preset;
+            u->raised |= under_bit;
+            if (raised != NULL) {
+                *raised |= under_bit;
+            }
+        } else {
+            counter--;
+        }
+    }
+    *cnt = (uint8_t)counter;
+}
+
 static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
                          uint16_t *raised)
 {
@@ -138,41 +188,60 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
     uint16_t pivot;
     uint16_t counter;
 
-    if (!u->running_l || !clock_enabled(p, u)) {
+    if (!clock_enabled(p, u)) {
         return;
     }
     rate = unit_tick_rate(u);
-    preset = unit_preset(u);
-    /* A zero preset has no period; the speaker requires a nonzero preset. */
-    if (rate == 0u || preset == 0u) {
+    if (rate == 0u) {
         return;
     }
-    pivot = unit_pivot(u);
-    counter = unit_counter(u);
 
-    u->phase_l += (uint64_t)cycles * (uint64_t)rate;
-    while (u->phase_l >= (uint64_t)MB_CYCLES_PER_SECOND) {
-        u->phase_l -= (uint64_t)MB_CYCLES_PER_SECOND;
+    if (u->mode16) {
+        /*
+         * 16-bit mode: the low control supplies the clock, the high control
+         * is ignored, the low underflow interrupt is disabled and the high
+         * channel supplies both interrupt factors.
+         */
+        if (!u->running_l) {
+            return;
+        }
+        preset = unit_preset(u);
+        if (preset == 0u) {
+            return;
+        }
+        pivot = unit_pivot(u);
+        counter = unit_counter(u);
+        u->phase_l += (uint64_t)cycles * (uint64_t)rate;
+        while (u->phase_l >= (uint64_t)MB_CYCLES_PER_SECOND) {
+            u->phase_l -= (uint64_t)MB_CYCLES_PER_SECOND;
 
-        /* A compare match does not reset the counter. */
-        if (counter == pivot) {
-            u->raised |= compare_bit[index];
-            if (raised != NULL) {
-                *raised |= compare_bit[index];
+            if (counter == pivot) {
+                u->raised |= hi_compare_bit[index];
+                if (raised != NULL) {
+                    *raised |= hi_compare_bit[index];
+                }
+            }
+            if (counter == 0u) {
+                counter = preset;
+                u->raised |= hi_underflow_bit[index];
+                if (raised != NULL) {
+                    *raised |= hi_underflow_bit[index];
+                }
+            } else {
+                counter--;
             }
         }
-        /* Underflow reloads the preset and raises its factor. */
-        if (counter == 0u) {
-            counter = preset;
-            u->raised |= underflow_bit[index];
-            if (raised != NULL) {
-                *raised |= underflow_bit[index];
-            }
-        } else {
-            counter--;
-        }
+        set_counter(u, counter);
+        return;
     }
-    set_counter(u, counter);
+
+    /* 8-bit mode: the low and high halves are independent channels. */
+    advance_channel(u, &u->phase_l, &u->cnt_l, u->pre_l, u->pvt_l,
+                    u->running_l, rate, cycles, underflow_bit[index],
+                    compare_bit[index], raised);
+    advance_channel(u, &u->phase_h, &u->cnt_h, u->pre_h, u->pvt_h,
+                    u->running_h, rate, cycles, hi_underflow_bit[index],
+                    hi_compare_bit[index], raised);
 }
 
 void mb_ptm_advance(mb_ptm *p, uint32_t cycles, bool paused, uint16_t *raised)
@@ -191,10 +260,18 @@ bool mb_ptm_speaker(const mb_ptm *p)
 {
     const mb_ptm_unit *u = &p->unit[2];
 
-    if (!u->running_l || unit_preset(u) == 0u) {
+    if (u->mode16) {
+        /* The pair is one channel: the combined counter and pivot decide. */
+        if (!u->running_l || unit_preset(u) == 0u) {
+            return false;
+        }
+        return unit_counter(u) <= unit_pivot(u);
+    }
+    /* 8-bit mode: the PTM_C low channel drives the speaker. */
+    if (!u->running_l || u->pre_l == 0u) {
         return false;
     }
-    return unit_counter(u) <= unit_pivot(u);
+    return u->cnt_l <= u->pvt_l;
 }
 
 /* Locate a unit by one of its three register addresses. */
@@ -298,6 +375,11 @@ mb_dev_result mb_ptm_write(void *ctx, uint32_t addr, uint8_t value)
         case MB_PTM_CTRL_L_OFF:
             u->ctrl_l = value;
             u->running_l = (value & MB_PTM_CTRL_PTRUN) != 0u;
+            if (((value & MB_PTM_CTRL_MODE16) != 0u) != u->mode16) {
+                /* A mode change starts a fresh fractional phase. */
+                u->phase_l = 0u;
+                u->phase_h = 0u;
+            }
             u->mode16 = (value & MB_PTM_CTRL_MODE16) != 0u;
             break;
         case MB_PTM_CTRL_H_OFF:
@@ -306,11 +388,19 @@ mb_dev_result mb_ptm_write(void *ctx, uint32_t addr, uint8_t value)
             break;
         case MB_PTM_PRE_L_OFF:
             u->pre_l = value;
-            set_counter(u, unit_preset(u));
+            if (u->mode16) {
+                set_counter(u, unit_preset(u));
+            } else {
+                u->cnt_l = value;
+            }
             break;
         case MB_PTM_PRE_H_OFF:
             u->pre_h = value;
-            set_counter(u, unit_preset(u));
+            if (u->mode16) {
+                set_counter(u, unit_preset(u));
+            } else {
+                u->cnt_h = value;
+            }
             break;
         case MB_PTM_PVT_L_OFF:
             u->pvt_l = value;

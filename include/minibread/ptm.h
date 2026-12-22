@@ -19,15 +19,20 @@
  * raises the underflow factor; a compare match at the pivot raises the compare
  * factor and does not reset the counter.
  *
- * Phase 8 plan 08-01 implements the shared 16-bit engine and verifies PTM_C
- * fully; plan 08-02 adds the independent 8-bit channel rules and the per-unit
- * vector proof. The low-channel fields below are the live 16-bit engine in
- * this plan; the high-channel fields are reserved for 08-02.
+ * In 8-bit mode the low and high halves are independent channels: each has
+ * its own control run bit, preset, pivot, counter and phase accumulator, and
+ * each raises its own underflow and compare factors. In 16-bit mode the pair
+ * is one channel: the low control supplies the clock, the high control is
+ * ignored, the preset reloads only on the full 16-bit underflow, the low
+ * underflow interrupt is disabled and the high channel supplies the
+ * underflow and compare factors.
  *
- * The PTM_C speaker line is high only while the unit is running, the preset is
- * nonzero and the counter is at or below the pivot. A pivot of 0 is therefore a
- * one-tick pulse and a pivot at or above the preset is a constant high level;
- * both are inaudible under the audio window criteria.
+ * The PTM_C speaker line is high only while the channel is running, the
+ * preset is nonzero and the counter is at or below the pivot. In 16-bit mode
+ * the combined counter and pivot decide; otherwise the low channel does. A
+ * pivot of 0 is therefore a one-tick pulse and a pivot at or above the preset
+ * is a constant high level; both are inaudible under the audio window
+ * criteria.
  *
  * Provenance: the register map, the prescaler table, the OSC/PRTF select and
  * the underflow/compare model are declared profile values derived from the
