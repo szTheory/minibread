@@ -24,11 +24,18 @@
 extern const size_t mb_fixture_diag_eeprom_size;
 extern uint8_t mb_fixture_diag_eeprom[];
 
+/* The byte-for-byte C mirror of fixtures/diag_rtc.min. */
+extern const size_t mb_fixture_diag_rtc_size;
+extern uint8_t mb_fixture_diag_rtc[];
+
 #define MB_DIAG_CART_SIZE 1024u
 #define MB_DIAG_FRAMES 3u
 #define MB_DIAG_STATUS_INDEX 0x502u
 #define MB_DIAG_BOOT_PATH_INDEX 0x501u
 #define MB_DIAG_READ_VALUE_INDEX 0x500u
+
+/* The RTC probe's delay plus its single timestamp write fit well inside 100. */
+#define MB_DIAG_RTC_FRAMES 100u
 
 static uint8_t image[MB_EEPROM_SIZE];
 
@@ -233,6 +240,83 @@ static int test_authored_eeprom_scene(void)
     return 0;
 }
 
+/*
+ * The authored diag_rtc scene. The probe resets and runs the guest-cycle RTC
+ * through $2008, burns more than one declared second, reads $2009-$200B and
+ * writes the ten-byte timestamp block through the $2060/$2061 I2C bit-bang.
+ * The decode lives here, not in the core: the EEPROM payload's seconds field
+ * must match the value the probe captured at the write point and must not
+ * exceed the later RTC value, and the checksum must follow the declared
+ * (sum of the first nine bytes) & 0xFF rule.
+ */
+static int test_authored_rtc_scene(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_DIAG_CART_SIZE];
+    static mb_machine m;
+    const uint8_t *ts;
+    uint32_t seconds;
+    uint8_t sum = 0u;
+    size_t i;
+
+    TEST_ASSERT_EQ(MB_DIAG_CART_SIZE, mb_fixture_diag_rtc_size);
+    memset(bios, 0, sizeof(bios));
+    bios[0] = 0x02u;
+    bios[1] = 0x21u;
+    memcpy(cart, mb_fixture_diag_rtc, MB_DIAG_CART_SIZE);
+
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, MB_BIOS_SIZE,
+                                           cart, MB_DIAG_CART_SIZE));
+    mb_machine_reset(&m);
+    m.frames_limited = true;
+    m.frame_limit = MB_DIAG_RTC_FRAMES;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    /* The probe burns ~2.09M cycles, so the default budget is too small. */
+    m.budget = (uint64_t)MB_BUS_CYCLES_PER_FRAME * MB_DIAG_RTC_FRAMES;
+    (void)mb_machine_run(&m);
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, m.fault.reason);
+    /* The probe recorded success at RAM 0x1502 and wrote exactly ten bytes. */
+    TEST_ASSERT_EQ(0xA5u, m.ram[MB_DIAG_STATUS_INDEX]);
+    TEST_ASSERT_EQ(10u, m.eeprom.writes);
+    TEST_ASSERT_EQ(0x1FF6u, m.eeprom.first_write_addr);
+    TEST_ASSERT_EQ(0x1FFFu, m.eeprom.last_write_addr);
+
+    ts = m.eeprom.data + MB_EEPROM_TIMESTAMP_OFFSET;
+    seconds = (uint32_t)ts[0] | ((uint32_t)ts[1] << 8) |
+              ((uint32_t)ts[2] << 16);
+    /* The counter advanced past the reset and is non-decreasing afterwards. */
+    TEST_ASSERT_TRUE(seconds >= 1u);
+    TEST_ASSERT_TRUE(seconds <= m.rtc.seconds);
+
+    /* The probe read the same three seconds bytes into the RAM payload. */
+    TEST_ASSERT_EQ(ts[0], m.ram[0x550]);
+    TEST_ASSERT_EQ(ts[1], m.ram[0x551]);
+    TEST_ASSERT_EQ(ts[2], m.ram[0x552]);
+
+    /* Synthetic date/time bytes: no wall-clock date is assumed. */
+    TEST_ASSERT_EQ(0x1Au, ts[3]);
+    TEST_ASSERT_EQ(0x0Cu, ts[4]);
+    TEST_ASSERT_EQ(0x15u, ts[5]);
+    TEST_ASSERT_EQ(0x0Au, ts[6]);
+    TEST_ASSERT_EQ(0x1Eu, ts[7]);
+    TEST_ASSERT_EQ(0x00u, ts[8]);
+
+    /* The declared checksum rule over the first nine bytes. */
+    for (i = 0u; i < 9u; i++) {
+        sum = (uint8_t)(sum + ts[i]);
+    }
+    TEST_ASSERT_EQ(sum, ts[9]);
+
+    /*
+     * A game can compare the saved timestamp with a later RTC value. The
+     * relationship is recorded, not a fixed date: the RTC never moves
+     * backwards between the write point and the end of the run.
+     */
+    TEST_ASSERT_TRUE(m.rtc.seconds >= seconds);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -241,6 +325,7 @@ static int run_tests(void)
     failures += test_offsets();
     failures += test_image_decode();
     failures += test_authored_eeprom_scene();
+    failures += test_authored_rtc_scene();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: eeprom slot suite had %d failing case(s)\n",
@@ -248,8 +333,9 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: eeprom six 1298-byte slots, GBMN, settings, timestamp and "
-           "the authored write/poll and second-boot scene\n");
+    printf("PASS: eeprom six 1298-byte slots, GBMN, settings, timestamp, "
+           "the authored write/poll and second-boot scene, and the authored "
+           "RTC timestamp decode\n");
     return 0;
 }
 
