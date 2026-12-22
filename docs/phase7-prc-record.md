@@ -9,7 +9,7 @@ retail cartridges through the local runner, not an integrated frontend.
 The shipped core artifact hash is the one public artifact hash in this record:
 
 ```text
-core_sha256=b65f13bce231f6a00cf00c1a00210217d77a06c79a13796e45e4153ca2fb02de
+core_sha256=323120160865d5815fc761c9b2d00262d26d842b77e9055a8c70d3b4d3a08b44
 ```
 
 ## Boot screen window
@@ -114,10 +114,13 @@ the shipped core delivered frames, never a substitute for the handoff line.
 | Video callbacks | 180 |
 | Integrated frontend session | deferred to Phase 9 (HOST-02) |
 
-The core artifact hash above is the artifact used for this run. Phase 7
-records the shipped-core handoff and the video-callback evidence. The
-integrated frontend session that shows the boot screen and the moving picture
-is HOST-02 and is delivered in Phase 9, not in Phase 7.
+The core artifact hash above is the artifact used for this run, rebuilt at the
+commit that records it. `--libretro` compares the recorded value with the
+artifact rebuilt at the current tree and fails on a mismatch, so a later core
+change cannot leave this claim stale. Phase 7 records the shipped-core handoff
+and the video-callback evidence. The integrated frontend session that shows
+the boot screen and the moving picture is HOST-02 and is delivered in Phase 9,
+not in Phase 7.
 
 ## Provenance
 

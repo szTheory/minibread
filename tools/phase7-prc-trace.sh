@@ -913,9 +913,23 @@ mode_libretro() {
     fi
 
     core_hash=$(sha256_file "$artifact")
+    # The record carries the one public artifact hash. Compare it with the
+    # artifact just rebuilt at this tree so a core change cannot leave the
+    # record's "artifact used for this run" claim stale.
+    record_hash=$(sed -n 's/^core_sha256=\([0-9a-fA-F]\{64\}\)$/\1/p' \
+        "$record" | head -n 1)
+    if [ -n "$record_hash" ] && [ "$record_hash" != "$core_hash" ]; then
+        printf '%s\n' "libretro_gate: fail (core_hash_mismatch)"
+        exit 4
+    fi
     printf '%s: handoff_reached=1 handoff_log_lines=%s handoff_video_calls=%s\n' \
         "$primary_label" "$lines" "$video"
     printf 'core_sha256=%s\n' "$core_hash"
+    if [ -n "$record_hash" ]; then
+        printf '%s\n' "core_hash_check: match"
+    else
+        printf '%s\n' "core_hash_check: unlabeled"
+    fi
     printf '%s\n' "evidence_class: LOCAL"
     printf '%s\n' "frontend_run: later_phase"
     exit 0
