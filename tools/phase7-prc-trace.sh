@@ -406,10 +406,12 @@ require_private_inputs() {
     fi
 }
 
-# Title gate: a cart passes when it reaches the handoff, the last frame is
-# non-blank and at least 8 distinct hashes occur after the handoff frame. The
-# static, header-only and blank controls must fail. Prints one fixed line.
-title_gate() {
+# Authored-fixture title gate: a cart passes when it reaches the handoff, the
+# last frame is non-blank and at least 8 distinct hashes occur after the
+# handoff frame. The static, header-only and blank controls must fail. This
+# drives the authored fixtures; it is not the real private-input gate. Prints
+# one fixed line.
+title_fixture_gate() {
     cart=$1
     layout=$2
     hashes=$3
@@ -424,7 +426,7 @@ title_gate() {
         rc=$?
     fi
     if [ "$rc" -ne 0 ]; then
-        printf 'title_gate: fail (runner_exit_%s)\n' "$rc"
+        printf 'title_fixture: fail (runner_exit_%s)\n' "$rc"
         return 1
     fi
     body=$(cat "$json")
@@ -433,31 +435,32 @@ title_gate() {
     cycles=$(handoff_int "$body" cycles)
     lit=$(number_field "$body" lit_pixels)
     if [ "$status" != "pass" ]; then
-        printf 'title_gate: fail (status_%s)\n' "${status:-missing}"
+        printf 'title_fixture: fail (status_%s)\n' "${status:-missing}"
         return 1
     fi
     if [ "$reached" != "true" ]; then
-        printf '%s\n' "title_gate: fail (no_handoff)"
+        printf '%s\n' "title_fixture: fail (no_handoff)"
         return 1
     fi
     [ -n "$cycles" ] || cycles=0
     handoff_frame=$((cycles / frame_cycles))
     distinct=$(distinct_after "$hashes" "$handoff_frame")
     if [ "$distinct" -lt 8 ]; then
-        printf 'title_gate: fail (distinct_%s)\n' "$distinct"
+        printf 'title_fixture: fail (distinct_%s)\n' "$distinct"
         return 1
     fi
     if [ -z "$lit" ] || [ "$lit" -eq 0 ]; then
-        printf '%s\n' "title_gate: fail (blank_frame)"
+        printf '%s\n' "title_fixture: fail (blank_frame)"
         return 1
     fi
-    printf 'title_gate: pass (distinct_%s)\n' "$distinct"
+    printf 'title_fixture: pass (distinct_%s)\n' "$distinct"
     return 0
 }
 
-# Boot gate: the authored boot-shaped fixture must render a non-blank frame
-# with the same hash on both declared frames. Prints one fixed line.
-boot_gate() {
+# Authored-fixture boot gate: the boot-shaped fixture must render a non-blank
+# frame with the same hash on both declared frames. This drives the authored
+# fixture; it is not the real private-input gate. Prints one fixed line.
+boot_fixture_gate() {
     cart=$1
     hashes=$2
     json=$3
@@ -471,7 +474,7 @@ boot_gate() {
         rc=$?
     fi
     if [ "$rc" -ne 0 ]; then
-        printf 'boot_gate: fail (runner_exit_%s)\n' "$rc"
+        printf 'boot_fixture: fail (runner_exit_%s)\n' "$rc"
         return 1
     fi
     body=$(cat "$json")
@@ -480,23 +483,143 @@ boot_gate() {
     first=$(sed -n '1s/^frame [0-9][0-9]* //p' "$hashes")
     second=$(sed -n '2s/^frame [0-9][0-9]* //p' "$hashes")
     if [ "$status" != "pass" ]; then
-        printf 'boot_gate: fail (status_%s)\n' "${status:-missing}"
+        printf 'boot_fixture: fail (status_%s)\n' "${status:-missing}"
         return 1
     fi
     if [ -z "$lit" ] || [ "$lit" -eq 0 ]; then
-        printf '%s\n' "boot_gate: fail (blank_frame)"
+        printf '%s\n' "boot_fixture: fail (blank_frame)"
         return 1
     fi
     if [ -z "$first" ] || [ "$first" != "$second" ]; then
-        printf '%s\n' "boot_gate: fail (unstable_frame)"
+        printf '%s\n' "boot_fixture: fail (unstable_frame)"
         return 1
     fi
-    printf 'boot_gate: pass (lit_%s)\n' "$lit"
+    printf 'boot_fixture: pass (lit_%s)\n' "$lit"
     return 0
 }
 
-# CI-safe fixture-gate self-test: the boot-shaped and probe fixtures pass; the
-# static, header-only and blank controls fail. No private input is read.
+# --- Real gate decisions over parsed counts --------------------------------
+# These are the decisions mode_boot and mode_title use. Factoring them out of
+# the runner invocations lets --self-test-fixtures drive both directions with
+# synthetic values, so a vacuous-pass regression is caught in CI.
+
+# Predicate: the direct-LCD path was driven and the display was turned on.
+lcd_ok_value() {
+    if [ "${1:-0}" -eq 1 ] && [ "${2:-0}" -gt 0 ]; then
+        return 0
+    fi
+    return 1
+}
+
+# Predicate: the PRC mode stage is evidenced by the last mode value and write
+# count, or by the direct-LCD path.
+mode_ok_value() {
+    if { [ "${1:-0}" -eq 10 ] && [ "${2:-0}" -ge 2 ]; } ||
+            [ "${3:-0}" -eq 1 ]; then
+        return 0
+    fi
+    return 1
+}
+
+# Predicate: the map base was set, or the direct-LCD path was driven.
+map_ok_value() {
+    if [ "${1:-0}" -ne 0 ] || [ "${2:-0}" -eq 1 ]; then
+        return 0
+    fi
+    return 1
+}
+
+# Predicate: the boot gate over already-derived values. status, lit, distinct,
+# differs, mode_ok and map_ok are the reported values; lcd_oor is the
+# direct-LCD out-of-range write count, which must be zero for a full panel
+# store. The map_nonzero and copy-enabled counts are diagnostic only.
+boot_ok() {
+    if [ "${1:-missing}" = "pass" ] && [ "${2:-0}" -gt 0 ] &&
+            [ "${3:-0}" -ge 2 ] && [ "${4:-0}" -eq 1 ] &&
+            [ "${5:-0}" -eq 1 ] && [ "${6:-0}" -eq 1 ] &&
+            [ "${7:-0}" -eq 0 ]; then
+        return 0
+    fi
+    return 1
+}
+
+# Predicate: the title gate over already-sliced values. distinct counts only
+# frames strictly after the handoff frame.
+title_ok() {
+    if [ "${1:-missing}" = "pass" ] && [ "${2:-false}" = "true" ] &&
+            [ "${3:-none}" = "game" ] && [ "${4:-0}" -ge 8 ] &&
+            [ "${5:-0}" -gt 0 ]; then
+        return 0
+    fi
+    return 1
+}
+
+# Real boot decision. Derives lcd/mode/map evidence from the parsed counts,
+# prints the fixed boot_gate line and returns 0 on pass. The last two
+# arguments are diagnostic counts for the failure line.
+boot_decision() {
+    status=$1
+    lit=$2
+    distinct=$3
+    differs=$4
+    mode_last=$5
+    mode_writes=$6
+    map_base=$7
+    display_on=$8
+    data_writes=$9
+    shift 9
+    lcd_oor=${1:-0}
+    map_nonzero=${2:-0}
+    copy_writes=${3:-0}
+
+    lcd=0
+    if lcd_ok_value "$display_on" "$data_writes"; then
+        lcd=1
+    fi
+    mode=0
+    if mode_ok_value "$mode_last" "$mode_writes" "$lcd"; then
+        mode=1
+    fi
+    map=0
+    if map_ok_value "$map_base" "$lcd"; then
+        map=1
+    fi
+
+    if boot_ok "$status" "$lit" "$distinct" "$differs" "$mode" "$map" \
+            "$lcd_oor"; then
+        printf 'boot_gate: pass (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
+        return 0
+    fi
+    printf 'boot_gate: fail (distinct_%s lit_%s differs_%s mode_%s map_%s map_nonzero_%s copy_writes_%s oor_%s)\n' \
+        "$distinct" "${lit:-0}" "$differs" "$mode" "$map" \
+        "$map_nonzero" "$copy_writes" "$lcd_oor"
+    return 1
+}
+
+# Real title decision. Slices the hash stream at the handoff frame, prints the
+# fixed title_gate line and returns 0 on pass.
+title_decision() {
+    status=$1
+    reached=$2
+    phase=$3
+    lit=$4
+    hashes=$5
+    handoff_frame=$6
+
+    distinct=$(distinct_after "$hashes" "$handoff_frame")
+    if title_ok "$status" "$reached" "$phase" "$distinct" "$lit"; then
+        printf 'title_gate: pass (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
+        return 0
+    fi
+    printf 'title_gate: fail (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
+    return 1
+}
+
+# CI-safe fixture and gate-decision self-test. The authored fixtures prove the
+# passing and failing fixture directions. The synthetic streams and counts then
+# drive the real mode_boot/mode_title decisions in both directions, including
+# the lcd/mode/map evidence, the blank and differs directions, the handoff
+# slice, phase=game and the out-of-range LCD count. No private input is read.
 mode_self_test_fixtures() {
     build_runner
 
@@ -507,38 +630,126 @@ mode_self_test_fixtures() {
     trap cleanup_self_test EXIT HUP INT TERM
 
     boot_ok=0
-    if boot_gate "$boot_fixture" "$tmpdir/boot.hashes" "$tmpdir/boot.json"; then
+    if boot_fixture_gate "$boot_fixture" "$tmpdir/boot.hashes" \
+            "$tmpdir/boot.json"; then
         boot_ok=1
     fi
     probe_ok=0
-    if title_gate "$probe_fixture" trimmed "$tmpdir/probe.hashes" \
+    if title_fixture_gate "$probe_fixture" trimmed "$tmpdir/probe.hashes" \
             "$tmpdir/probe.json"; then
         probe_ok=1
     fi
     static_ok=0
-    if title_gate "$static_fixture" trimmed "$tmpdir/static.hashes" \
+    if title_fixture_gate "$static_fixture" trimmed "$tmpdir/static.hashes" \
             "$tmpdir/static.json"; then
         static_ok=1
     fi
     header_ok=0
-    if title_gate "$header_only_fixture" full "$tmpdir/header.hashes" \
+    if title_fixture_gate "$header_only_fixture" full "$tmpdir/header.hashes" \
             "$tmpdir/header.json"; then
         header_ok=1
     fi
     blank_ok=0
-    if title_gate "$blank_fixture" trimmed "$tmpdir/blank.hashes" \
+    if title_fixture_gate "$blank_fixture" trimmed "$tmpdir/blank.hashes" \
             "$tmpdir/blank.json"; then
         blank_ok=1
     fi
 
+    # A synthetic stream with 10 distinct hashes on frames 0-9. Sliced at
+    # handoff frame 1, frames 2-9 supply the 8 distinct hashes; sliced at
+    # handoff frame 9, no frame remains, which is the boot-window-only case.
+    stream_pass=$tmpdir/title-pass.hashes
+    : > "$stream_pass"
+    i=0
+    while [ "$i" -le 9 ]; do
+        printf 'frame %s %08x\n' "$i" "$((i + 1))" >> "$stream_pass"
+        i=$((i + 1))
+    done
+    stream_same=$tmpdir/title-same.hashes
+    printf 'frame 0 aaaaaaaa\nframe 1 aaaaaaaa\n' > "$stream_same"
+
+    decision_fail=0
+    expect_pass() {
+        name=$1
+        shift
+        if ! "$@" >/dev/null 2>&1; then
+            printf 'self-test-fixtures: FAIL (%s did not pass)\n' "$name" >&2
+            decision_fail=1
+        fi
+    }
+    expect_fail() {
+        name=$1
+        shift
+        if "$@" >/dev/null 2>&1; then
+            printf 'self-test-fixtures: FAIL (%s did not fail)\n' "$name" >&2
+            decision_fail=1
+        fi
+    }
+
+    # Title decision: pass, boot-window-only slice, phase, blank, handoff and
+    # status directions.
+    expect_pass "title pass" title_decision pass true game 100 \
+        "$stream_pass" 1
+    expect_fail "title boot-window-only stream" title_decision pass true game \
+        100 "$stream_pass" 9
+    expect_fail "title phase bios" title_decision pass true bios 100 \
+        "$stream_pass" 1
+    expect_fail "title blank frame" title_decision pass true game 0 \
+        "$stream_pass" 1
+    expect_fail "title no handoff" title_decision pass false game 100 \
+        "$stream_pass" 1
+    expect_fail "title fault status" title_decision fault true game 100 \
+        "$stream_pass" 1
+
+    # Boot decision: pass, blank, distinct, differs, mode, map and LCD
+    # out-of-range directions. The last two counts are diagnostics.
+    expect_pass "boot pass" boot_decision pass 100 2 1 10 2 6192 1 768 0 0 1
+    expect_fail "boot blank frame" boot_decision pass 0 2 1 10 2 6192 1 768 \
+        0 0 1
+    expect_fail "boot distinct" boot_decision pass 100 1 1 10 2 6192 1 768 \
+        0 0 1
+    expect_fail "boot differs" boot_decision pass 100 2 0 10 2 6192 1 768 \
+        0 0 1
+    expect_fail "boot mode evidence" boot_decision pass 100 2 1 2 1 0 0 0 \
+        0 0 0
+    expect_fail "boot map evidence" boot_decision pass 100 2 1 10 2 0 0 0 \
+        0 0 0
+    expect_fail "boot lcd out of range" boot_decision pass 100 2 1 10 2 \
+        6192 1 768 1 0 1
+
+    # The individual evidence predicates, both directions.
+    expect_pass "lcd evidence" lcd_ok_value 1 768
+    expect_fail "lcd display off" lcd_ok_value 0 768
+    expect_fail "lcd no data" lcd_ok_value 1 0
+    expect_pass "mode evidence" mode_ok_value 10 2 0
+    expect_fail "mode one write" mode_ok_value 10 1 0
+    expect_pass "mode via lcd" mode_ok_value 2 5 1
+    expect_pass "map evidence" map_ok_value 6192 0
+    expect_fail "map zero" map_ok_value 0 0
+    expect_pass "map via lcd" map_ok_value 0 1
+
+    # The stream helpers return values, not statuses: a same-hash stream does
+    # not differ, a mixed stream does, and the handoff slice is strict.
+    differs_pass=$(hashes_differ_from "$stream_pass" 00000000)
+    differs_same=$(hashes_differ_from "$stream_same" aaaaaaaa)
+    sliced_pass=$(distinct_after "$stream_pass" 1)
+    sliced_boot=$(distinct_after "$stream_pass" 9)
+    if [ "$differs_pass" -ne 1 ] || [ "$differs_same" -ne 0 ] ||
+            [ "$sliced_pass" -ne 8 ] || [ "$sliced_boot" -ne 0 ]; then
+        printf 'self-test-fixtures: FAIL (stream differs=%s/%s slice=%s/%s)\n' \
+            "$differs_pass" "$differs_same" "$sliced_pass" "$sliced_boot" >&2
+        decision_fail=1
+    fi
+
     if [ "$boot_ok" = "1" ] && [ "$probe_ok" = "1" ] &&
             [ "$static_ok" = "0" ] && [ "$header_ok" = "0" ] &&
-            [ "$blank_ok" = "0" ]; then
+            [ "$blank_ok" = "0" ] && [ "$decision_fail" = "0" ]; then
         printf '%s\n' "self-test-fixtures: ok"
         exit 0
     fi
-    printf 'self-test-fixtures: FAIL (boot=%s probe=%s static=%s header_only=%s blank=%s)\n' \
-        "$boot_ok" "$probe_ok" "$static_ok" "$header_ok" "$blank_ok" >&2
+    printf 'self-test-fixtures: FAIL (boot=%s probe=%s static=%s header_only=%s blank=%s decision=%s)\n' \
+        "$boot_ok" "$probe_ok" "$static_ok" "$header_ok" "$blank_ok" \
+        "$decision_fail" >&2
     exit 4
 }
 
@@ -624,42 +835,6 @@ mode_boot() {
     distinct=$(distinct_all "$hashes")
     differs=$(hashes_differ_from "$hashes" "$blank_hash")
 
-    # The direct-LCD path is accepted as the stage evidence when it was driven
-    # and the display was turned on. This makes the real gate a non-blank
-    # boot-screen check over either the direct-LCD path or the PRC map+copy
-    # path, not a PRC-path proof: the authored boot-shaped fixture and
-    # tests/test_prc_boot.c are the PRC proof. The non-blank and distinct
-    # thresholds are not lowered: the real boot window is still allowed to fail
-    # honestly.
-    lcd_ok=0
-    if [ "${lcd_display_on:-0}" -eq 1 ] && [ "${lcd_data_writes:-0}" -gt 0 ]; then
-        lcd_ok=1
-    fi
-    mode_ok=0
-    if { [ "${mode_last:-0}" -eq 10 ] && [ "${mode_writes:-0}" -ge 2 ]; } ||
-            [ "$lcd_ok" = "1" ]; then
-        mode_ok=1
-    fi
-    map_ok=0
-    if [ "${map_base:-0}" -ne 0 ] || [ "$lcd_ok" = "1" ]; then
-        map_ok=1
-    fi
-    nonblank=0
-    if [ "${lit:-0}" -gt 0 ]; then
-        nonblank=1
-    fi
-    distinct_ok=0
-    if [ "$distinct" -ge 2 ]; then
-        distinct_ok=1
-    fi
-    # The 768-byte data-stream claim is only true when every write landed in
-    # the page/column window. A nonzero out-of-range count means the panel was
-    # not fully written, so the gate must not pass on it.
-    lcd_oor_ok=0
-    if [ "${lcd_oor:-0}" -eq 0 ]; then
-        lcd_oor_ok=1
-    fi
-
     printf 'boot: status=%s handoff_reached=%s handoff_cycles=%s frames=%s fault_phase=%s\n' \
         "${status:-missing}" "${reached:-false}" "$cycles" "${frames:-0}" \
         "${phase:-none}"
@@ -676,15 +851,17 @@ mode_boot() {
         "${lcd_unknown:-0}" "${lcd_oor:-0}" "${lcd_display_on:-0}"
     printf 'boot: handoff_fields_source=boot_run\n'
 
-    if [ "$nonblank" = "1" ] && [ "$distinct_ok" = "1" ] &&
-            [ "$differs" = "1" ] && [ "$mode_ok" = "1" ] &&
-            [ "$map_ok" = "1" ] && [ "$lcd_oor_ok" = "1" ]; then
-        printf 'boot_gate: pass (distinct_%s lit_%s)\n' "$distinct" "${lit:-0}"
+    # The real gate is a non-blank boot-screen check over either the direct-LCD
+    # path or the PRC map+copy path, not a PRC-path proof: the authored
+    # boot-shaped fixture and tests/test_prc_boot.c are the PRC proof. The
+    # non-blank and distinct thresholds are not lowered, and a nonzero LCD
+    # out-of-range count fails the full-panel-store claim.
+    if boot_decision "$status" "${lit:-0}" "$distinct" "${differs:-0}" \
+            "${mode_last:-0}" "${mode_writes:-0}" "${map_base:-0}" \
+            "${lcd_display_on:-0}" "${lcd_data_writes:-0}" "${lcd_oor:-0}" \
+            "${map_nonzero:-0}" "${copy_writes:-0}"; then
         exit 0
     fi
-    printf 'boot_gate: fail (distinct_%s lit_%s differs_%s mode_%s map_%s map_nonzero_%s copy_writes_%s oor_%s)\n' \
-        "$distinct" "${lit:-0}" "$differs" "$mode_ok" "$map_ok" \
-        "${map_nonzero:-0}" "${copy_writes:-0}" "${lcd_oor:-0}"
     exit 4
 }
 
@@ -813,8 +990,8 @@ mode_title() {
         if [ "$label" = "$primary_label" ]; then
             primary_distinct=$distinct
             primary_lit=${lit:-0}
-            if [ "$reached" = "true" ] && [ "$phase" = "game" ] &&
-                    [ "$distinct" -ge 8 ] && [ "${lit:-0}" -gt 0 ]; then
+            if title_ok "$status" "$reached" "$phase" "$distinct" \
+                    "${lit:-0}"; then
                 primary_ok=1
             fi
         fi
