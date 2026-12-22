@@ -252,6 +252,18 @@ void mb_report_human(const mb_machine *m, FILE *out)
                 (unsigned)prc_last24(&m->prc, MB_PRC_MAP_ADDR),
                 (unsigned)prc_last24(&m->prc, MB_PRC_SPR_ADDR),
                 (unsigned)bit6);
+        fprintf(out,
+                "lcd: command_writes=%u data_writes=%u unknown_commands=%u "
+                "out_of_range_writes=%u reads=%u display_on=%u "
+                "page_last=%u column_last=%u\n",
+                (unsigned)m->lcd.command_writes,
+                (unsigned)m->lcd.data_writes,
+                (unsigned)m->lcd.unknown_commands,
+                (unsigned)m->lcd.out_of_range_writes,
+                (unsigned)m->lcd.reads,
+                (unsigned)m->lcd.display_on,
+                (unsigned)m->lcd.page,
+                (unsigned)m->lcd.column);
     }
     fprintf(out, "rtc: %u\n", (unsigned)m->rtc.seconds);
     fprintf(out, "audio: samples=%" PRIu64 " rate=%u peak=%d clipped=%s\n",
@@ -416,6 +428,19 @@ void mb_report_json(const mb_machine *m, FILE *out)
                 (unsigned)histogram[12], (unsigned)histogram[13],
                 (unsigned)histogram[14], (unsigned)histogram[15],
                 (unsigned)bit6);
+        fprintf(out,
+                "  \"lcd\": {\"command_writes\": %u, \"data_writes\": %u, "
+                "\"unknown_commands\": %u, \"out_of_range_writes\": %u, "
+                "\"reads\": %u, \"display_on\": %u, \"page_last\": %u, "
+                "\"column_last\": %u},\n",
+                (unsigned)m->lcd.command_writes,
+                (unsigned)m->lcd.data_writes,
+                (unsigned)m->lcd.unknown_commands,
+                (unsigned)m->lcd.out_of_range_writes,
+                (unsigned)m->lcd.reads,
+                (unsigned)m->lcd.display_on,
+                (unsigned)m->lcd.page,
+                (unsigned)m->lcd.column);
     }
     fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc.seconds);
     fprintf(out,

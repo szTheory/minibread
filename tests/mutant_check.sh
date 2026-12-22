@@ -48,6 +48,8 @@ MB_TEST_MUTATE_PRC_MAP_ORDER|test_prc
 MB_TEST_MUTATE_PRC_SCROLL_CLAMP|test_prc
 MB_TEST_MUTATE_PRC_SPRITE_ORDER|test_prc,test_prc_probe
 MB_TEST_MUTATE_PRC_COPY_GATE|test_display,test_prc
+MB_TEST_MUTATE_LCD_PAGE|test_lcd
+MB_TEST_MUTATE_LCD_COLUMN|test_lcd
 "
 
 fail() {
@@ -63,7 +65,8 @@ check_required() {
     for entry in $MUTANTS; do
         flag=${entry%%|*}
         if ! grep -q "^#ifdef $flag\$" "$src_dir/cpu.c" "$src_dir/machine.c" \
-                "$src_dir/display.c" "$src_dir/prc.c" 2>/dev/null; then
+                "$src_dir/display.c" "$src_dir/prc.c" "$src_dir/lcd.c" \
+                2>/dev/null; then
             printf 'FAIL: required mutant %s is missing from %s\n' \
                 "$flag" "$src_dir" >&2
             missing=1
@@ -80,6 +83,7 @@ self_test() {
     cp src/machine.c "$dir/machine.c"
     cp src/display.c "$dir/display.c"
     cp src/prc.c "$dir/prc.c"
+    cp src/lcd.c "$dir/lcd.c"
     awk '!/^#ifdef MB_TEST_MUTATE_D$/' src/cpu.c > "$dir/cpu.c"
     if check_required "$dir" > "$dir/check.out" 2>&1; then
         fail "missing-mutant self-test did not fail after removing MB_TEST_MUTATE_D"

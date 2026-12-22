@@ -73,8 +73,13 @@
  * 24-bit map and sprite bases, and the 16-bin OAM flag histogram plus the
  * bit-6 count). No path, filename, hash-of-private-content or title is ever
  * emitted in the prc object.
+ *
+ * Schema 6 adds the top-level "lcd" object: counts and selected pointer
+ * values for the direct command/data port at $20FE/$20FF (command_writes,
+ * data_writes, unknown_commands, out_of_range_writes, reads, display_on,
+ * page_last, column_last). It carries no path, filename, hash or title.
  */
-#define MB_JSON_SCHEMA_VERSION 5
+#define MB_JSON_SCHEMA_VERSION 6
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1

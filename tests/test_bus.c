@@ -77,8 +77,12 @@ static int test_region_ends(void)
     TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x2000u, 0x77u));
     TEST_ASSERT_EQ(0, read8(0x2000u, &value));
     TEST_ASSERT_EQ(0x77u, value);
-    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x20FFu, 0x88u));
-    TEST_ASSERT_EQ(0, read8(0x20FFu, &value));
+    /*
+     * $20FE-$20FF are the direct LCD command/data port; $20FD is the last
+     * plain register byte.
+     */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_write8(&machine.bus, 0x20FDu, 0x88u));
+    TEST_ASSERT_EQ(0, read8(0x20FDu, &value));
     TEST_ASSERT_EQ(0x88u, value);
 
     /* Cartridge reads at both ends, including the marker cell. */
@@ -100,7 +104,7 @@ static int test_region_boundaries(void)
     TEST_ASSERT_EQ(0, read8(0x1000u, &value)); /* first RAM byte */
     TEST_ASSERT_EQ(0, read8(0x1FFFu, &value)); /* last RAM byte */
     TEST_ASSERT_EQ(0, read8(0x2000u, &value)); /* first register byte */
-    TEST_ASSERT_EQ(0, read8(0x20FFu, &value)); /* last register byte */
+    TEST_ASSERT_EQ(0, read8(0x20FDu, &value)); /* last plain register byte */
     TEST_ASSERT_EQ(0, read8(0x2100u, &value)); /* first cartridge byte */
     return 0;
 }

@@ -324,6 +324,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     mb_device keypad;
     mb_device io;
     mb_device prc;
+    mb_device lcd;
     size_t cart_region;
     uint8_t *cart_base;
     bool full_layout = layout == MB_CART_LAYOUT_FULL;
@@ -480,6 +481,22 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
         return false;
     }
 
+    /*
+     * Bind and register the direct LCD command/data device once per instance
+     * at $20FE-$20FF. It owns its GDRAM and never touches the mapped register
+     * array, so the plain register window ends at $20FD.
+     */
+    mb_lcd_init(&m->lcd);
+    lcd.base = MB_LCD_CMD_ADDR;
+    lcd.size = 2u;
+    lcd.read = mb_lcd_read;
+    lcd.write = mb_lcd_write;
+    lcd.ctx = &m->lcd;
+    if (mb_bus_add_device(&m->bus, &lcd) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->boot_mode = MB_BOOT_AUTHORED;
@@ -553,6 +570,7 @@ void mb_machine_fast_boot(mb_machine *m)
     m->regs[(size_t)(MB_PRC_RATE_ADDR - MB_REG_BASE)] =
         (uint8_t)MB_FAST_BOOT_PRC_RATE;
     mb_prc_reset(&m->prc);
+    mb_lcd_reset(&m->lcd);
 
     mb_display_init(&m->display);
     mb_audio_reset(&m->audio);
@@ -639,6 +657,7 @@ void mb_machine_reset(mb_machine *m)
     m->frame_hash_count = 0u;
     memset(m->frame_hashes, 0, sizeof(m->frame_hashes));
     mb_prc_reset(&m->prc);
+    mb_lcd_reset(&m->lcd);
     mb_rtc_reset(&m->rtc);
     /* The 256 Hz timer starts disabled and raises nothing until the guest runs it. */
     mb_timer256_reset(&m->timer256);
@@ -687,6 +706,12 @@ void mb_machine_render_now(mb_machine *m)
      * the same frame the frame tick would produce.
      */
     mb_display_render(&m->display, &m->bus, &m->prc);
+    /*
+     * The stock BIOS clears the panel and turns the display on through the
+     * direct LCD port before the PRC copy gate opens. Apply that path after
+     * the unchanged PRC render so the frame hash and lit-pixel counts see it.
+     */
+    mb_display_apply_lcd(&m->display, &m->prc, &m->lcd);
 }
 
 /*

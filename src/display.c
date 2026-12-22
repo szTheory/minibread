@@ -329,6 +329,37 @@ void mb_display_render(mb_display *d, mb_bus *bus, const mb_prc *prc)
     d->frames_rendered++;
 }
 
+void mb_display_apply_lcd(mb_display *d, const mb_prc *prc,
+                          const mb_lcd *lcd)
+{
+    uint8_t mode;
+
+    if (d == NULL || prc == NULL || prc->regs == NULL || lcd == NULL) {
+        return;
+    }
+    mode = prc->regs[MB_PRC_MODE_ADDR - MB_REG_BASE];
+
+    /*
+     * The PRC copy stage owns the panel this frame. Record the current LCD
+     * write epoch so an older boot clear cannot overwrite a copied frame when
+     * the copy gate is later cleared.
+     */
+    if ((mode & MB_PRC_MODE_LCD_ENABLE) != 0u) {
+        d->last_copy_epoch = lcd->write_epoch;
+        return;
+    }
+
+    /*
+     * No copy this frame: the direct path owns the panel only when it has
+     * written since the last copy. This is the stock-BIOS boot window (the
+     * clear and display-on sequence) and a title that drives the LCD port
+     * directly.
+     */
+    if (lcd->write_epoch > d->last_copy_epoch) {
+        mb_lcd_to_logical(lcd, d->logical);
+    }
+}
+
 uint32_t mb_crc32(const uint8_t *data, size_t len)
 {
     uint32_t crc = 0xFFFFFFFFu;

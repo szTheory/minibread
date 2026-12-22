@@ -10,6 +10,7 @@
 #include "cart.h"
 #include "cpu.h"
 #include "display.h"
+#include "lcd.h"
 #include "prc.h"
 #include "input.h"
 #include "audio.h"
@@ -73,6 +74,12 @@ typedef struct {
      * the handoff capture, the report and fast boot keep one authority.
      */
     mb_prc prc;
+    /*
+     * Direct LCD command/data device over $20FE-$20FF. The stock BIOS clears
+     * the panel and turns the display on through this path before the PRC copy
+     * stage is enabled.
+     */
+    mb_lcd lcd;
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;

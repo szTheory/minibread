@@ -227,6 +227,26 @@ static int assert_common(const char *json, const char *expect_status)
         TEST_ASSERT_TRUE(find_key_in(json, "\"prc\"",
                                      "oam_flag_histogram") != NULL);
     }
+    /*
+     * Schema 6: the direct LCD counts object. It carries counts and pointer
+     * values only, never private content.
+     */
+    {
+        static const char *const lcd_keys[] = {
+            "command_writes", "data_writes", "unknown_commands",
+            "out_of_range_writes", "reads", "display_on", "page_last",
+            "column_last"
+        };
+        long long value = -1;
+        size_t k;
+
+        TEST_ASSERT_TRUE(find_key(json, "lcd") != NULL);
+        for (k = 0u; k < sizeof(lcd_keys) / sizeof(lcd_keys[0]); k++) {
+            TEST_ASSERT_EQ(0,
+                           json_int_in(json, "\"lcd\"", lcd_keys[k], &value));
+            TEST_ASSERT_TRUE(value >= 0);
+        }
+    }
     /* Schema 3: every document states the resolved cartridge layout. */
     TEST_ASSERT_EQ(0, json_string(json, "cart_layout", cart_layout,
                                   sizeof(cart_layout)));

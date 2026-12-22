@@ -75,7 +75,7 @@ fi
 # as src/save.c owns the runner's host I/O. src/cart.c and src/boot.c are pure
 # and stay in the scanned set.
 tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
-    src/machine.c src/display.c src/prc.c src/input.c src/audio.c \
+    src/machine.c src/display.c src/prc.c src/lcd.c src/input.c src/audio.c \
     src/eeprom.c src/rtc.c src/timer256.c src/irq.c src/libretro.c
 sh tests/test_core_purity.sh
 
