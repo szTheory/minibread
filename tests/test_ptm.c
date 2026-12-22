@@ -31,6 +31,10 @@ static uint8_t test_cart[MB_TEST_CART_SIZE];
 extern const size_t mb_fixture_diag_audio_t3_size;
 extern uint8_t mb_fixture_diag_audio_t3[];
 
+/* The byte-for-byte C mirror of fixtures/diag_ptm.min. */
+extern const size_t mb_fixture_diag_ptm_size;
+extern uint8_t mb_fixture_diag_ptm[];
+
 /* The OSC3/PST0 tick rate is 2,000,000 Hz; one tick is one cycle short. */
 #define MB_TEST_TICK_PHASE \
     ((uint64_t)MB_CYCLES_PER_SECOND - (uint64_t)MB_CLK_4M / 2u)
@@ -413,6 +417,70 @@ static int test_authored_tone_fixture(void)
 }
 
 /*
+ * The authored diag_ptm probe proves the declared PTRUN and PST positions in
+ * both directions: the declared PTRUN bit 4 starts PTM_A, the alternate bit 2
+ * leaves PTM_B stopped, and the alternate PST encoding on PTM_C is read as
+ * the declared field's value 4 (31,250 Hz), not the alternate field's PST 1
+ * (500 kHz). The live counters are read through the bus, not the internal
+ * struct.
+ */
+static int test_authored_ptm_layout_probe(void)
+{
+    mb_machine m;
+    uint8_t a0 = 0u;
+    uint8_t b0 = 0u;
+    uint8_t c0 = 0u;
+    uint8_t a1 = 0u;
+    uint8_t b1 = 0u;
+    uint8_t c1 = 0u;
+
+    TEST_ASSERT_EQ(MB_TEST_CART_SIZE, mb_fixture_diag_ptm_size);
+    memset(test_bios, 0, sizeof(test_bios));
+    test_bios[0] = 0x02u; /* reset vector 0x2102 */
+    test_bios[1] = 0x21u;
+    memcpy(test_cart, mb_fixture_diag_ptm, MB_TEST_CART_SIZE);
+
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, test_bios, MB_TEST_BIOS_SIZE,
+                                           test_cart, MB_TEST_CART_SIZE));
+    mb_machine_reset(&m);
+    m.budget = 200u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&m));
+
+    /* The declared PTRUN bit 4 runs PTM_A; the alternate bit 2 does not. */
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT0_BLOCK + MB_PTM_CNT_L_OFF, &a0));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT1_BLOCK + MB_PTM_CNT_L_OFF, &b0));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, &c0));
+    TEST_ASSERT_EQ(200u, b0);
+
+    /*
+     * A 400-cycle advance is 100 ticks at PTM_A's declared 500 kHz rate and
+     * about 6 ticks at PTM_C's declared-field 31,250 Hz rate.
+     */
+    mb_ptm_advance(&m.ptm, 400u, false, NULL);
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT0_BLOCK + MB_PTM_CNT_L_OFF, &a1));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT1_BLOCK + MB_PTM_CNT_L_OFF, &b1));
+    TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
+                     MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, &c1));
+    TEST_ASSERT_EQ(b0, b1);
+    TEST_ASSERT_TRUE((uint8_t)(a0 - a1) >= 95u);
+    TEST_ASSERT_TRUE((uint8_t)(a0 - a1) <= 105u);
+    TEST_ASSERT_TRUE((uint8_t)(c0 - c1) >= 4u);
+    TEST_ASSERT_TRUE((uint8_t)(c0 - c1) <= 8u);
+    TEST_ASSERT_TRUE((uint8_t)(a0 - a1) > 5u * (uint8_t)(c0 - c1));
+
+    /* The bus read is the live counter, not a stale register byte. */
+    TEST_ASSERT_EQ(m.ptm.unit[0].cnt_l, a1);
+    TEST_ASSERT_EQ(m.ptm.unit[1].cnt_l, b1);
+    TEST_ASSERT_EQ(m.ptm.unit[2].cnt_l, c1);
+    return 0;
+}
+
+/*
  * 8-bit mode: the low and high halves are independent channels. Each has its
  * own control run bit, preset, pivot and counter, and each raises its own
  * underflow bit.
@@ -712,6 +780,7 @@ static int run_tests(void)
     failures += test_machine_device_bound();
     failures += test_inaudible_pulse_negatives();
     failures += test_authored_tone_fixture();
+    failures += test_authored_ptm_layout_probe();
     failures += test_eight_bit_channel_split();
     failures += test_sixteen_bit_interrupt_source();
     failures += test_speaker_channel_selection();
