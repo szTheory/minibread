@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "minibread/profile.h"
 
@@ -111,6 +112,86 @@ static uint32_t prc_last24(const mb_prc *prc, uint32_t addr)
     return (uint32_t)prc->last[index] |
            ((uint32_t)prc->last[index + 1u] << 8) |
            ((uint32_t)prc->last[index + 2u] << 16);
+}
+
+/*
+ * Audio window evidence. The ring stores at index (chronological % cap), so a
+ * full ring drops the oldest window. The retained chronological range starts at
+ * window_count - retained.
+ */
+static uint32_t audio_retained_count(const mb_audio *a)
+{
+    return a->window_count < MB_AUDIO_WINDOW_CAP ? a->window_count
+                                                 : MB_AUDIO_WINDOW_CAP;
+}
+
+static uint32_t audio_retained_start(const mb_audio *a)
+{
+    return a->window_count > MB_AUDIO_WINDOW_CAP
+               ? a->window_count - MB_AUDIO_WINDOW_CAP
+               : 0u;
+}
+
+static const mb_audio_window *audio_window_at(const mb_audio *a,
+                                              uint32_t chronological)
+{
+    return &a->windows[chronological % MB_AUDIO_WINDOW_CAP];
+}
+
+static bool audio_window_audible(const mb_audio_window *w)
+{
+    return w->mean_abs >= MB_AUDIO_AUDIBLE_MEAN_ABS && w->zcr > 0u;
+}
+
+typedef struct {
+    uint32_t active_windows;
+    uint32_t audible_windows;
+    uint32_t distinct_zcr;
+    uint32_t clip_permille_max;
+    bool have_first_audible;
+    uint32_t first_audible_frame;
+} mb_audio_summary;
+
+static mb_audio_summary audio_summarize(const mb_audio *a)
+{
+    mb_audio_summary s;
+    uint32_t start = audio_retained_start(a);
+    uint32_t end = a->window_count;
+    uint32_t i;
+
+    memset(&s, 0, sizeof(s));
+    for (i = start; i < end; i++) {
+        const mb_audio_window *w = audio_window_at(a, i);
+
+        if (w->mean_abs >= MB_AUDIO_ACTIVE_MEAN_ABS) {
+            s.active_windows++;
+        }
+        if (w->clip_permille > s.clip_permille_max) {
+            s.clip_permille_max = w->clip_permille;
+        }
+        if (audio_window_audible(w)) {
+            uint32_t j;
+            bool seen = false;
+
+            s.audible_windows++;
+            if (!s.have_first_audible) {
+                s.have_first_audible = true;
+                s.first_audible_frame = i * MB_AUDIO_WINDOW_FRAMES;
+            }
+            for (j = start; j < i; j++) {
+                const mb_audio_window *prev = audio_window_at(a, j);
+
+                if (audio_window_audible(prev) && prev->zcr == w->zcr) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                s.distinct_zcr++;
+            }
+        }
+    }
+    return s;
 }
 
 /*
@@ -273,6 +354,22 @@ void mb_report_human(const mb_machine *m, FILE *out)
     fprintf(out, "audio: samples=%" PRIu64 " rate=%u peak=%d clipped=%s\n",
             m->audio.generated, (unsigned)MB_AUDIO_RATE,
             (int)m->audio.peak, m->audio.clipped ? "true" : "false");
+    {
+        mb_audio_summary s = audio_summarize(&m->audio);
+
+        fprintf(out,
+                "audio_windows: retained=%u total=%u active=%u audible=%u "
+                "distinct_zcr=%u clip_permille_max=%u first_audible_frame=",
+                (unsigned)audio_retained_count(&m->audio),
+                (unsigned)m->audio.window_count, (unsigned)s.active_windows,
+                (unsigned)s.audible_windows, (unsigned)s.distinct_zcr,
+                (unsigned)s.clip_permille_max);
+        if (s.have_first_audible) {
+            fprintf(out, "%u\n", (unsigned)s.first_audible_frame);
+        } else {
+            fprintf(out, "null\n");
+        }
+    }
     if (m->eeprom.has_last_read) {
         fprintf(out, "eeprom: writes=%u reads=%u readback=0x%02X\n",
                 (unsigned)m->eeprom.writes, (unsigned)m->eeprom.reads,
@@ -452,11 +549,41 @@ void mb_report_json(const mb_machine *m, FILE *out)
                 (unsigned)m->lcd.column);
     }
     fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc.seconds);
-    fprintf(out,
-            "  \"audio\": {\"samples\": %" PRIu64 ", \"rate\": %u, "
-            "\"peak\": %d, \"clipped\": %s},\n",
-            m->audio.generated, (unsigned)MB_AUDIO_RATE,
-            (int)m->audio.peak, m->audio.clipped ? "true" : "false");
+    {
+        mb_audio_summary s = audio_summarize(&m->audio);
+        uint32_t start = audio_retained_start(&m->audio);
+        uint32_t end = m->audio.window_count;
+        uint32_t i;
+
+        fprintf(out,
+                "  \"audio\": {\"samples\": %" PRIu64 ", \"rate\": %u, "
+                "\"peak\": %d, \"clipped\": %s, \"windows\": [",
+                m->audio.generated, (unsigned)MB_AUDIO_RATE,
+                (int)m->audio.peak, m->audio.clipped ? "true" : "false");
+        for (i = start; i < end; i++) {
+            const mb_audio_window *w = audio_window_at(&m->audio, i);
+
+            fprintf(out,
+                    "%s{\"samples\": %" PRIu64 ", \"peak\": %d, "
+                    "\"mean_abs\": %u, \"zcr\": %u, \"clip_samples\": %u, "
+                    "\"clip_permille\": %u}",
+                    i == start ? "" : ", ", w->samples, (int)w->peak,
+                    (unsigned)w->mean_abs, (unsigned)w->zcr,
+                    (unsigned)w->clip_samples, (unsigned)w->clip_permille);
+        }
+        fprintf(out,
+                "], \"summary\": {\"active_windows\": %u, "
+                "\"audible_windows\": %u, \"distinct_zcr\": %u, "
+                "\"clip_permille_max\": %u, \"first_audible_frame\": ",
+                (unsigned)s.active_windows, (unsigned)s.audible_windows,
+                (unsigned)s.distinct_zcr, (unsigned)s.clip_permille_max);
+        if (s.have_first_audible) {
+            fprintf(out, "%u", (unsigned)s.first_audible_frame);
+        } else {
+            fprintf(out, "null");
+        }
+        fprintf(out, "}},\n");
+    }
     /*
      * Fixed eeprom object: "writes", "reads" and "readback". readback is the
      * decoded stored value and is null when no byte was read.

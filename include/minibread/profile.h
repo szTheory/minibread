@@ -211,13 +211,14 @@
 #define MB_AUDIO_RATE 22050u
 #define MB_AUDIO_AMP 16384
 /* MB_AUDIO_MAX_FRAMES: frames of output bound (declared profile). */
-#define MB_AUDIO_MAX_FRAMES 3600u
+#define MB_AUDIO_MAX_FRAMES 4320u
 
 /*
- * Worst-case sample buffer for MB_AUDIO_MAX_FRAMES. The fractional
- * accumulator never emits more than one extra sample per frame, so the
- * declared rate over the declared frame bound plus one sample per frame is a
- * hard upper bound. The runner's --audio-out path caps --frames at
+ * Worst-case sample buffer for MB_AUDIO_MAX_FRAMES. The 22,050 Hz sampler
+ * emits at most one extra sample per declared frame beyond the exact
+ * rate/frame ratio, so the declared rate over the declared frame bound plus
+ * one sample per frame is a hard upper bound: 22050 * 4320 / 72 + 4320 =
+ * 1,327,320 samples. The runner's --audio-out path caps --frames at
  * MB_AUDIO_MAX_FRAMES, so this buffer can never overflow.
  *
  * Unit: samples.
@@ -225,8 +226,26 @@
 #define MB_AUDIO_MAX_SAMPLES \
     (MB_AUDIO_RATE * MB_AUDIO_MAX_FRAMES / MB_FPS + MB_AUDIO_MAX_FRAMES)
 
+/*
+ * Audio window evidence (declared profile, D-03/D-14). A window closes after
+ * every MB_AUDIO_WINDOW_FRAMES declared frames; 4,320 frames yield exactly 60
+ * windows. Each window records its sample count, peak absolute sample, integer
+ * mean absolute amplitude, zero-crossing count, clip count and clip permille.
+ * At most MB_AUDIO_WINDOW_CAP closed windows are retained; the total closed
+ * count is kept separately. The thresholds classify a window for the Phase 9
+ * predicate; this phase only emits the counts.
+ */
+#define MB_AUDIO_WINDOW_FRAMES 72u
+#define MB_AUDIO_WINDOW_CAP 64u
+#define MB_AUDIO_ACTIVE_MEAN_ABS 128u
+#define MB_AUDIO_AUDIBLE_MEAN_ABS 1024u
+#define MB_AUDIO_MIN_DISTINCT_ZCR 2u
+#define MB_AUDIO_MAX_CLIP_PERMILLE 1u
+
 /* Declared input register. */
 #define MB_KEYPAD_ADDR 0x2052u
+/* Declared keypad IRQ-edge register (plan 08-03 consumes it). */
+#define MB_KEYPAD_EDGE_ADDR 0x2050u
 
 /* Declared serial EEPROM: 8 KiB, 32-byte page, 13-bit address. */
 #define MB_EEPROM_SIZE 8192u
@@ -248,6 +267,105 @@
 #define MB_TMR3_PIVOT_HI_ADDR 0x204Du
 /* MB_TIMER3_CLOCK_HZ: clocks per second (declared profile, not bus cycles). */
 #define MB_TIMER3_CLOCK_HZ 2000000u
+
+/*
+ * Declared programmable timer module (PTM) map, $2018-$204F.
+ *
+ * The PTM is ONE bus device over the whole range; the machine registers eight
+ * devices in total (MB_BUS_MAX_DEVICES stays 8). It holds three units, each
+ * with a low and a high 8-bit channel:
+ *
+ *   TMR1 / PTM_A: SCALE $2018, OSC $2019, block $2030-$2037
+ *   TMR2 / PTM_B: SCALE $201A, OSC $201B, block $2038-$203F
+ *   TMR3 / PTM_C: SCALE $201C, OSC $201D, block $2048-$204F
+ *
+ * Each block is CTRL_L, CTRL_H, PRE_L, PRE_H, PVT_L, PVT_H, CNT_L, CNT_H.
+ * $2040-$2047 is the Phase 6 256 Hz timer and unused space, so unit 2's block
+ * is at $2048, not a simple stride from $2030. The PTM device returns PASS for
+ * $2020-$202A (PM interrupt controller) and $2040-$2041 (256 Hz timer), so the
+ * earlier devices keep their ranges.
+ *
+ * Clock selection: the OSC register's PRTF bit selects the 32.768 kHz crystal
+ * (PRTF=1) or the 4 MHz oscillator (PRTF=0). The PST field selects a
+ * prescaler. The rates are declared profile values from the cited community
+ * timer tables; the two community sources disagree on the PST/PTRUN bit
+ * positions, so the chosen layout below is declared, not vendor-verified.
+ * TMR1's OSC register also holds the global oscillator enables (bit 5 for the
+ * 32.768 kHz crystal, bit 6 for the 4 MHz oscillator); a cleared enable stops
+ * every unit that selected that clock.
+ */
+#define MB_PTM_BASE 0x2018u
+#define MB_PTM_REG_SIZE 0x38u
+#define MB_PTM_UNIT_COUNT 3u
+
+#define MB_PTM_UNIT0_SCALE_ADDR 0x2018u
+#define MB_PTM_UNIT0_OSC_ADDR 0x2019u
+#define MB_PTM_UNIT1_SCALE_ADDR 0x201Au
+#define MB_PTM_UNIT1_OSC_ADDR 0x201Bu
+#define MB_PTM_UNIT2_SCALE_ADDR 0x201Cu
+#define MB_PTM_UNIT2_OSC_ADDR 0x201Du
+
+#define MB_PTM_UNIT0_BLOCK 0x2030u
+#define MB_PTM_UNIT1_BLOCK 0x2038u
+#define MB_PTM_UNIT2_BLOCK 0x2048u
+#define MB_PTM_CTRL_L_OFF 0x00u
+#define MB_PTM_CTRL_H_OFF 0x01u
+#define MB_PTM_PRE_L_OFF 0x02u
+#define MB_PTM_PRE_H_OFF 0x03u
+#define MB_PTM_PVT_L_OFF 0x04u
+#define MB_PTM_PVT_H_OFF 0x05u
+#define MB_PTM_CNT_L_OFF 0x06u
+#define MB_PTM_CNT_H_OFF 0x07u
+
+/* Declared clock constants; branch on frequency names, never an OSC number. */
+#define MB_CLK_32K 32768u
+#define MB_CLK_4M 4000000u
+
+#define MB_PTM_SCALE_PST_SHIFT 0u
+#define MB_PTM_SCALE_PST_MASK 0x07u
+
+/* OSC register: bit 3 selects the 32.768 kHz crystal (clear = 4 MHz). */
+#define MB_PTM_OSC_PRTF 0x08u
+/* TMR1 OSC global oscillator enables: bit 5 crystal, bit 6 4 MHz. */
+#define MB_PTM_OSC1_EN 0x20u
+#define MB_PTM_OSC3_EN 0x40u
+
+/*
+ * Declared control bit positions. The registers-page starting layout is
+ * chosen: MODE16 in CTRL_L bit 7, PTRUN bit 4, PSET bit 3, PTOUT bit 2 and
+ * CKSEL bit 0. The timers page places PTRUN at bit 2; plan 08-02's authored
+ * probe and the title trace pin the winner. Only PTRUN is exercised for the
+ * Phase 8 audio path.
+ */
+#define MB_PTM_CTRL_MODE16 0x80u
+#define MB_PTM_CTRL_PTRUN 0x10u
+#define MB_PTM_CTRL_PSET 0x08u
+#define MB_PTM_CTRL_PTOUT 0x04u
+#define MB_PTM_CTRL_CKSEL 0x01u
+
+/*
+ * Raised-factor mask bits, 12 in total (3 units x 2 channels x 2 events).
+ * Plan 08-01 wires only the PTM_C low-channel underflow/compare bits to the
+ * PM controller vectors $12/$14; plan 08-02 adds PTM_A/B and the high
+ * channels. The low/high event split is declared; the underflow-vs-compare
+ * vector assignment is a declared assumption pinned by the title trace.
+ */
+#define MB_PTM_RAISE_A_UNDERFLOW 0x0001u
+#define MB_PTM_RAISE_A_COMPARE 0x0002u
+#define MB_PTM_RAISE_A_HI_UNDERFLOW 0x0004u
+#define MB_PTM_RAISE_A_HI_COMPARE 0x0008u
+#define MB_PTM_RAISE_B_UNDERFLOW 0x0010u
+#define MB_PTM_RAISE_B_COMPARE 0x0020u
+#define MB_PTM_RAISE_B_HI_UNDERFLOW 0x0040u
+#define MB_PTM_RAISE_B_HI_COMPARE 0x0080u
+#define MB_PTM_RAISE_C_UNDERFLOW 0x0100u
+#define MB_PTM_RAISE_C_COMPARE 0x0200u
+#define MB_PTM_RAISE_C_HI_UNDERFLOW 0x0400u
+#define MB_PTM_RAISE_C_HI_COMPARE 0x0800u
+
+/* PTM_C low-channel vectors forwarded to the PM controller. */
+#define MB_PTM_VECTOR_C_UNDERFLOW 0x12u
+#define MB_PTM_VECTOR_C_COMPARE 0x14u
 
 /* Declared RTC: control byte then a 24-bit little-endian seconds counter. */
 #define MB_RTC_CTRL_ADDR 0x2008u

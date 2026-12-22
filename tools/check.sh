@@ -76,7 +76,7 @@ fi
 # and stay in the scanned set.
 tools/check-core-purity.sh src/bus.c src/boot.c src/cart.c src/cpu.c \
     src/machine.c src/display.c src/prc.c src/lcd.c src/input.c src/audio.c \
-    src/eeprom.c src/rtc.c src/timer256.c src/irq.c src/libretro.c
+    src/eeprom.c src/rtc.c src/timer256.c src/ptm.c src/irq.c src/libretro.c
 sh tests/test_core_purity.sh
 
 # Phase 6 handoff self-test: CI-safe. It proves the authored clean and planted
@@ -99,6 +99,10 @@ sh tools/phase7-prc-trace.sh --self-test-fixtures
 # lane; cpu-mutant-check is the full planted-variant matrix.
 make cpu-smoke
 make cpu-mutant-check
+
+# Audio/video lane: the PTM timebase, the 22,050 Hz sampler and window
+# evidence, the report schema, and the authored scene's independence.
+make av-smoke
 
 tools/check-fast.sh
 make check

@@ -84,8 +84,18 @@
  * map) and "copy_enabled_writes" (writes to PRC_MODE with the copy/LCD bit set,
  * which measures a gate the BIOS opens and clears inside one frame). Both are
  * counts only.
+ *
+ * Schema 8 adds the audio window evidence (additive to the existing "samples",
+ * "rate", "peak" and "clipped" fields): the "audio.windows" array (each entry
+ * "samples", "peak", "mean_abs", "zcr", "clip_samples", "clip_permille") and
+ * the "audio.summary" object ("active_windows", "audible_windows",
+ * "distinct_zcr", "clip_permille_max", "first_audible_frame"). The array is
+ * bounded by MB_AUDIO_WINDOW_CAP; first_audible_frame is null when no window is
+ * audible. The counts are evidence for the Phase 9 predicate; this schema does
+ * not classify a rung. The only later breaking change (the rtc scalar becoming
+ * an object) lands in plan 08-05, which keeps schema 8.
  */
-#define MB_JSON_SCHEMA_VERSION 7
+#define MB_JSON_SCHEMA_VERSION 8
 
 #define MB_EXIT_PASS 0
 #define MB_EXIT_CHECK_FAILURE 1

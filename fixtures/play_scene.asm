@@ -10,14 +10,16 @@
 ; synthetic evidence only; the declared cycle values are profile bus cycles,
 ; not a hardware-verified timing claim.
 ;
-; The entry at 0x21D0 jumps to 0x2200. The scene first writes the EEPROM
-; state byte at 0x1500, then programs the Timer 3 registers (AUD_CTRL 0,
-; AUD_VOL 3, preset 4544 at 0x204A/0x204B, pivot 2272 at 0x204C/0x204D),
-; sets PRC_MAP to 0x2400 and PRC_MODE to 0x0A, writes map entry 0 = 1,
-; and polls PRC_RATE (0x2081) and the keypad register (0x2052). On each
-; frame change it runs one EEPROM state action, then samples keypad bit 0
-; (A, active-low) and writes map entry 0 = 2 while A is held, or 1 after
-; release. Tile 0 is blank, tile 1 lights (0,0) and (1,0) and tile 2
+; The entry at 0x21D0 jumps to the PTM init trampoline at 0x2370, which
+; enables the OSC3 global oscillator (TMR1 OSC $2019 bit 6), selects OSC3 and
+; PST 0 for TMR3 ($201D/$201C), programs the 16-bit preset 4544 and pivot 2272
+; ($204A/$204B and $204C/$204D), starts TMR3 ($2048 MODE16|PTRUN) and jumps to
+; 0x2200. The scene then programs the audio control/volume registers
+; (AUD_CTRL 0, AUD_VOL 3), sets PRC_MAP to 0x2400 and PRC_MODE to 0x0A,
+; writes map entry 0 = 1, and polls PRC_RATE (0x2081) and the keypad register
+; (0x2052). On each frame change it runs one EEPROM state action, then samples
+; keypad bit 0 (A, active-low) and writes map entry 0 = 2 while A is held, or 1
+; after release. Tile 0 is blank, tile 1 lights (0,0) and (1,0) and tile 2
 ; lights the 2x2 block (0,0)..(1,1).
 ;
 ; EEPROM state machine (general-purpose RAM, outside the framebuffer and
@@ -76,7 +78,7 @@
 21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title "MINIBREAD"
 21BC: 32 50 ; "2P"
 21BE: 00 ; zero fill to 0x21CF (18 bytes)
-21D0: F3 2E 00 ; JRL 0x2200   3 bus cycles (0x21D0 + 0x002E + 2)
+21D0: F3 9E 01 ; JRL 0x2370 (PTM init trampoline)   3 bus cycles
 21D3: 00 ; zero fill to 0x21FE (44 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 
@@ -277,7 +279,31 @@
 236B: B0 04 ; state = 4 (success)
 236D: 78 00
 236F: F8
-2370: 00 ; zero fill to 0x23FF (144 bytes)
+
+; --- PTM init trampoline: 0x2370-0x2394 ---
+; Programmed before the main scene so the existing scene offsets below the
+; trampoline are unchanged. The 16-bit preset/pivot and OSC3/PST0 select give
+; the declared 440 Hz, 50% duty tone; the main scene rewrites the same
+; preset/pivot and the audio volume.
+2370: B4 20 ; BR = register window
+2372: B0 40 ; TMR1 OSC: enable the OSC3 global oscillator (bit 6)
+2374: 78 19
+2376: B0 00 ; TMR3 SCALE: PST 0
+2378: 78 1C
+237A: B0 00 ; TMR3 OSC: OSC3 (PRTF = 0)
+237C: 78 1D
+237E: B0 C0 ; preset low
+2380: 78 4A
+2382: B0 11 ; preset high (4544)
+2384: 78 4B
+2386: B0 E0 ; pivot low
+2388: 78 4C
+238A: B0 08 ; pivot high (2272)
+238C: 78 4D
+238E: B0 90 ; CTRL: MODE16 | PTRUN
+2390: 78 48
+2392: F3 6C FE ; JRL 0x2200
+2395: 00 ; zero fill to 0x23FF (107 bytes)
 
 ; --- Tile graphics: 0x2400-0x2417 (PRC_MAP = 0x2400) ---
 2400: 00 00 00 00 00 00 00 00 ; tile 0: blank default for every zero entry

@@ -29,10 +29,15 @@ it.
 | `MB_CYCLES_PER_SECOND` | `MB_BUS_CYCLES_PER_FRAME * MB_FPS` = 2,000,016 | bus cycles per second | derived | `src/rtc.c` one-second advance, `src/timer256.c` tick phase, `src/machine.c` `advance_devices` |
 | `MB_FPS` | 72 (`72u`) | frames per second | declared profile | `src/audio.c` sample accumulator, `src/libretro.c` timing metadata |
 | `MB_DEFAULT_CYCLE_BUDGET` | 1,000,000 (`1000000u`) | bus cycles | declared profile | `src/machine.c` default run bound, `src/main.c` usage and default budget |
-| `MB_AUDIO_RATE` | 22,050 (`22050u`) | samples per second | declared profile | `src/audio.c` sample generation, `src/main.c` WAV header, `src/report.c` |
-| `MB_AUDIO_MAX_FRAMES` | 3,600 (`3600u`) | frames | declared profile | `src/main.c` `--audio-out` cap |
-| `MB_AUDIO_MAX_SAMPLES` | derived | samples | derived | `src/main.c` sample buffer bound |
-| `MB_TIMER3_CLOCK_HZ` | 2,000,000 (`2000000u`) | clocks per second (not bus cycles) | declared profile | `src/audio.c` Timer 3 tone frequency |
+| `MB_AUDIO_RATE` | 22,050 (`22050u`) | samples per second | declared profile | `src/audio.c` sampler, `src/main.c` WAV header, `src/report.c` |
+| `MB_AUDIO_MAX_FRAMES` | 4,320 (`4320u`) | frames | declared profile | `src/main.c` `--audio-out` cap |
+| `MB_AUDIO_MAX_SAMPLES` | `22050 * 4320 / 72 + 4320` = 1,327,320 | samples | derived | `src/main.c` sample buffer bound, `tests/test_audio.c` |
+| `MB_AUDIO_WINDOW_FRAMES` | 72 (`72u`) | frames per window | declared profile | `src/machine.c` frame tick, `src/report.c` |
+| `MB_AUDIO_WINDOW_CAP` | 64 (`64u`) | retained windows | declared profile | `src/audio.c`, `src/report.c` |
+| `MB_TIMER3_CLOCK_HZ` | 2,000,000 (`2000000u`) | clocks per second (not bus cycles) | declared profile | `src/ptm.c` OSC3/PST0 tick rate |
+| PTM tick rate | OSC select + PST prescaler (OSC3/PST0 = 2 MHz; OSC1/PST0 = 32,768 Hz) | ticks per second | declared profile | `src/ptm.c` `unit_tick_rate` |
+| PTM tick | 1 tick per `MB_CYCLES_PER_SECOND / tick_rate` bus cycles | bus cycles per tick | derived from the canonical second | `src/ptm.c` `mb_ptm_advance` |
+| Timer 3 sound | `tick_rate / (preset + 1)`; high while `counter <= pivot` | Hz | declared profile | `src/ptm.c` `mb_ptm_speaker` |
 | `MB_RTC_SECONDS_ADDR` | 24-bit counter at `0x2009` | seconds, advanced from bus cycles | declared profile | `src/rtc.c`, `src/machine.c` |
 | RTC rate | 1 increment per `MB_CYCLES_PER_SECOND` = 2,000,016 bus cycles | bus cycles per second | declared profile | `src/rtc.c` `mb_rtc_advance`, `src/machine.c` `advance_devices` |
 | `MB_TIMER256_TICKS_PER_SECOND` | 256 (`256u`) | count increments per second | declared profile (32,768 Hz / 128) | `src/timer256.c` `mb_timer256_advance` |
@@ -84,3 +89,28 @@ phase, so one second yields exactly 256 ticks and ten seconds yield exactly
 factors (vectors `0x16`/`0x18`/`0x1A`/`0x1C`); `$2040` bit 1 is a write-1 reset
 strobe and bit 0 is the run enable. The device starts disabled, so the stock
 BIOS init path (which writes `$2040=0`) raises no factor.
+
+## PTM and audio
+
+**PTM ($2018-$204F).** The programmable timer module is one bus device with
+three units; each unit's scale/osc pair and 8-byte control/preset/pivot/count
+block are declared in `include/minibread/profile.h`. The tick rate is derived
+from the OSC select (`PRTF`) and the PST prescaler, and a unit advances only
+while TMR1's global oscillator enable for the selected clock is set. The phase
+accumulator uses the same `MB_CYCLES_PER_SECOND` relationship as the RTC and
+256 Hz timer, so the PTM is deterministic and host-clock-free. The counter
+counts down from the preset; an underflow reloads the preset and raises the
+underflow factor, and a compare match at the pivot raises the compare factor
+without resetting the counter. `MB_BUS_MAX_DEVICES` stays 8 because the whole
+PTM range is one device.
+
+**Timer 3 speaker.** The PTM_C speaker line is high while the unit runs, the
+preset is nonzero and the counter is at or below the pivot. The declared sound
+frequency is `tick_rate / (preset + 1)` and the duty is `pivot / preset`. The
+authored 440 Hz, 50% tone is OSC3/PST0 (2 MHz) with preset 4544 and pivot 2272.
+
+**Audio windows.** The sampler emits 22,050 Hz samples per instruction from the
+speaker line; a window closes every 72 declared frames. Each window records its
+sample count, peak, integer mean absolute amplitude, level-change (zero-crossing)
+count, clip count and clip permille. A constant level has zero level changes, so
+a DC offset cannot pass on peak or mean amplitude alone.

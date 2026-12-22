@@ -170,6 +170,39 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
 {
     mb_rtc_advance(&m->rtc, cycles);
     mb_timer256_advance(&m->timer256, cycles, &m->timer_raised);
+    /*
+     * The PTM advances first so the speaker line the sampler reads is the
+     * level at the end of this instruction's cycles. A guest write in the
+     * instruction is therefore visible at the next sample boundary, not at the
+     * next frame.
+     */
+    mb_ptm_advance(&m->ptm, cycles, false, &m->ptm_raised);
+    mb_audio_advance(&m->audio, cycles, mb_ptm_speaker(&m->ptm),
+                     m->regs[MB_AUD_VOL_ADDR - MB_REG_BASE],
+                     m->regs[MB_AUD_CTRL_ADDR - MB_REG_BASE]);
+}
+
+/*
+ * Forward the PTM_C low-channel raised-factor bits to the PM controller and
+ * clear them. Plan 08-01 wires only the PTM_C underflow/compare pair to vectors
+ * $12/$14; plan 08-02 adds PTM_A/B and the high channels. The controller
+ * latches the factor until the handler writes 1 to clear it, and the mask is
+ * cleared so one event is reported exactly once.
+ */
+static void forward_ptm_raised(mb_machine *m)
+{
+    uint16_t raised = m->ptm_raised;
+
+    if (raised == 0u) {
+        return;
+    }
+    if ((raised & MB_PTM_RAISE_C_UNDERFLOW) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_PTM_VECTOR_C_UNDERFLOW);
+    }
+    if ((raised & MB_PTM_RAISE_C_COMPARE) != 0u) {
+        mb_irq_raise(&m->irq, (uint8_t)MB_PTM_VECTOR_C_COMPARE);
+    }
+    m->ptm_raised = 0u;
 }
 
 /*
@@ -222,6 +255,7 @@ static mb_stop_reason service_boundary(mb_machine *m, uint32_t *cost_out,
     *cost_out = 0u;
     *accepted = false;
     forward_timer_raised(m);
+    forward_ptm_raised(m);
 
     if (m->cpu.irq_deferred || m->cpu.irq_pending) {
         return service_irq(m, cost_out, accepted);
@@ -325,6 +359,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     mb_device io;
     mb_device prc;
     mb_device lcd;
+    mb_device ptm;
     size_t cart_region;
     uint8_t *cart_base;
     bool full_layout = layout == MB_CART_LAYOUT_FULL;
@@ -333,6 +368,7 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
     mb_bus_init(&m->bus);
     mb_input_init(&m->input);
     mb_audio_init(&m->audio, NULL, 0u);
+    mb_ptm_init(&m->ptm, m->regs);
     mb_eeprom_init(&m->eeprom);
     mb_irq_init(&m->irq);
 
@@ -497,6 +533,22 @@ bool mb_machine_init_cart(mb_machine *m, uint8_t *bios, size_t bios_len,
         return false;
     }
 
+    /*
+     * Register the PTM once per instance as the eighth and final device over
+     * $2018-$204F. It is registered after the IRQ controller and the 256 Hz
+     * timer, so those earlier devices keep their sub-ranges; the PTM returns
+     * PASS there. One device keeps MB_BUS_MAX_DEVICES at 8.
+     */
+    ptm.base = MB_PTM_BASE;
+    ptm.size = MB_PTM_REG_SIZE;
+    ptm.read = mb_ptm_read;
+    ptm.write = mb_ptm_write;
+    ptm.ctx = &m->ptm;
+    if (mb_bus_add_device(&m->bus, &ptm) != MB_BUS_OK) {
+        memset(m, 0, sizeof(*m));
+        return false;
+    }
+
     m->budget = MB_DEFAULT_CYCLE_BUDGET;
     m->instr_pc = MB_RESET_VECTOR_ADDR;
     m->boot_mode = MB_BOOT_AUTHORED;
@@ -600,6 +652,8 @@ void mb_machine_fast_boot(mb_machine *m)
     mb_rtc_reset(&m->rtc);
     mb_timer256_reset(&m->timer256);
     m->timer_raised = 0u;
+    mb_ptm_reset(&m->ptm);
+    m->ptm_raised = 0u;
     mb_irq_reset(&m->irq);
 }
 
@@ -670,6 +724,9 @@ void mb_machine_reset(mb_machine *m)
     /* The 256 Hz timer starts disabled and raises nothing until the guest runs it. */
     mb_timer256_reset(&m->timer256);
     m->timer_raised = 0u;
+    /* The PTM starts stopped and clears its register window (device reset). */
+    mb_ptm_reset(&m->ptm);
+    m->ptm_raised = 0u;
     mb_irq_reset(&m->irq);
 
     if (!vector_ok) {
@@ -757,12 +814,11 @@ static void frame_tick(mb_machine *m)
     m->frame_hash_count++;
 
     /*
-     * Generate the finished frame's samples from the registers the guest
-     * wrote, before the frame index advances. A count-only machine (no bound
-     * buffer) still advances the generated count.
+     * The audio sampler already emitted this frame's samples per instruction
+     * from the PTM_C speaker line. Close the window evidence on the declared
+     * 72-frame boundary after the frame index advances; 4,320 frames yield
+     * exactly 60 windows.
      */
-    mb_audio_generate(&m->audio, m->regs);
-
     /*
      * Advance the EEPROM's self-timed write window by the same frame of
      * cycles, so a busy device becomes ready for the next poll.
@@ -770,6 +826,9 @@ static void frame_tick(mb_machine *m)
     mb_eeprom_tick(&m->eeprom, MB_BUS_CYCLES_PER_FRAME);
 
     m->frame_index++;
+    if (m->frame_index % MB_AUDIO_WINDOW_FRAMES == 0u) {
+        mb_audio_window_close(&m->audio);
+    }
     m->next_frame_cycle += (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     /*
      * In stock mode the BIOS owns the PRC registers until the handoff. The

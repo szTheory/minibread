@@ -464,6 +464,30 @@ static int assert_frames(const char *json, int have_frames,
         TEST_ASSERT_EQ(expect_audio_peak, peak);
     }
     /*
+     * Schema 8: the audio object carries the bounded window array and the
+     * counts-only summary. The array may be empty for a run shorter than one
+     * 72-frame window; the summary keys are always present.
+     */
+    {
+        static const char *const summary_keys[] = {
+            "active_windows", "audible_windows", "distinct_zcr",
+            "clip_permille_max"
+        };
+        long long value = -1;
+        size_t k;
+
+        TEST_ASSERT_TRUE(find_key(json, "windows") != NULL);
+        TEST_ASSERT_TRUE(find_key(json, "summary") != NULL);
+        for (k = 0u; k < sizeof(summary_keys) / sizeof(summary_keys[0]);
+             k++) {
+            TEST_ASSERT_EQ(0, json_int_in(json, "\"summary\"",
+                                          summary_keys[k], &value));
+            TEST_ASSERT_TRUE(value >= 0);
+        }
+        TEST_ASSERT_TRUE(find_key_in(json, "\"summary\"",
+                                     "first_audible_frame") != NULL);
+    }
+    /*
      * The eeprom object carries the write, read and decoded readback values.
      * Scope each lookup to the eeprom object: the cart object also has a
      * "writes" key earlier in the document.

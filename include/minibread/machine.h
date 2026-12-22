@@ -17,6 +17,7 @@
 #include "eeprom.h"
 #include "rtc.h"
 #include "timer256.h"
+#include "ptm.h"
 #include "irq.h"
 
 /* Bound on the retained per-frame CRC32 ring (covers the 120-frame window). */
@@ -127,6 +128,14 @@ typedef struct {
      */
     mb_timer256 timer256;
     uint8_t timer_raised;
+    /*
+     * The PTM timebase and the factor mask it raised since the last boundary.
+     * It stores through to regs[] and drives the 22,050 Hz audio sampler; the
+     * boundary forwards the PTM_C bits to the PM controller and clears the
+     * mask, exactly as the 256 Hz timer mask is forwarded.
+     */
+    mb_ptm ptm;
+    uint16_t ptm_raised;
     /*
      * The PM interrupt controller. The machine owns it and registers it as a
      * device at $2020-$202A; the CPU keeps only its entry/return state.
