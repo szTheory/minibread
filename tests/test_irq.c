@@ -505,6 +505,120 @@ static int test_ptm_disabled_raises_nothing(void)
     return 0;
 }
 
+/*
+ * A per-key raised bit is forwarded once, cleared, and delivered as its
+ * declared vector. The power key is bit 7 and maps to $2A; the handler's
+ * $2029 write of 1 clears the latched factor.
+ */
+static int test_input_mask_forwarded_once(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    /* LD A,#$80; LD BR,#$20; LD [BR:$29],A; RETE */
+    static const uint8_t handler[] = { 0xB0u, 0x80u, 0xB4u, 0x20u,
+                                       0x78u, 0x29u, 0xF9u };
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1008u, handler, sizeof(handler));
+    g_bios[0x2A] = 0x08u;
+    g_bios[0x2B] = 0x10u; /* vector 0x2A (Power) -> $1008 */
+    /* The keypad is group 6: $2021 bits 3-2, priority 1 = 0x04. */
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0x04u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 2u, 0x80u)); /* $2025 */
+
+    g_machine.input.raised = 0x80u;
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.input.raised);
+    TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
+    TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_KEYPAD_VECTOR_POWER));
+
+    g_machine.budget = 13u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_KEYPAD_VECTOR_POWER));
+    return 0;
+}
+
+/* Every key bit maps to its declared keypad vector. */
+static int test_input_all_key_vectors(void)
+{
+    static const uint8_t main_code[] = { 0xFFu, 0xFFu };
+    static const uint8_t handler[] = { 0xF9u }; /* RETE, factor stays latched */
+    static const struct {
+        uint8_t bit;
+        uint8_t vector;
+    } keys[] = {
+        { 0x80u, MB_KEYPAD_VECTOR_POWER }, { 0x40u, MB_KEYPAD_VECTOR_RIGHT },
+        { 0x20u, MB_KEYPAD_VECTOR_LEFT },  { 0x10u, MB_KEYPAD_VECTOR_DOWN },
+        { 0x08u, MB_KEYPAD_VECTOR_UP },    { 0x04u, MB_KEYPAD_VECTOR_C },
+        { 0x02u, MB_KEYPAD_VECTOR_B },     { 0x01u, MB_KEYPAD_VECTOR_A }
+    };
+    size_t i;
+
+    TEST_ASSERT_EQ(0, setup_machine());
+    poke(0x1000u, main_code, sizeof(main_code));
+    poke(0x1200u, handler, sizeof(handler));
+    for (i = 0u; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        g_bios[keys[i].vector] = 0x00u;
+        g_bios[keys[i].vector + 1u] = 0x12u;
+    }
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0x04u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 2u, 0xFFu));
+
+    g_machine.input.raised = 0xFFu;
+    g_machine.budget = 6u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.input.raised);
+    for (i = 0u; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq, keys[i].vector));
+    }
+    return 0;
+}
+
+/* A held key raises once: latching the same state again raises nothing. */
+static int test_input_held_key_raises_once(void)
+{
+    TEST_ASSERT_EQ(0, setup_machine());
+
+    /* A press raises A and the boundary forwards and clears the mask. */
+    mb_machine_set_buttons(&g_machine, (uint8_t)(1u << MB_BTN_A));
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.input.raised);
+    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
+                                    (uint8_t)MB_KEYPAD_VECTOR_A));
+
+    /* Clear the factor, then latch the same held key: no new raise. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&g_machine.bus, MB_IRQ_ACTIVE_ADDR + 2u,
+                                 0xFFu));
+    mb_machine_set_buttons(&g_machine, (uint8_t)(1u << MB_BTN_A));
+    g_machine.budget = 8u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.input.raised);
+    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
+                                     (uint8_t)MB_KEYPAD_VECTOR_A));
+    return 0;
+}
+
+/* A no-event script raises no keypad factor. */
+static int test_input_no_event_raises_nothing(void)
+{
+    TEST_ASSERT_EQ(0, setup_machine());
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR + 1u, 0x04u));
+    TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR + 2u, 0xFFu));
+
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.input.raised);
+    TEST_ASSERT_EQ(0u, g_machine.irq.active[2]);
+    return 0;
+}
+
 /* Priority 0 and the I1:I0 mask each block delivery. */
 static int test_priority_zero_and_i_mask_block(void)
 {
@@ -794,6 +908,10 @@ static int run_tests(void)
     failures += test_ptm_mask_forwarded_once();
     failures += test_ptm_all_unit_vectors();
     failures += test_ptm_disabled_raises_nothing();
+    failures += test_input_mask_forwarded_once();
+    failures += test_input_all_key_vectors();
+    failures += test_input_held_key_raises_once();
+    failures += test_input_no_event_raises_nothing();
     failures += test_priority_zero_and_i_mask_block();
     failures += test_cb_nb_gate_until_branch();
     failures += test_deferred_acceptance();

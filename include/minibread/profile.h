@@ -247,6 +247,23 @@
 /* Declared keypad IRQ-edge register (plan 08-03 consumes it). */
 #define MB_KEYPAD_EDGE_ADDR 0x2050u
 
+/*
+ * Declared keypad per-key interrupt vectors (D-04). Bit 7 is Power and maps
+ * to $2A; bits 6..0 map to $2C, $2E, $30, $32, $34, $36 and $38 in that order,
+ * matching the existing controller table. The $2050 edge byte selects, per
+ * key, the transition that raises the vector: a clear bit selects the falling
+ * (press) edge and a set bit selects the rising (release) edge. These are
+ * declared profile values, not vendor facts.
+ */
+#define MB_KEYPAD_VECTOR_POWER 0x2Au
+#define MB_KEYPAD_VECTOR_RIGHT 0x2Cu
+#define MB_KEYPAD_VECTOR_LEFT 0x2Eu
+#define MB_KEYPAD_VECTOR_DOWN 0x30u
+#define MB_KEYPAD_VECTOR_UP 0x32u
+#define MB_KEYPAD_VECTOR_C 0x34u
+#define MB_KEYPAD_VECTOR_B 0x36u
+#define MB_KEYPAD_VECTOR_A 0x38u
+
 /* Declared serial EEPROM: 8 KiB, 32-byte page, 13-bit address. */
 #define MB_EEPROM_SIZE 8192u
 #define MB_EEPROM_PAGE 32u

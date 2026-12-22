@@ -81,6 +81,12 @@ typedef struct {
      * stage is enabled.
      */
     mb_lcd lcd;
+    /*
+     * The keypad latch, the writable $2050 edge byte and the per-key raised
+     * mask. The boundary forwards every raised bit to its declared keypad
+     * vector and clears the mask, exactly as the PTM and timer masks are
+     * forwarded; the existing $2025/$2029 controller bytes gate delivery.
+     */
     mb_input input;
     mb_audio audio;
     mb_eeprom eeprom;

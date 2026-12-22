@@ -255,6 +255,46 @@ static void forward_timer_raised(mb_machine *m)
 }
 
 /*
+ * Per-key keypad edges -> declared keypad vectors (D-04). Bit 7 is Power and
+ * maps to $2A; bits 6..0 map to $2C..$38 in the controller's table order. The
+ * existing $2025 enable and $2029 factor bytes are the keypad group, so the
+ * controller already gates delivery; this only latches the factor. The mask is
+ * cleared after forwarding so one edge is reported exactly once, and a held
+ * key raises once because the input latch raises only on a real transition.
+ */
+static const struct {
+    uint8_t bit;
+    uint8_t vector;
+} mb_input_vector_map[] = {
+    { 0x80u, MB_KEYPAD_VECTOR_POWER },
+    { 0x40u, MB_KEYPAD_VECTOR_RIGHT },
+    { 0x20u, MB_KEYPAD_VECTOR_LEFT },
+    { 0x10u, MB_KEYPAD_VECTOR_DOWN },
+    { 0x08u, MB_KEYPAD_VECTOR_UP },
+    { 0x04u, MB_KEYPAD_VECTOR_C },
+    { 0x02u, MB_KEYPAD_VECTOR_B },
+    { 0x01u, MB_KEYPAD_VECTOR_A }
+};
+
+static void forward_input_raised(mb_machine *m)
+{
+    uint8_t raised = m->input.raised;
+    size_t i;
+
+    if (raised == 0u) {
+        return;
+    }
+    for (i = 0u;
+         i < sizeof(mb_input_vector_map) / sizeof(mb_input_vector_map[0]);
+         i++) {
+        if ((raised & mb_input_vector_map[i].bit) != 0u) {
+            mb_irq_raise(&m->irq, mb_input_vector_map[i].vector);
+        }
+    }
+    m->input.raised = 0u;
+}
+
+/*
  * Instruction-boundary interrupt service, shared by both run loops. Device
  * factors are latched first, then:
  *   - a protected interval (the boundary after an NB/SC write) is cleared
@@ -276,6 +316,7 @@ static mb_stop_reason service_boundary(mb_machine *m, uint32_t *cost_out,
     *accepted = false;
     forward_timer_raised(m);
     forward_ptm_raised(m);
+    forward_input_raised(m);
 
     if (m->cpu.irq_deferred || m->cpu.irq_pending) {
         return service_irq(m, cost_out, accepted);
