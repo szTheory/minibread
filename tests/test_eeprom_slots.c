@@ -16,8 +16,19 @@
 #include <string.h>
 
 #include "minibread/eeprom.h"
+#include "minibread/machine.h"
 #include "minibread/profile.h"
 #include "test.h"
+
+/* The byte-for-byte C mirror of fixtures/diag_eeprom.min. */
+extern const size_t mb_fixture_diag_eeprom_size;
+extern uint8_t mb_fixture_diag_eeprom[];
+
+#define MB_DIAG_CART_SIZE 1024u
+#define MB_DIAG_FRAMES 3u
+#define MB_DIAG_STATUS_INDEX 0x502u
+#define MB_DIAG_BOOT_PATH_INDEX 0x501u
+#define MB_DIAG_READ_VALUE_INDEX 0x500u
 
 static uint8_t image[MB_EEPROM_SIZE];
 
@@ -123,6 +134,105 @@ static int test_image_decode(void)
     return 0;
 }
 
+/*
+ * The authored diag_eeprom scene. First boot on a blank (0xFF) device must
+ * write the 8-byte marker, the settings and the timestamp, complete its
+ * bounded 0xA0 polls and read the marker back. A fresh instance that loads
+ * the stored payload must take the second-boot path: it performs no writes,
+ * reads the stored marker byte, and renders a different tile (a distinct
+ * frame hash) from the blank run.
+ */
+static int test_authored_eeprom_scene(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart_a[MB_DIAG_CART_SIZE];
+    static uint8_t cart_b[MB_DIAG_CART_SIZE];
+    static uint8_t cart_c[MB_DIAG_CART_SIZE];
+    static mb_machine first;
+    static mb_machine second;
+    static mb_machine fresh;
+    static const uint8_t marker[8] = {0x47, 0x42, 0x4D, 0x4E,
+                                      0x4D, 0x42, 0x30, 0x34};
+    static const uint8_t settings[4] = {0x01, 0x03, 0x03, 0x05};
+    static const uint8_t timestamp[10] = {0x00, 0x00, 0x00, 0x1A, 0x0C,
+                                          0x15, 0x0A, 0x1E, 0x00, 0x8C};
+    uint32_t hash_first;
+    uint32_t hash_second;
+    uint32_t hash_fresh;
+
+    TEST_ASSERT_EQ(MB_DIAG_CART_SIZE, mb_fixture_diag_eeprom_size);
+    memset(bios, 0, sizeof(bios));
+    bios[0] = 0x02u;
+    bios[1] = 0x21u;
+    memcpy(cart_a, mb_fixture_diag_eeprom, MB_DIAG_CART_SIZE);
+    memcpy(cart_b, mb_fixture_diag_eeprom, MB_DIAG_CART_SIZE);
+    memcpy(cart_c, mb_fixture_diag_eeprom, MB_DIAG_CART_SIZE);
+
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&first, bios, MB_BIOS_SIZE,
+                                           cart_a, MB_DIAG_CART_SIZE));
+    mb_machine_reset(&first);
+    first.frames_limited = true;
+    first.frame_limit = MB_DIAG_FRAMES;
+    first.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    (void)mb_machine_run(&first);
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, first.fault.reason);
+    TEST_ASSERT_MEM_EQ(marker, first.eeprom.data, sizeof(marker));
+    TEST_ASSERT_MEM_EQ(settings, first.eeprom.data + MB_EEPROM_SETTINGS_OFFSET,
+                       sizeof(settings));
+    TEST_ASSERT_MEM_EQ(timestamp,
+                       first.eeprom.data + MB_EEPROM_TIMESTAMP_OFFSET,
+                       sizeof(timestamp));
+    TEST_ASSERT_EQ(22u, first.eeprom.writes);
+    /* One failed magic probe (the first byte is 0xFF) plus the readback. */
+    TEST_ASSERT_EQ(2u, first.eeprom.reads);
+    TEST_ASSERT_EQ(0x0000u, first.eeprom.first_write_addr);
+    TEST_ASSERT_EQ(0x1FFFu, first.eeprom.last_write_addr);
+    TEST_ASSERT_EQ(0xA5u, first.ram[MB_DIAG_STATUS_INDEX]);
+    TEST_ASSERT_EQ(0u, first.ram[MB_DIAG_BOOT_PATH_INDEX]);
+    TEST_ASSERT_EQ(0x47u, first.ram[MB_DIAG_READ_VALUE_INDEX]);
+    TEST_ASSERT_EQ(2u, mb_display_lit_pixels(&first.display));
+    hash_first = mb_display_frame_hash(&first.display);
+
+    /* Fresh instance: load the first boot's raw payload before reset. */
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&second, bios, MB_BIOS_SIZE,
+                                           cart_b, MB_DIAG_CART_SIZE));
+    memcpy(second.eeprom.data, first.eeprom.data, MB_EEPROM_SIZE);
+    mb_machine_reset(&second);
+    second.frames_limited = true;
+    second.frame_limit = MB_DIAG_FRAMES;
+    second.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    (void)mb_machine_run(&second);
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, second.fault.reason);
+    TEST_ASSERT_EQ(0u, second.eeprom.writes);
+    /* Four matching magic bytes plus the stored marker byte. */
+    TEST_ASSERT_EQ(5u, second.eeprom.reads);
+    TEST_ASSERT_MEM_EQ(first.eeprom.data, second.eeprom.data, MB_EEPROM_SIZE);
+    TEST_ASSERT_EQ(0xA5u, second.ram[MB_DIAG_STATUS_INDEX]);
+    TEST_ASSERT_EQ(1u, second.ram[MB_DIAG_BOOT_PATH_INDEX]);
+    TEST_ASSERT_EQ(0x4Du, second.ram[MB_DIAG_READ_VALUE_INDEX]);
+    TEST_ASSERT_EQ(4u, mb_display_lit_pixels(&second.display));
+    hash_second = mb_display_frame_hash(&second.display);
+    TEST_ASSERT_TRUE(hash_second != hash_first);
+
+    /* A fresh blank run repeats the first-boot path and frame hash. */
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&fresh, bios, MB_BIOS_SIZE,
+                                           cart_c, MB_DIAG_CART_SIZE));
+    mb_machine_reset(&fresh);
+    fresh.frames_limited = true;
+    fresh.frame_limit = MB_DIAG_FRAMES;
+    fresh.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    (void)mb_machine_run(&fresh);
+
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, fresh.fault.reason);
+    TEST_ASSERT_EQ(0u, fresh.ram[MB_DIAG_BOOT_PATH_INDEX]);
+    hash_fresh = mb_display_frame_hash(&fresh.display);
+    TEST_ASSERT_EQ(hash_first, hash_fresh);
+    TEST_ASSERT_TRUE(hash_fresh != hash_second);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -130,6 +240,7 @@ static int run_tests(void)
     failures += test_constants();
     failures += test_offsets();
     failures += test_image_decode();
+    failures += test_authored_eeprom_scene();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: eeprom slot suite had %d failing case(s)\n",
@@ -137,7 +248,8 @@ static int run_tests(void)
         return 1;
     }
 
-    printf("PASS: eeprom six 1298-byte slots, GBMN, settings and timestamp\n");
+    printf("PASS: eeprom six 1298-byte slots, GBMN, settings, timestamp and "
+           "the authored write/poll and second-boot scene\n");
     return 0;
 }
 
