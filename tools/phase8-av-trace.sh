@@ -149,6 +149,42 @@ record_check() {
     return 0
 }
 
+# The exact field names the local mode prints and 08-07 fills. A record that
+# omits any required field is rejected even when it is otherwise clean.
+record_fields="evidence_class primary frames predicate_profile status \
+audio_active_windows audio_audible_windows audio_distinct_zcr \
+audio_clip_permille_max audio_first_audible_frame \
+input_events input_events_delivered input_polls input_first_event_frame \
+input_first_applied_frame \
+eeprom_before_crc32 eeprom_after_crc32 eeprom_changed eeprom_writes \
+eeprom_reads eeprom_first_write_addr eeprom_last_write_addr \
+fresh_process_loaded fresh_process_reads fresh_process_writes \
+fresh_process_before_crc32 fresh_process_after_crc32 \
+rtc_seconds rtc_ctrl_last rtc_writes rtc_reads \
+ptm_unit0_writes ptm_unit1_writes ptm_unit2_writes \
+ptm_underflow_raises ptm_compare_raises"
+
+record_fields_check() {
+    record_file=$1
+    missing=0
+
+    if [ ! -f "$record_file" ] || [ ! -r "$record_file" ]; then
+        printf '%s\n' "record: FAIL (missing)" >&2
+        return 1
+    fi
+    for field in $record_fields; do
+        if ! grep -Eq "^${field}:" "$record_file"; then
+            printf 'record: FAIL (missing field %s)\n' "$field" >&2
+            missing=1
+        fi
+    done
+    if [ "$missing" -ne 0 ]; then
+        return 1
+    fi
+    printf '%s\n' "record fields: ok"
+    return 0
+}
+
 # --- JSON and runner helpers (sed/awk only; no jq, no Python) --------------
 
 build_runner() {
@@ -262,7 +298,7 @@ mode_check() {
 # Validate the counts-only record. A missing record is a failure: the template
 # is tracked so 08-07 only replaces the NOT RUN values.
 mode_record_check() {
-    if record_check "$record"; then
+    if record_check "$record" && record_fields_check "$record"; then
         exit 0
     fi
     exit 4
@@ -398,10 +434,13 @@ mode_self_test() {
         fail "rtc runner"
     fi
 
-    # Record-check, both directions: the tracked template passes; each planted
-    # private family is rejected; a labeled core hash is accepted.
+    # Record-check, both directions: the tracked template passes the content
+    # rules and the required field set; each planted private family is
+    # rejected; a labeled core hash is accepted; a record missing one required
+    # field is rejected even when it is otherwise clean.
     record_ok=0
-    if record_check "$record" >/dev/null 2>&1; then
+    if record_check "$record" >/dev/null 2>&1 &&
+            record_fields_check "$record" >/dev/null 2>&1; then
         record_ok=1
     fi
 
@@ -453,19 +492,41 @@ mode_self_test() {
         non_ascii_rejected=1
     fi
 
+    # The content rules also have teeth on a complete record: a private path
+    # appended to the real template is rejected.
+    planted_record=$tmpdir/planted-record.txt
+    cp "$record" "$planted_record"
+    printf 'owner home: %sexample/private\n' "$users_prefix" >> "$planted_record"
+    planted_record_rejected=0
+    if ! record_check "$planted_record" >/dev/null 2>&1; then
+        planted_record_rejected=1
+    fi
+
+    # A record missing one required field is rejected even though its content
+    # is clean.
+    missing_field=$tmpdir/missing-field.txt
+    grep -v '^input_polls:' "$record" > "$missing_field"
+    missing_field_rejected=0
+    if ! record_fields_check "$missing_field" >/dev/null 2>&1; then
+        missing_field_rejected=1
+    fi
+
     if [ "$record_ok" = "1" ] && [ "$private_rejected" = "1" ] &&
             [ "$ext_rejected" = "1" ] &&
             [ "$discriminator_rejected" = "1" ] &&
             [ "$unlabeled_rejected" = "1" ] &&
             [ "$labeled_accepted" = "1" ] && [ "$title_rejected" = "1" ] &&
-            [ "$non_ascii_rejected" = "1" ] && [ "$failures" -eq 0 ]; then
+            [ "$non_ascii_rejected" = "1" ] &&
+            [ "$planted_record_rejected" = "1" ] &&
+            [ "$missing_field_rejected" = "1" ] && [ "$failures" -eq 0 ]; then
         printf '%s\n' "self-test: ok"
         exit 0
     fi
-    printf 'self-test: FAIL (record=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s title=%s non_ascii=%s fixtures=%s)\n' \
+    printf 'self-test: FAIL (record=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s title=%s non_ascii=%s planted=%s missing_field=%s fixtures=%s)\n' \
         "$record_ok" "$private_rejected" "$ext_rejected" \
         "$discriminator_rejected" "$unlabeled_rejected" "$labeled_accepted" \
-        "$title_rejected" "$non_ascii_rejected" "$failures" >&2
+        "$title_rejected" "$non_ascii_rejected" "$planted_record_rejected" \
+        "$missing_field_rejected" "$failures" >&2
     exit 4
 }
 
