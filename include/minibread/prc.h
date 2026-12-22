@@ -34,9 +34,11 @@ typedef struct {
 void mb_prc_init(mb_prc *p, uint8_t *regs);
 
 /*
- * Reset the device for a machine reset: clear the counters and last values and
- * re-latch the origin from the current register bytes. It does not clear the
- * register bytes, matching the existing machine reset behavior.
+ * Reset the device for a machine reset: clear the counters, the last values and
+ * the latched origin. The origin is never re-latched from the register bytes:
+ * both machine reset and fast boot zero the $2080-$208A window before calling
+ * this, so a reset-reuse consumer cannot inherit a stale scroll origin, map
+ * base or sprite base from a previous run. The caller owns the register window.
  */
 void mb_prc_reset(mb_prc *p);
 

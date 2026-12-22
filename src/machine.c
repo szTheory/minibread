@@ -656,6 +656,14 @@ void mb_machine_reset(mb_machine *m)
     m->frames_limited = false;
     m->frame_hash_count = 0u;
     memset(m->frame_hashes, 0, sizeof(m->frame_hashes));
+    /*
+     * Clear the PRC register window before the device reset, mirroring fast
+     * boot. A reset-reuse consumer (the libretro adapter resets in place) must
+     * not inherit a stale mode, map base, sprite base or latched scroll origin
+     * from a previous run. The stock BIOS rewrites these registers itself.
+     */
+    memset(&m->regs[(size_t)(MB_PRC_BASE - MB_REG_BASE)], 0,
+           (size_t)MB_PRC_REG_SIZE);
     mb_prc_reset(&m->prc);
     mb_lcd_reset(&m->lcd);
     mb_rtc_reset(&m->rtc);

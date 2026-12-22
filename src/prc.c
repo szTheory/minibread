@@ -105,33 +105,19 @@ void mb_prc_init(mb_prc *p, uint8_t *regs)
 
 void mb_prc_reset(mb_prc *p)
 {
-    uint8_t scroll_x = 0u;
-    uint8_t scroll_y = 0u;
-
-    /*
-     * A machine whose construction failed clears its register array and leaves
-     * the device unbound. Reset must stay safe in that state, so only re-latch
-     * when the register array is present.
-     */
-    if (p->regs != NULL) {
-        scroll_x = p->regs[MB_PRC_SCROLL_X_ADDR - MB_REG_BASE];
-        scroll_y = p->regs[MB_PRC_SCROLL_Y_ADDR - MB_REG_BASE];
-    }
-
     memset(p->writes, 0, sizeof(p->writes));
     memset(p->last, 0, sizeof(p->last));
     p->origin_x = 0u;
     p->origin_y = 0u;
 
     /*
-     * Re-latch from the stored register bytes so the latched origin and the
-     * array cannot disagree after a reset. The register bytes themselves are
-     * preserved, exactly as the machine reset preserves the register window.
+     * The origin is cleared, never re-latched from the register bytes. Both
+     * machine reset and fast boot zero the $2080-$208A window before calling
+     * this, so a reset-reuse consumer cannot inherit a stale scroll origin,
+     * map base, sprite base or copy-enable count from a previous run. The
+     * caller owns the register window; this device only owns its counters,
+     * last values and latched origin.
      */
-    if (p->regs != NULL) {
-        latch_scroll(p, MB_PRC_SCROLL_X_ADDR, scroll_x);
-        latch_scroll(p, MB_PRC_SCROLL_Y_ADDR, scroll_y);
-    }
 }
 
 mb_dev_result mb_prc_read(void *ctx, uint32_t addr, uint8_t *out)

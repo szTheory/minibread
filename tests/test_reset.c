@@ -96,6 +96,73 @@ static int test_reset_clears_previous_state(void)
     return 0;
 }
 
+/*
+ * Reset clears the PRC register window and the latched origin. A previous run
+ * can leave a mode, map base, sprite base and scroll origin behind; a
+ * reset-reuse consumer (the libretro adapter resets in place) must not inherit
+ * them. The witness BIOS and cartridge never write PRC, so a reset-then-run
+ * frame must still be blank with a zero register window.
+ */
+static int test_reset_clears_prc_window(void)
+{
+    mb_machine m;
+    mb_stop_reason reason;
+    uint32_t i;
+
+    prepare(&m);
+
+    /* Stale state a previous run could leave in the PRC window. */
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_MODE_ADDR, 0x3Bu));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_MAP_ADDR, 0x56u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_MAP_ADDR + 1u, 0x34u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_MAP_ADDR + 2u, 0x12u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_SPR_ADDR, 0x78u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_SCROLL_X_ADDR, 0x20u));
+    TEST_ASSERT_EQ(MB_BUS_OK,
+                   mb_bus_write8(&m.bus, MB_PRC_SCROLL_Y_ADDR, 0x10u));
+    TEST_ASSERT_EQ(0x20u, mb_prc_origin_x(&m.prc));
+    TEST_ASSERT_EQ(0x10u, mb_prc_origin_y(&m.prc));
+
+    mb_machine_reset(&m);
+
+    for (i = 0u; i < MB_PRC_REG_SIZE; i++) {
+        TEST_ASSERT_EQ(0u, m.regs[(size_t)(MB_PRC_BASE - MB_REG_BASE) + i]);
+    }
+    TEST_ASSERT_EQ(0u, mb_prc_origin_x(&m.prc));
+    TEST_ASSERT_EQ(0u, mb_prc_origin_y(&m.prc));
+
+    /*
+     * Run one declared frame through the witness path. The marker stop does
+     * not apply to step_frame, so the frame tick runs and renders the empty
+     * state. A stale mode or map base would show here.
+     */
+    reason = mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(MB_STOP_FRAMES_ELAPSED, reason);
+    /*
+     * PRC_RATE is the declared frame counter and advances at the frame tick;
+     * every other stale register must still read zero.
+     */
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_MODE_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_MAP_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_MAP_ADDR - MB_REG_BASE + 1u]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_MAP_ADDR - MB_REG_BASE + 2u]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_SPR_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_SPR_ADDR - MB_REG_BASE + 1u]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_SPR_ADDR - MB_REG_BASE + 2u]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_SCROLL_X_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0u, m.regs[MB_PRC_SCROLL_Y_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0u, mb_prc_origin_x(&m.prc));
+    TEST_ASSERT_EQ(0u, mb_prc_origin_y(&m.prc));
+    TEST_ASSERT_EQ(0u, mb_display_lit_pixels(&m.display));
+    return 0;
+}
+
 /* An unreadable reset vector is a fault, not a silent entry at address 0. */
 static int test_reset_faults_when_vector_unreadable(void)
 {
@@ -182,6 +249,7 @@ static int run_tests(void)
     failures += test_reset_state();
     failures += test_reset_vector_word();
     failures += test_reset_clears_previous_state();
+    failures += test_reset_clears_prc_window();
     failures += test_reset_faults_when_vector_unreadable();
     failures += test_cartridge_vector();
     failures += test_authored_cartridge_window();
