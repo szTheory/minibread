@@ -337,6 +337,9 @@ test-libretro: $(BUILD)/test_libretro_host $(LIBRETRO_ARTIFACT)
 $(BUILD)/play_scene_bytes.o: fixtures/play_scene_bytes.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/play_scene_bytes.c -o $@
 
+$(BUILD)/diag_audio_t3_bytes.o: fixtures/diag_audio_t3_bytes.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c fixtures/diag_audio_t3_bytes.c -o $@
+
 $(BUILD)/test_tracer.o: tests/test_tracer.c include/minibread/machine.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_tracer.c -o $@
 
@@ -496,7 +499,8 @@ $(BUILD)/test_input: $(CORE_OBJS) $(BUILD)/test_input.o
 $(BUILD)/test_audio: $(CORE_OBJS) $(BUILD)/test_audio.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
-$(BUILD)/test_ptm: $(CORE_OBJS) $(BUILD)/test_ptm.o
+$(BUILD)/test_ptm: $(CORE_OBJS) $(BUILD)/diag_audio_t3_bytes.o \
+                   $(BUILD)/test_ptm.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
 $(BUILD)/test_eeprom: $(CORE_OBJS) $(BUILD)/test_eeprom.o

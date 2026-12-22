@@ -27,6 +27,10 @@
 static uint8_t test_bios[MB_TEST_BIOS_SIZE];
 static uint8_t test_cart[MB_TEST_CART_SIZE];
 
+/* The byte-for-byte C mirror of fixtures/diag_audio_t3.min. */
+extern const size_t mb_fixture_diag_audio_t3_size;
+extern uint8_t mb_fixture_diag_audio_t3[];
+
 /* The OSC3/PST0 tick rate is 2,000,000 Hz; one tick is one cycle short. */
 #define MB_TEST_TICK_PHASE \
     ((uint64_t)MB_CYCLES_PER_SECOND - (uint64_t)MB_CLK_4M / 2u)
@@ -325,6 +329,40 @@ static int test_inaudible_pulse_negatives(void)
     return 0;
 }
 
+/*
+ * The authored diag_audio_t3 scene loads as a trimmed image, programs TMR3 and
+ * produces one audible 72-frame window with a nonzero zero-crossing count.
+ */
+static int test_authored_tone_fixture(void)
+{
+    mb_machine m;
+
+    TEST_ASSERT_EQ(MB_TEST_CART_SIZE, mb_fixture_diag_audio_t3_size);
+    memset(test_bios, 0, sizeof(test_bios));
+    test_bios[0] = 0x02u; /* reset vector 0x2102 */
+    test_bios[1] = 0x21u;
+    memcpy(test_cart, mb_fixture_diag_audio_t3, MB_TEST_CART_SIZE);
+
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, test_bios, MB_TEST_BIOS_SIZE,
+                                           test_cart, MB_TEST_CART_SIZE));
+    mb_machine_reset(&m);
+    m.frames_limited = true;
+    m.frame_limit = MB_AUDIO_WINDOW_FRAMES;
+    m.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    m.budget = (uint64_t)(MB_AUDIO_WINDOW_FRAMES + 1u) *
+               (uint64_t)MB_BUS_CYCLES_PER_FRAME;
+    (void)mb_machine_run(&m);
+
+    TEST_ASSERT_EQ(MB_AUDIO_WINDOW_FRAMES, m.frame_index);
+    TEST_ASSERT_EQ(1u, m.audio.window_count);
+    TEST_ASSERT_TRUE(m.audio.windows[0].samples > 0u);
+    TEST_ASSERT_TRUE(m.audio.windows[0].peak > 0);
+    TEST_ASSERT_TRUE(m.audio.windows[0].mean_abs >=
+                     MB_AUDIO_AUDIBLE_MEAN_ABS);
+    TEST_ASSERT_TRUE(m.audio.windows[0].zcr > 0u);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -336,6 +374,7 @@ static int run_tests(void)
     failures += test_device_pass_ranges();
     failures += test_machine_device_bound();
     failures += test_inaudible_pulse_negatives();
+    failures += test_authored_tone_fixture();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: PTM suite had %d failing case(s)\n", failures);
@@ -343,8 +382,8 @@ static int run_tests(void)
     }
 
     printf("PASS: PTM write-through, live count, tick rate, underflow, "
-           "compare, speaker polarity, PASS ranges, device bound and "
-           "inaudible-pulse negatives\n");
+           "compare, speaker polarity, PASS ranges, device bound, "
+           "inaudible-pulse negatives and the authored tone fixture\n");
     return 0;
 }
 
