@@ -9,8 +9,8 @@
 # --help) use tracked files only.
 #
 # Modes:
-#   (default)        local 4,320-frame primary trace, save and fresh-process
-#                    read. Local-only and CI-refusing.
+#   (default)        local 4,320-frame primary trace, WAV, save and
+#                    fresh-process read. Local-only and CI-refusing.
 #   --check          run tools/phase4-private-inputs.sh --check and print its
 #                    result. Local-only and CI-refusing.
 #   --self-test      CI-safe: run the authored diag_audio_t3, diag_input_irq,
@@ -557,15 +557,16 @@ mode_local() {
 
     mkdir -p "$evidence_dir"
     save=$evidence_dir/phase8-save.sav
+    wav=$evidence_dir/phase8-session.wav
     run1=$evidence_dir/phase8-run1.json
     run2=$evidence_dir/phase8-run2.json
-    rm -f "$save"
+    rm -f "$save" "$wav"
 
     rc=0
     run_with_timeout "$timeout_seconds" "$runner" --bios "$bios_path" \
         --cart "$carts_dir/$file" --boot stock --cart-layout full \
         --evidence LOCAL --frames "$session_frames" --input "$input_script" \
-        --save "$save" --json > "$run1" 2>/dev/null || rc=$?
+        --audio-out "$wav" --save "$save" --json > "$run1" 2>/dev/null || rc=$?
     if [ "$rc" -eq 124 ]; then
         printf '%s\n' "phase8-av-trace: unknown (timeout)"
         printf '%s\n' "evidence_class: LOCAL"
@@ -662,6 +663,7 @@ mode_local() {
         "$(num_field "$ptm_line" underflow_raises)"
     printf 'ptm_compare_raises: %s\n' \
         "$(num_field "$ptm_line" compare_raises)"
+    printf '%s\n' "phase8-av-trace: wav written"
     printf 'status: %s\n' "${status:-unknown}"
 
     if [ "$status" = "pass" ]; then
