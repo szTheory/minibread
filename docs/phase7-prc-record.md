@@ -82,6 +82,12 @@ The controls draw for part of the window and then disable the PRC; they are
 reported without a pass requirement. The primary keeps the map, sprite and
 copy stages enabled and produces a changing picture.
 
+The img-02 OAM histogram is neutral for the OAM flag-bit position: its single
+nonzero bucket is bucket 1 (`flags & 0x0F = 1`), no entry has the enable bit
+(bit 3) set and no entry has bit 6 set. The authored probe S10-S13 is the
+verifying evidence for the flag map; the retail histogram cannot confirm or
+falsify it.
+
 ## Success criterion 4
 
 ```text

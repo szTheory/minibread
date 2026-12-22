@@ -6,8 +6,9 @@ assumption derived from the cited community reverse-engineering, not a vendor
 fact and not a hardware-verified claim. No reference-emulator code or table was
 copied; the renderer, the device and the fixtures are original project code.
 
-The record is counts-only and public. It contains no private path, private
-filename, firmware discriminator, unlabeled hash or retail title. The CI gate
+This provenance record is public and contains no private path, private
+filename, firmware discriminator, unlabeled hash or retail title; the
+counts-only run record is `docs/phase7-prc-record.md`. The CI gate
 `tools/phase7-prc-trace.sh --record-check` enforces that and rejects a planted
 violation of each family.
 
@@ -23,7 +24,7 @@ violation of each family.
 | Scroll Y address | 0x2085 | pokemon-mini.net; pm-dev-docs registers; stock BIOS write range | MEDIUM-HIGH | boot trace and probe S6 |
 | Scroll X address | 0x2086 | pokemon-mini.net; pm-dev-docs registers | MEDIUM-HIGH | boot trace and probe S6 |
 | Sprite tile-graphic base | 0x2087-0x2089, 24-bit little-endian | pokemon-mini.net; pm-dev-docs registers | MEDIUM-HIGH | boot trace and probe S4 |
-| OAM flag bits | bit 3 enable, bit 2 invert, bit 1 V-flip, bit 0 H-flip | Data Crystal; logicplace; pokemon-mini.net | HIGH | probe S10-S13 and the retail OAM histogram |
+| OAM flag bits | bit 3 enable, bit 2 invert, bit 1 V-flip, bit 0 H-flip | Data Crystal; logicplace; pokemon-mini.net | HIGH | probe S10-S13; the retail histogram is neutral (no entry with the enable bit set) |
 | Map storage order | row-major, map[row*width + col] | pokemon-mini.net; pm-dev-docs; the 12x16 address table | HIGH | probe S6 (a transposed map changes the hash) |
 | Tile graphic order | column-major, eight bytes, LSB is the top pixel | both documentation pages | HIGH | existing tile-render unit case |
 | Sprite tile order | mask/data top-left, mask/data bottom-left, then the right half | pokemon-mini.net; pm-dev-docs | HIGH | probe S4 |
@@ -45,8 +46,11 @@ decision and measured, never silently resolved.
    enable/invert/V-flip/H-flip under bits 6/5/4/3 and the 8-bit tile index
    under bit 7. Data Crystal, logicplace and pokemon-mini.net place the flags
    at 3/2/1/0. The PM_PRC table is visibly misaligned: an 8-bit index cannot
-   live under bit 7. Pinned decision: bits 3/2/1/0. Measured by probe S13 (bit
-   6 alone draws nothing) and by the OAM flag histogram in the retail trace.
+   live under bit 7. Pinned decision: bits 3/2/1/0. Measured by probe S10-S13
+   (S13: bit 6 alone draws nothing). The retail OAM histogram is neutral for
+   the bit position: the primary title's histogram has no entry with the
+   enable bit set under either table, so it can neither confirm nor falsify
+   the pin.
 
 2. **Scroll Y address.** The logicplace LCD controller page lists X 0x2086 and
    Y 0x2087. Every other source and the stock BIOS write range say Y 0x2085
@@ -94,10 +98,17 @@ pre-handoff window:
 
 The observed data stream is 768 zero bytes, 96 per page, covering the 96x64
 panel from column 0. The boot art decoded at frame 14 lands in the PRC tile
-RAM, not in the direct data port, and the map is not populated; the valid-cart
-path clears RAM and hands off at frame 16. The direct path is implemented and
-proven by the authored unit case, but the real boot window is a zero clear and
-stays blank. The non-blank and distinct boot thresholds are not lowered.
+RAM, not in the direct data port, and the map has no nonzero entries; the
+valid-cart path clears RAM and hands off at frame 15.38. The direct path is
+implemented and proven by the authored unit case, but the real boot window is a
+zero clear and stays blank. The non-blank and distinct boot thresholds are not
+lowered.
+
+The real boot gate is a non-blank boot-screen check over either the direct-LCD
+path or the PRC map+copy path. It is not a PRC-path proof: the authored
+boot-shaped fixture and `tests/test_prc_boot.c` are the PRC-path proof. The
+gate's `copy_enabled_writes` and `map_nonzero` counts report which path the
+observed window actually exercised.
 
 ## Timing boundary
 
