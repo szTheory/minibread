@@ -104,6 +104,7 @@ check_required src || fail "the mutant matrix shrank"
 
 # --- Each mutant must make its test binary fail. ---
 count=0
+mkdir -p "$MUTANT_BUILD"
 for entry in $MUTANTS; do
     flag=${entry%%|*}
     binaries=$(printf '%s' "${entry#*|}" | tr ',' ' ')
