@@ -126,11 +126,6 @@
 #define MB_FRAMEBUFFER_BASE 0x1000u
 #define MB_FRAMEBUFFER_SIZE 768u
 #define MB_TILEMAP_BASE 0x1360u
-#define MB_TILEMAP_COLS 12u
-#define MB_TILEMAP_ROWS 16u
-#define MB_TILEMAP_SIZE 192u
-/* MB_TILEMAP_MAX_SIZE: the largest (mode 3) map, 24x16 entries. */
-#define MB_TILEMAP_MAX_SIZE 384u
 #define MB_TILE_BYTES 8u
 
 /* OAM: 24 entries of four bytes at $1300-$135F (declared profile). */
@@ -139,7 +134,6 @@
 #define MB_OAM_ENTRY_BYTES 4u
 
 /* Sprites: 16x16 built from eight 64-byte tile groups (declared profile). */
-#define MB_SPRITE_TILES 8u
 #define MB_SPRITE_TILE_BYTES 64u
 #define MB_SPRITE_SIZE 16u
 #define MB_SPRITE_ORIGIN 16u
