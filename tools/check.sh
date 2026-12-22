@@ -94,6 +94,13 @@ sh tools/phase7-prc-trace.sh --record-check
 sh tools/phase7-prc-trace.sh --self-test
 sh tools/phase7-prc-trace.sh --self-test-fixtures
 
+# Phase 8 audio/input/saves evidence gate: CI-safe. It runs the authored
+# audio, input, EEPROM and RTC scenes, asserts the expected audible,
+# poll/event, 36-poll and RTC counts, and proves the counts-only record check
+# in both directions. The local 4,320-frame trace refuses in CI and stays out.
+sh tools/phase8-av-trace.sh --self-test
+sh tools/phase8-av-trace.sh --record-check
+
 # CPU conformance gates: the coverage manifest and the mutant matrix fail
 # early with a clear line, before the slower full check. cpu-smoke is the fast
 # lane; cpu-mutant-check is the full planted-variant matrix.

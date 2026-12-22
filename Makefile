@@ -696,6 +696,15 @@ phase7-prc-trace-check: $(BUILD)/minibread
 	sh tools/phase7-prc-trace.sh --self-test
 	sh tools/phase7-prc-trace.sh --self-test-fixtures
 
+# Phase 8 audio/input/saves evidence gate: the CI-safe authored-fixture
+# self-test and the counts-only record check. The local trace mode refuses in
+# CI and stays out; the private 4,320-frame run is the plan 08-07 checkpoint.
+phase8-av-trace-check: $(BUILD)/minibread $(BUILD)/test_ptm \
+                       $(BUILD)/test_audio $(BUILD)/test_input \
+                       $(BUILD)/test_eeprom $(BUILD)/test_eeprom_slots \
+                       $(BUILD)/test_rtc $(BUILD)/test_rtc_halt
+	sh tests/phase8-av-trace.sh
+
 test-integration: test-unit $(BUILD)/test_faults $(BUILD)/test_runner \
                    $(BUILD)/test_scenario $(BUILD)/minibread
 	./tests/run_tests.sh
@@ -897,5 +906,6 @@ clean:
         play-scenario check check-fast sweep-local libretro test-libretro \
         cpu-smoke cpu-coverage cpu-vectors cpu-vectors-check cpu-mutant-check \
         prc-smoke av-smoke phase6-handoff-check phase7-prc-trace-check \
+        phase8-av-trace-check \
         lib install \
         install-core uninstall dist dist-check repro-check release clean
