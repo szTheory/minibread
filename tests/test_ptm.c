@@ -69,6 +69,31 @@ static void step_tick(mb_ptm *p, uint16_t *raised)
     mb_ptm_advance(p, 1u, false, raised);
 }
 
+/* Advance one unit exactly one 2 MHz tick (both channel phases armed). */
+static void step_unit_tick(mb_ptm *p, size_t index, uint16_t *raised)
+{
+    p->unit[index].phase_l = MB_TEST_TICK_PHASE;
+    p->unit[index].phase_h = MB_TEST_TICK_PHASE;
+    mb_ptm_advance(p, 1u, false, raised);
+}
+
+static uint32_t block_addr_for_test(size_t index)
+{
+    static const uint32_t bases[MB_PTM_UNIT_COUNT] = {
+        MB_PTM_UNIT0_BLOCK, MB_PTM_UNIT1_BLOCK, MB_PTM_UNIT2_BLOCK
+    };
+
+    return bases[index];
+}
+
+static uint8_t read_cnt_byte(const mb_ptm *p, size_t index, uint8_t offset)
+{
+    uint8_t value = 0u;
+
+    (void)mb_ptm_read((void *)p, block_addr_for_test(index) + offset, &value);
+    return value;
+}
+
 static uint16_t read_counter(const mb_ptm *p)
 {
     uint8_t lo = 0u;
@@ -363,6 +388,237 @@ static int test_authored_tone_fixture(void)
     return 0;
 }
 
+/*
+ * 8-bit mode: the low and high halves are independent channels. Each has its
+ * own control run bit, preset, pivot and counter, and each raises its own
+ * underflow bit.
+ */
+static int test_eight_bit_channel_split(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+    int i;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x00u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 5u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_L_OFF, 2u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_H_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 7u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_H_OFF, 3u);
+
+    /* The two preset writes must not overwrite each other's counter. */
+    TEST_ASSERT_EQ(5u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(7u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+
+    /* Both channels count down independently. */
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(4u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(6u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    TEST_ASSERT_EQ(0u, raised);
+
+    /* Five more ticks underflow only the low channel (preset 5). */
+    for (i = 0; i < 4; i++) {
+        step_unit_tick(&p, 0u, &raised);
+    }
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(5u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(1u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_UNDERFLOW) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_HI_UNDERFLOW) == 0u);
+
+    /* Two more ticks underflow only the high channel (preset 7). */
+    step_unit_tick(&p, 0u, &raised);
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(3u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(7u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_HI_UNDERFLOW) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_UNDERFLOW) == 0u);
+
+    /* A stopped low channel raises nothing even while the high channel runs. */
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_H_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 1u);
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_UNDERFLOW) == 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_HI_UNDERFLOW) != 0u);
+    return 0;
+}
+
+/*
+ * 16-bit mode: the low control supplies the clock, the high control is
+ * ignored, the low underflow is disabled and the high channel supplies the
+ * interrupt.
+ */
+static int test_sixteen_bit_interrupt_source(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x00u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 2u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 0u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_L_OFF, 1u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_H_OFF, 0u);
+
+    /* 2 -> 1, then the tick that starts at the pivot raises the high compare. */
+    step_unit_tick(&p, 0u, &raised);
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(0u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_HI_COMPARE) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_COMPARE) == 0u);
+
+    /* The tick that starts at zero reloads the full preset and raises high. */
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(2u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_HI_UNDERFLOW) != 0u);
+    TEST_ASSERT_TRUE((raised & MB_PTM_RAISE_A_UNDERFLOW) == 0u);
+
+    /* A stopped low control cannot be started by the high control. */
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)MB_PTM_CTRL_MODE16);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_H_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 2u);
+    raised = 0u;
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(2u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(0u, raised);
+    return 0;
+}
+
+/* The PTM_C speaker uses the low channel in 8-bit mode and the pair in 16-bit. */
+static int test_speaker_channel_selection(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+
+    /* 8-bit: the low channel decides, not the combined counter. */
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT2_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_L_OFF, 10u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PVT_L_OFF, 5u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CTRL_H_OFF,
+                 (uint8_t)MB_PTM_CTRL_PTRUN);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_H_OFF, 20u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PVT_H_OFF, 15u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, 6u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_H_OFF, 3u);
+    TEST_ASSERT_TRUE(!mb_ptm_speaker(&p));
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, 4u);
+    TEST_ASSERT_TRUE(mb_ptm_speaker(&p));
+
+    /* 16-bit: the combined counter and pivot decide. */
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT2_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_L_OFF, 0x02u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_H_OFF, 0x01u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PVT_L_OFF, 0x80u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_PVT_H_OFF, 0x00u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, 0x81u);
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_H_OFF, 0x00u);
+    TEST_ASSERT_TRUE(!mb_ptm_speaker(&p));
+    mb_ptm_write(&p, MB_PTM_UNIT2_BLOCK + MB_PTM_CNT_L_OFF, 0x70u);
+    TEST_ASSERT_TRUE(mb_ptm_speaker(&p));
+    return 0;
+}
+
+/*
+ * Every declared PST/OSC pair produces exactly its rate over one declared
+ * second. A 16-bit preset of 0xFFFF leaves the live counter at
+ * 0xFFFF - (rate mod 65536), so one call proves the whole table.
+ */
+static int test_prescaler_rates_all_pairs(void)
+{
+    static const uint32_t osc1_divider[8] = {
+        1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u
+    };
+    static const uint32_t osc3_divider[8] = {
+        2u, 8u, 32u, 64u, 128u, 256u, 1024u, 4096u
+    };
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint8_t pst;
+    int osc;
+
+    for (osc = 0; osc < 2; osc++) {
+        for (pst = 0u; pst < 8u; pst++) {
+            uint32_t rate = osc == 0 ? MB_CLK_32K / osc1_divider[pst]
+                                     : MB_CLK_4M / osc3_divider[pst];
+            uint16_t expected =
+                (uint16_t)(0xFFFFu - (rate % 65536u));
+            uint16_t actual;
+
+            setup(regs, &p);
+            /* Unit 0's OSC holds both the global enables and its own PRTF. */
+            mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR,
+                         osc == 0 ? (uint8_t)(MB_PTM_OSC1_EN |
+                                              MB_PTM_OSC3_EN |
+                                              MB_PTM_OSC_PRTF)
+                                  : (uint8_t)(MB_PTM_OSC1_EN |
+                                              MB_PTM_OSC3_EN));
+            mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, pst);
+            mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
+                         (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
+            mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 0xFFu);
+            mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 0xFFu);
+            mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_L_OFF, 0xFFu);
+            mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PVT_H_OFF, 0xFFu);
+            mb_ptm_advance(&p, MB_CYCLES_PER_SECOND, false, NULL);
+            actual = (uint16_t)(read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF) |
+                                ((uint16_t)read_cnt_byte(
+                                     &p, 0u, MB_PTM_CNT_H_OFF) << 8));
+            TEST_ASSERT_EQ(expected, actual);
+        }
+    }
+    return 0;
+}
+
+/* A 16-bit CNT read returns the live high byte, not the last written byte. */
+static int test_live_count_high_byte(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
+                 (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 0x34u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 0x12u);
+    TEST_ASSERT_EQ(0x12u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    TEST_ASSERT_EQ(0x34u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(0x12u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    TEST_ASSERT_EQ(0x33u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -375,6 +631,11 @@ static int run_tests(void)
     failures += test_machine_device_bound();
     failures += test_inaudible_pulse_negatives();
     failures += test_authored_tone_fixture();
+    failures += test_eight_bit_channel_split();
+    failures += test_sixteen_bit_interrupt_source();
+    failures += test_speaker_channel_selection();
+    failures += test_prescaler_rates_all_pairs();
+    failures += test_live_count_high_byte();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: PTM suite had %d failing case(s)\n", failures);
@@ -382,8 +643,9 @@ static int run_tests(void)
     }
 
     printf("PASS: PTM write-through, live count, tick rate, underflow, "
-           "compare, speaker polarity, PASS ranges, device bound, "
-           "inaudible-pulse negatives and the authored tone fixture\n");
+           "compare, speaker polarity, 8/16-bit channels, every PST/OSC "
+           "rate, PASS ranges, device bound, inaudible-pulse negatives and "
+           "the authored tone fixture\n");
     return 0;
 }
 
