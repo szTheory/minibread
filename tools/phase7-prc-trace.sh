@@ -160,6 +160,21 @@ record_check() {
     return 0
 }
 
+# The one labeled core hash in a record, or empty. The value is public (the
+# shipped artifact hash), never a private input hash.
+record_core_hash() {
+    sed -n 's/^core_sha256=\([0-9a-fA-F]\{64\}\)$/\1/p' "$1" | head -n 1
+}
+
+# Predicate: the record's labeled core hash matches the rebuilt artifact hash.
+core_hash_matches() {
+    recorded=$(record_core_hash "$1")
+    if [ -n "$recorded" ] && [ "$recorded" = "$2" ]; then
+        return 0
+    fi
+    return 1
+}
+
 mode_record_check() {
     ok=1
     if ! record_check "$provenance"; then
@@ -234,6 +249,22 @@ mode_self_test() {
     if record_check "$labeled" >/dev/null 2>&1; then
         labeled_accepted=1
     fi
+    # The labeled core hash must match the rebuilt artifact and must reject a
+    # mismatch or an unlabeled record. This proves the WR-01 comparison in the
+    # CI-safe direction without building or reading private input.
+    other64=$(printf 'fedcba9876543210%.0s' 1 2 3 4)
+    hash_match=0
+    if core_hash_matches "$labeled" "$hex64"; then
+        hash_match=1
+    fi
+    hash_mismatch_rejected=0
+    if ! core_hash_matches "$labeled" "$other64"; then
+        hash_mismatch_rejected=1
+    fi
+    hash_unlabeled_rejected=0
+    if ! core_hash_matches "$unlabeled" "$hex64"; then
+        hash_unlabeled_rejected=1
+    fi
     title_rejected=0
     if ! record_check "$title_like" >/dev/null 2>&1; then
         title_rejected=1
@@ -248,14 +279,19 @@ mode_self_test() {
             [ "$ext_rejected" = "1" ] &&
             [ "$discriminator_rejected" = "1" ] &&
             [ "$unlabeled_rejected" = "1" ] &&
-            [ "$labeled_accepted" = "1" ] && [ "$title_rejected" = "1" ] &&
+            [ "$labeled_accepted" = "1" ] &&
+            [ "$hash_match" = "1" ] &&
+            [ "$hash_mismatch_rejected" = "1" ] &&
+            [ "$hash_unlabeled_rejected" = "1" ] &&
+            [ "$title_rejected" = "1" ] &&
             [ "$non_ascii_rejected" = "1" ]; then
         printf '%s\n' "self-test: ok"
         exit 0
     fi
-    printf 'self-test: FAIL (record=%s counts=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s title=%s non_ascii=%s)\n' \
+    printf 'self-test: FAIL (record=%s counts=%s private=%s ext=%s discriminator=%s unlabeled=%s labeled=%s hash=%s/%s/%s title=%s non_ascii=%s)\n' \
         "$record_ok" "$counts_ok" "$private_rejected" "$ext_rejected" \
         "$discriminator_rejected" "$unlabeled_rejected" "$labeled_accepted" \
+        "$hash_match" "$hash_mismatch_rejected" "$hash_unlabeled_rejected" \
         "$title_rejected" "$non_ascii_rejected" >&2
     exit 4
 }
@@ -917,9 +953,8 @@ mode_libretro() {
     # The record carries the one public artifact hash. Compare it with the
     # artifact just rebuilt at this tree so a core change cannot leave the
     # record's "artifact used for this run" claim stale.
-    record_hash=$(sed -n 's/^core_sha256=\([0-9a-fA-F]\{64\}\)$/\1/p' \
-        "$record" | head -n 1)
-    if [ -n "$record_hash" ] && [ "$record_hash" != "$core_hash" ]; then
+    record_hash=$(record_core_hash "$record")
+    if [ -n "$record_hash" ] && ! core_hash_matches "$record" "$core_hash"; then
         printf '%s\n' "libretro_gate: fail (core_hash_mismatch)"
         exit 4
     fi
