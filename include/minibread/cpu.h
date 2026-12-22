@@ -95,12 +95,16 @@ typedef struct {
      * request; irq_deferred is the protected-interval flag set by an
      * instruction that writes NB or SC and cleared at the next instruction
      * boundary; halted is the HALT/SLP idle state. The PM priority groups,
-     * write-1-to-clear factors and nesting rules belong to Phase 6.
+     * write-1-to-clear factors and nesting rules belong to Phase 6. sleeping
+     * is true only for SLP (0xCE/0xAF): it is the standby state that pauses
+     * the PTM, while HALT (0xCE/0xAE) sets halted only and leaves every device
+     * running.
      */
     uint8_t irq_level;
     bool irq_pending;
     bool irq_deferred;
     bool halted;
+    bool sleeping;
     mb_exception_request irq_request;
 } mb_cpu;
 

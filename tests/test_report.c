@@ -355,6 +355,25 @@ static int assert_common(const char *json, const char *expect_status)
         TEST_ASSERT_TRUE(find_key_in(json, "\"input\"",
                                      "first_applied_frame") != NULL);
     }
+    /*
+     * Schema 8: the rtc object carries the guest-cycle seconds counter, the
+     * last guest-written control byte and the handled read/write counts. It is
+     * an object, not the retired scalar, and every field is a number.
+     */
+    {
+        static const char *const rtc_keys[] = {
+            "seconds", "ctrl_last", "writes", "reads"
+        };
+        long long value = -1;
+        size_t k;
+
+        TEST_ASSERT_TRUE(find_key(json, "rtc") != NULL);
+        for (k = 0u; k < sizeof(rtc_keys) / sizeof(rtc_keys[0]); k++) {
+            TEST_ASSERT_EQ(0,
+                           json_int_in(json, "\"rtc\"", rtc_keys[k], &value));
+            TEST_ASSERT_TRUE(value >= 0);
+        }
+    }
     return 0;
 }
 
@@ -676,11 +695,63 @@ static int constructed_save_evidence(void)
     return 0;
 }
 
+/*
+ * The rtc object reports the exact counter, last control byte and counts.
+ * A constructed machine with a known counter and handled accesses must carry
+ * those values, not a hardcoded scalar.
+ */
+static int constructed_rtc_object(void)
+{
+    mb_machine m;
+    FILE *file;
+    char json[4096];
+    long long value = -1;
+
+    memset(&m, 0, sizeof(m));
+    m.fault.reason = MB_STOP_FRAMES_ELAPSED;
+    m.rtc.seconds = 0x010203u;
+    m.rtc.ctrl_last = 0x03u;
+    m.rtc.writes = 4u;
+    m.rtc.reads = 7u;
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_json(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed rtc document\n");
+        return 1;
+    }
+    fclose(file);
+
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"rtc\"", "seconds", &value));
+    TEST_ASSERT_EQ(0x010203LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"rtc\"", "ctrl_last", &value));
+    TEST_ASSERT_EQ(3LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"rtc\"", "writes", &value));
+    TEST_ASSERT_EQ(4LL, value);
+    TEST_ASSERT_EQ(0, json_int_in(json, "\"rtc\"", "reads", &value));
+    TEST_ASSERT_EQ(7LL, value);
+
+    file = tmpfile();
+    TEST_ASSERT_TRUE(file != NULL);
+    mb_report_human(&m, file);
+    if (read_document(file, json, sizeof(json)) != 0) {
+        fclose(file);
+        fprintf(stderr, "FAIL: cannot read constructed rtc text\n");
+        return 1;
+    }
+    fclose(file);
+    TEST_ASSERT_TRUE(strstr(json,
+                            "rtc: seconds=66051 ctrl_last=3 writes=4 reads=7")
+                     != NULL);
+    return 0;
+}
+
 static int constructed_save_refusal(void)
 {
     FILE *file;
     char json[4096];
-
     file = tmpfile();
     TEST_ASSERT_TRUE(file != NULL);
     mb_report_save_refusal_json(MB_SAVE_ERR_MAGIC, file);
@@ -1291,6 +1362,7 @@ int main(int argc, char **argv)
         failures += constructed_pass();
         failures += constructed_frames();
         failures += constructed_save_evidence();
+        failures += constructed_rtc_object();
         failures += constructed_save_refusal();
         failures += constructed_wide_audio();
         failures += constructed_unsupported();

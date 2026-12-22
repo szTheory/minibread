@@ -181,9 +181,10 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
      * The PTM advances first so the speaker line the sampler reads is the
      * level at the end of this instruction's cycles. A guest write in the
      * instruction is therefore visible at the next sample boundary, not at the
-     * next frame.
+     * next frame. SLP pauses the PTM; HALT does not. The RTC above advances
+     * through both states because it is the guest time authority.
      */
-    mb_ptm_advance(&m->ptm, cycles, false, &m->ptm_raised);
+    mb_ptm_advance(&m->ptm, cycles, m->cpu.sleeping, &m->ptm_raised);
     mb_audio_advance(&m->audio, cycles, mb_ptm_speaker(&m->ptm),
                      m->regs[MB_AUD_VOL_ADDR - MB_REG_BASE],
                      m->regs[MB_AUD_CTRL_ADDR - MB_REG_BASE]);

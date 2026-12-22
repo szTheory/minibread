@@ -93,8 +93,12 @@
  * "distinct_zcr", "clip_permille_max", "first_audible_frame"). The array is
  * bounded by MB_AUDIO_WINDOW_CAP; first_audible_frame is null when no window is
  * audible. The counts are evidence for the Phase 9 predicate; this schema does
- * not classify a rung. The only later breaking change (the rtc scalar becoming
- * an object) lands in plan 08-05, which keeps schema 8.
+ * not classify a rung. The one breaking change declared early in 08-01 lands
+ * here: the former scalar "rtc" seconds value is now an object
+ * ("seconds", "ctrl_last", "writes", "reads"). The schema version stays 8
+ * because 08-01 declared the shape change in advance; ctrl_last is the most
+ * recent control byte a guest wrote (0 on a reset-armed device no guest has
+ * written), and the two counts are handled control/seconds accesses.
  *
  * Schema 8 also adds the top-level "input" object: "events" (the loaded
  * scripted event count), "events_delivered" (the applied count), "polls" (guest

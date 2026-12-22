@@ -350,7 +350,10 @@ void mb_report_human(const mb_machine *m, FILE *out)
                 (unsigned)m->lcd.page,
                 (unsigned)m->lcd.column);
     }
-    fprintf(out, "rtc: %u\n", (unsigned)m->rtc.seconds);
+    fprintf(out,
+            "rtc: seconds=%u ctrl_last=%u writes=%u reads=%u\n",
+            (unsigned)m->rtc.seconds, (unsigned)m->rtc.ctrl_last,
+            (unsigned)m->rtc.writes, (unsigned)m->rtc.reads);
     fprintf(out, "audio: samples=%" PRIu64 " rate=%u peak=%d clipped=%s\n",
             m->audio.generated, (unsigned)MB_AUDIO_RATE,
             (int)m->audio.peak, m->audio.clipped ? "true" : "false");
@@ -623,7 +626,11 @@ void mb_report_json(const mb_machine *m, FILE *out)
                 (unsigned)m->lcd.page,
                 (unsigned)m->lcd.column);
     }
-    fprintf(out, "  \"rtc\": %u,\n", (unsigned)m->rtc.seconds);
+    fprintf(out,
+            "  \"rtc\": {\"seconds\": %u, \"ctrl_last\": %u, \"writes\": %u, "
+            "\"reads\": %u},\n",
+            (unsigned)m->rtc.seconds, (unsigned)m->rtc.ctrl_last,
+            (unsigned)m->rtc.writes, (unsigned)m->rtc.reads);
     {
         mb_audio_summary s = audio_summarize(&m->audio);
         uint32_t start = audio_retained_start(&m->audio);

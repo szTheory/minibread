@@ -208,6 +208,51 @@ static int test_seconds_registers(void)
     return 0;
 }
 
+/* The read/write counters and the last control byte are reported. */
+static int test_counters_and_ctrl_last(void)
+{
+    mb_rtc rtc;
+    uint8_t out = 0u;
+
+    mb_rtc_init(&rtc);
+    TEST_ASSERT_EQ(0u, rtc.writes);
+    TEST_ASSERT_EQ(0u, rtc.reads);
+    TEST_ASSERT_EQ(0u, rtc.ctrl_last);
+
+    TEST_ASSERT_EQ(MB_DEV_HANDLED,
+                   mb_rtc_write(&rtc, MB_RTC_CTRL_ADDR, 0x02u));
+    TEST_ASSERT_EQ(1u, rtc.writes);
+    TEST_ASSERT_EQ(0x02u, rtc.ctrl_last);
+    write_seconds(&rtc, 0x000102u);
+    TEST_ASSERT_EQ(4u, rtc.writes);
+
+    TEST_ASSERT_EQ(MB_DEV_HANDLED,
+                   mb_rtc_read(&rtc, MB_RTC_CTRL_ADDR, &out));
+    TEST_ASSERT_EQ(1u, rtc.reads);
+    TEST_ASSERT_EQ(MB_DEV_HANDLED,
+                   mb_rtc_read(&rtc, MB_RTC_SECONDS_ADDR, &out));
+    TEST_ASSERT_EQ(MB_DEV_HANDLED,
+                   mb_rtc_read(&rtc, MB_RTC_SECONDS_ADDR + 1u, &out));
+    TEST_ASSERT_EQ(MB_DEV_HANDLED,
+                   mb_rtc_read(&rtc, MB_RTC_SECONDS_ADDR + 2u, &out));
+    TEST_ASSERT_EQ(4u, rtc.reads);
+
+    /* An unclaimed address is a PASS and increments nothing. */
+    TEST_ASSERT_EQ(MB_DEV_PASS,
+                   mb_rtc_read(&rtc, MB_RTC_SECONDS_ADDR + 3u, &out));
+    TEST_ASSERT_EQ(MB_DEV_PASS, mb_rtc_write(&rtc, 0x200Cu, 0u));
+    TEST_ASSERT_EQ(4u, rtc.reads);
+    TEST_ASSERT_EQ(4u, rtc.writes);
+
+    /* The reset preserves seconds but clears the per-run evidence counters. */
+    mb_rtc_reset(&rtc);
+    TEST_ASSERT_EQ(0x000102u, rtc.seconds);
+    TEST_ASSERT_EQ(0u, rtc.writes);
+    TEST_ASSERT_EQ(0u, rtc.reads);
+    TEST_ASSERT_EQ(0u, rtc.ctrl_last);
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -221,6 +266,7 @@ static int run_tests(void)
     failures += test_injected_survives_reset();
     failures += test_bios_reset_then_run();
     failures += test_seconds_registers();
+    failures += test_counters_and_ctrl_last();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: rtc suite had %d failing case(s)\n", failures);

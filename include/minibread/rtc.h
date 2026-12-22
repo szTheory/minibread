@@ -21,8 +21,15 @@
  *   - $2009-$200B read and write the little-endian 24-bit seconds counter.
  *
  * The counter advances once per MB_CYCLES_PER_SECOND bus cycles and keeps
- * counting through HALT, because the machine charges the HALT idle cost and
- * advances the devices with it.
+ * counting through HALT and SLP, because the machine charges the idle cost and
+ * advances the devices with it. The counter is the guest time authority; it
+ * never pauses for a CPU standby state.
+ *
+ * Evidence counters: every handled control or seconds read increments
+ * reads, every handled control or seconds write increments writes, and
+ * ctrl_last stores the most recent control byte a guest wrote (a reset-armed
+ * device that no guest has written reports 0). These are counts and a fixed
+ * byte only; no host clock, path or identity is involved.
  *
  * Provenance: the register layout, the reset/run bits and the 1 Hz rate are
  * declared profile values derived from the cited community documentation
@@ -31,8 +38,11 @@
  */
 typedef struct {
     uint8_t ctrl;      /* $2008, stored as written */
+    uint8_t ctrl_last; /* most recent control byte a guest wrote */
     uint32_t seconds;  /* 24-bit little-endian counter, masked on every add */
     uint64_t phase;    /* elapsed bus cycles toward the next second */
+    uint32_t writes;   /* handled control/seconds writes */
+    uint32_t reads;    /* handled control/seconds reads */
 } mb_rtc;
 
 /* Clear the device to a stopped, zeroed state. */

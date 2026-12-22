@@ -463,6 +463,7 @@ mb_stop_reason mb_cpu_service_irq(mb_cpu *cpu, mb_bus *bus, mb_fault *fault,
                         (uint8_t)(cpu->irq_level << 6));
     cpu->irq_pending = false;
     cpu->halted = false;
+    cpu->sleeping = false;
     *cost_out = MB_EXCEPTION_ENTRY_BUS_CYCLES;
     *delivered = true;
     return MB_STOP_NONE;
@@ -1540,7 +1541,14 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
         if (row == NULL || !row->valid) {
             return record_unsupported(ctx);
         }
+        /*
+         * HALT (AE) and SLP (AF) both enter the idle state, but only SLP
+         * pauses the PTM. The machine reads sleeping when it advances the
+         * devices, so the RTC keeps guest time in both states while the PTM
+         * stops for SLP and resumes when an accepted interrupt clears it.
+         */
         cpu->halted = true;
+        cpu->sleeping = (sub == 0xAFu);
         *cost_out = row_cost(row);
         return MB_STOP_NONE;
     }
@@ -2195,6 +2203,7 @@ void mb_cpu_reset(mb_cpu *cpu, uint16_t entry_pc)
     cpu->irq_pending = false;
     cpu->irq_deferred = false;
     cpu->halted = false;
+    cpu->sleeping = false;
     cpu->irq_request.vector = 0u;
     cpu->irq_request.level = 0u;
 }

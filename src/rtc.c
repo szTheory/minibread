@@ -41,16 +41,18 @@ void mb_rtc_advance(mb_rtc *rtc, uint32_t cycles)
 
 mb_dev_result mb_rtc_read(void *ctx, uint32_t addr, uint8_t *out)
 {
-    const mb_rtc *rtc = ctx;
+    mb_rtc *rtc = ctx;
     uint32_t shift;
 
     if (addr == MB_RTC_CTRL_ADDR) {
+        rtc->reads++;
         *out = rtc->ctrl;
         return MB_DEV_HANDLED;
     }
     if (addr >= MB_RTC_SECONDS_ADDR &&
         (addr - MB_RTC_SECONDS_ADDR) < RTC_SECONDS_BYTES) {
         shift = (addr - MB_RTC_SECONDS_ADDR) * 8u;
+        rtc->reads++;
         *out = (uint8_t)((rtc->seconds >> shift) & 0xFFu);
         return MB_DEV_HANDLED;
     }
@@ -66,7 +68,9 @@ mb_dev_result mb_rtc_write(void *ctx, uint32_t addr, uint8_t value)
     if (addr == MB_RTC_CTRL_ADDR) {
         uint8_t before = rtc->ctrl;
 
+        rtc->writes++;
         rtc->ctrl = value;
+        rtc->ctrl_last = value;
         /*
          * The reset bit is a write-1 strobe on the 0->1 edge only, so a
          * repeated $02 write cannot keep clearing a running counter. The
@@ -83,6 +87,7 @@ mb_dev_result mb_rtc_write(void *ctx, uint32_t addr, uint8_t value)
         (addr - MB_RTC_SECONDS_ADDR) < RTC_SECONDS_BYTES) {
         shift = (addr - MB_RTC_SECONDS_ADDR) * 8u;
         mask = 0xFFu << shift;
+        rtc->writes++;
         rtc->seconds = (rtc->seconds & ~mask) | ((uint32_t)value << shift);
         return MB_DEV_HANDLED;
     }

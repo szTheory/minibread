@@ -115,7 +115,8 @@ all: $(BUILD)/minibread $(BUILD)/test_tracer $(BUILD)/test_reset \
      $(BUILD)/test_eeprom_slots \
      $(BUILD)/test_faults $(BUILD)/test_runner $(BUILD)/test_scenario \
      $(BUILD)/test_fault_contract $(BUILD)/test_handoff $(BUILD)/test_rtc \
-     $(BUILD)/test_timer256 $(BUILD)/test_irq $(BUILD)/test_irq_stub \
+     $(BUILD)/test_rtc_halt $(BUILD)/test_timer256 $(BUILD)/test_irq \
+     $(BUILD)/test_irq_stub \
      $(BUILD)/test_prc $(BUILD)/test_prc_probe $(BUILD)/test_prc_boot \
      $(BUILD)/test_lcd
 
@@ -422,6 +423,9 @@ $(BUILD)/test_eeprom_slots.o: tests/test_eeprom_slots.c tests/test.h include/min
 $(BUILD)/test_rtc.o: tests/test_rtc.c tests/test.h include/minibread/rtc.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_rtc.c -o $@
 
+$(BUILD)/test_rtc_halt.o: tests/test_rtc_halt.c tests/test.h include/minibread/machine.h include/minibread/rtc.h include/minibread/ptm.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_rtc_halt.c -o $@
+
 $(BUILD)/test_timer256.o: tests/test_timer256.c tests/test.h include/minibread/timer256.h include/minibread/machine.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c tests/test_timer256.c -o $@
 
@@ -444,7 +448,8 @@ $(BUILD)/test_handoff.o: tests/test_handoff.c tests/test.h include/minibread/mac
 # a change to the CPU struct cannot leave a stale test object behind.
 $(BUILD)/test_tracer.o $(BUILD)/test_reset.o $(BUILD)/test_bus.o \
 $(BUILD)/test_boot.o $(BUILD)/test_display.o $(BUILD)/test_input.o \
-$(BUILD)/test_eeprom.o $(BUILD)/test_scenario.o: include/minibread/cpu.h
+$(BUILD)/test_eeprom.o $(BUILD)/test_scenario.o $(BUILD)/test_ptm.o \
+$(BUILD)/test_eeprom_slots.o $(BUILD)/test_rtc_halt.o: include/minibread/cpu.h
 $(BUILD)/test_irq.o $(BUILD)/test_exception.o: include/minibread/irq.h
 
 $(BUILD)/minibread: $(CORE_OBJS) $(BUILD)/save.o $(BUILD)/report.o $(BUILD)/main.o
@@ -527,6 +532,9 @@ $(BUILD)/test_eeprom_slots: $(CORE_OBJS) $(BUILD)/diag_eeprom_bytes.o \
 $(BUILD)/test_rtc: $(CORE_OBJS) $(BUILD)/test_rtc.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
+$(BUILD)/test_rtc_halt: $(CORE_OBJS) $(BUILD)/test_rtc_halt.o
+	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
+
 $(BUILD)/test_timer256: $(CORE_OBJS) $(BUILD)/test_timer256.o
 	$(CC) $(MB_CFLAGS) $(LDFLAGS) $(REPRO_LDFLAGS) $^ -o $@
 
@@ -572,7 +580,8 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
            $(BUILD)/test_input $(BUILD)/test_audio $(BUILD)/test_ptm \
            $(BUILD)/test_eeprom $(BUILD)/test_eeprom_slots $(BUILD)/test_save \
            $(BUILD)/test_fault_contract \
-           $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_timer256 \
+           $(BUILD)/test_handoff $(BUILD)/test_rtc $(BUILD)/test_rtc_halt \
+           $(BUILD)/test_timer256 \
            $(BUILD)/test_irq $(BUILD)/test_irq_stub $(BUILD)/test_prc \
            $(BUILD)/test_prc_probe $(BUILD)/test_prc_boot \
            $(BUILD)/test_lcd
@@ -596,6 +605,7 @@ test-unit: $(BUILD)/test_tracer $(BUILD)/test_reset $(BUILD)/test_cpu \
 	./$(BUILD)/test_fault_contract
 	./$(BUILD)/test_handoff
 	./$(BUILD)/test_rtc
+	./$(BUILD)/test_rtc_halt
 	./$(BUILD)/test_timer256
 	./$(BUILD)/test_irq
 	./$(BUILD)/test_irq_stub
@@ -623,7 +633,8 @@ prc-smoke: $(BUILD)/test_prc $(BUILD)/test_prc_probe $(BUILD)/test_prc_boot \
 # extend this list as their device binaries land.
 av-smoke: $(BUILD)/test_ptm $(BUILD)/test_audio $(BUILD)/test_report \
           $(BUILD)/test_scenario $(BUILD)/test_input $(BUILD)/test_eeprom \
-          $(BUILD)/test_eeprom_slots $(BUILD)/test_rtc
+          $(BUILD)/test_eeprom_slots $(BUILD)/test_rtc \
+          $(BUILD)/test_rtc_halt
 	./$(BUILD)/test_ptm
 	./$(BUILD)/test_audio
 	./$(BUILD)/test_report
@@ -632,6 +643,7 @@ av-smoke: $(BUILD)/test_ptm $(BUILD)/test_audio $(BUILD)/test_report \
 	./$(BUILD)/test_eeprom
 	./$(BUILD)/test_eeprom_slots
 	./$(BUILD)/test_rtc
+	./$(BUILD)/test_rtc_halt
 
 # Coverage manifest: derive the eight counts from the fact table and the
 # committed vectors. A missing valid cell, an undefined cell with an exec
