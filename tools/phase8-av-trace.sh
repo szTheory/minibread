@@ -237,6 +237,12 @@ str_field() {
         head -n 1
 }
 
+# First number, true, false or null for a key on the supplied line, or empty.
+lit_field() {
+    printf '%s\n' "$1" |
+        sed -nE "s/.*\"$2\": ([0-9]+|true|false|null).*/\1/p" | head -n 1
+}
+
 # Resolve an opaque img-NN label to its private filename. The mapping is read
 # here and never printed; only the filename is passed to the runner.
 resolve_image() {
@@ -323,6 +329,15 @@ mode_self_test() {
         printf 'self-test: FAIL (%s)\n' "$1" >&2
         failures=$((failures + 1))
     }
+
+    # Booleans and nulls must print as themselves, never as blanks.
+    for literal in true false null 7; do
+        sample=$(printf '{"k": %s, "z": 1}' "$literal")
+        got=$(lit_field "$sample" k)
+        if [ "$got" != "$literal" ]; then
+            fail "lit_field $literal"
+        fi
+    done
 
     # Unit-level failing directions and authored scenes.
     if ! ./build/test_ptm >/dev/null 2>&1; then
@@ -627,11 +642,11 @@ mode_local() {
     printf 'input_first_applied_frame: %s\n' \
         "$(num_field "$input_line" first_applied_frame)"
     printf 'eeprom_before_crc32: %s\n' \
-        "$(num_field "$eeprom_line" before_crc32)"
+        "$(lit_field "$eeprom_line" before_crc32)"
     printf 'eeprom_after_crc32: %s\n' \
         "$(num_field "$eeprom_line" after_crc32)"
     printf 'eeprom_changed: %s\n' \
-        "$(str_field "$eeprom_line" changed)"
+        "$(lit_field "$eeprom_line" changed)"
     printf 'eeprom_writes: %s\n' "$(num_field "$eeprom_line" writes)"
     printf 'eeprom_reads: %s\n' "$(num_field "$eeprom_line" reads)"
     printf 'eeprom_first_write_addr: %s\n' \
@@ -639,11 +654,11 @@ mode_local() {
     printf 'eeprom_last_write_addr: %s\n' \
         "$(num_field "$eeprom_line" last_write_addr)"
     printf 'fresh_process_loaded: %s\n' \
-        "$(str_field "$fresh_line" loaded)"
+        "$(lit_field "$fresh_line" loaded)"
     printf 'fresh_process_reads: %s\n' "$(num_field "$fresh_line" reads)"
     printf 'fresh_process_writes: %s\n' "$(num_field "$fresh_line" writes)"
     printf 'fresh_process_before_crc32: %s\n' \
-        "$(num_field "$fresh_line" before_crc32)"
+        "$(lit_field "$fresh_line" before_crc32)"
     printf 'fresh_process_after_crc32: %s\n' \
         "$(num_field "$fresh_line" after_crc32)"
     printf 'rtc_seconds: %s\n' "$(num_field "$rtc_line" seconds)"

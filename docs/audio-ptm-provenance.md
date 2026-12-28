@@ -265,21 +265,20 @@ and RTC scenes described above.
 
 | # | Claim | Status |
 |---|-------|--------|
-| A1 | The EEPROM erased state is `0xFF` | Pinned by the authored blank-read test (C4); the 08-07 title first boot confirms |
-| A2 | The busy window starts at 4,096-8,192 bus cycles | Pinned at 4,096 by the authored 36-poll scene (C5); the 08-07 title trace confirms |
-| A3 | ACK-when-ready is the poll direction | Pinned by the authored scene (C3); the 08-07 title trace confirms |
-| A4 | `$2050` clear selects the falling press edge | Pinned by the authored keypad probe; the 08-07 title trace confirms |
+| A1 | The EEPROM erased state is `0xFF` | Pinned by the authored blank-read test (C4); the 08-07 title wrote and reloaded a blank start |
+| A2 | The busy window starts at 4,096-8,192 bus cycles | Pinned at 4,096 by the authored 36-poll scene (C5); the 08-07 title save completed |
+| A3 | ACK-when-ready is the poll direction | Pinned by the authored scene (C3); the 08-07 title save completed |
+| A4 | `$2050` clear selects the falling press edge | Pinned by the authored keypad probe; the 08-07 title responded to its presses |
 | A5 | The speaker is high while the counter is at or below the pivot | Pinned by the authored tone and the inaudible-pulse negatives |
-| A6 | The declared PTRUN/PST positions are correct | Pinned by the authored PTM probe; the 08-07 title trace confirms |
-| A7 | PTM_C underflow/compare map to `$12`/`$14` | Pinned by the authored PTM probe; the 08-07 title trace confirms which is which |
+| A6 | The declared PTRUN/PST positions are correct | Pinned by the 08-07 register-write comparison (C2), which rejected the first declared `PTRUN` bit |
+| A7 | PTM_C upper underflow and pivot map to `$12`/`$14` | Pending: from the community pages; the 08-07 comparison did not isolate them |
 | A8 | The RTC counts through HALT and the PTM pauses on SLP | Pinned by `tests/test_rtc_halt.c` |
-| A9 | The primary title is audible within 4,320 frames with the input script | Pending the 08-07 local trace |
+| A9 | The primary title is audible within 4,320 frames with the input script | Pinned by the 08-07 local trace and owner listening |
 | A10 | 4,320 frames is 120,028,738 bus cycles | Pinned by the declared profile arithmetic (C9) |
 
-## Pending 08-07 pins
+## After the 08-07 trace
 
-The local title trace in plan 08-07 pins the real PTM PST/PTRUN layout and the
-underflow/compare assignment, the real EEPROM poll direction and busy value,
-the real `$2050` edge polarity and the primary title's audibility. This record
-is updated only from counts and fixed facts; no title, path, filename, image
-hash or BIOS hash enters it.
+The local trace pinned audibility, save and restart, input response and the
+timer run bit. The timer 3 vectors and the oscillator enable order stay
+declared values. This record is updated only from counts and fixed facts; no
+title, path, filename, image hash or BIOS hash enters it.

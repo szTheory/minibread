@@ -14,50 +14,62 @@ evidence_class: LOCAL
 primary: img-02
 frames: 4320
 predicate_profile: phase8-v1
-status: NOT RUN
+status: pass
 
 ## Audio summary
 
-audio_active_windows: NOT RUN
-audio_audible_windows: NOT RUN
-audio_distinct_zcr: NOT RUN
-audio_clip_permille_max: NOT RUN
-audio_first_audible_frame: NOT RUN
+audio_active_windows: 30
+audio_audible_windows: 29
+audio_distinct_zcr: 27
+audio_clip_permille_max: 0
+audio_first_audible_frame: 0
 
 ## Input counters
 
-input_events: NOT RUN
-input_events_delivered: NOT RUN
-input_polls: NOT RUN
-input_first_event_frame: NOT RUN
-input_first_applied_frame: NOT RUN
+input_events: 22
+input_events_delivered: 22
+input_polls: 19649
+input_first_event_frame: 240
+input_first_applied_frame: 240
 
 ## EEPROM save evidence
 
-eeprom_before_crc32: NOT RUN
-eeprom_after_crc32: NOT RUN
-eeprom_changed: NOT RUN
-eeprom_writes: NOT RUN
-eeprom_reads: NOT RUN
-eeprom_first_write_addr: NOT RUN
-eeprom_last_write_addr: NOT RUN
-fresh_process_loaded: NOT RUN
-fresh_process_reads: NOT RUN
-fresh_process_writes: NOT RUN
-fresh_process_before_crc32: NOT RUN
-fresh_process_after_crc32: NOT RUN
+eeprom_before_crc32: null
+eeprom_after_crc32: 698656626
+eeprom_changed: null
+eeprom_writes: 918
+eeprom_reads: 834
+eeprom_first_write_addr: 0
+eeprom_last_write_addr: 163
+fresh_process_loaded: true
+fresh_process_reads: 298
+fresh_process_writes: 0
+fresh_process_before_crc32: 698656626
+fresh_process_after_crc32: 698656626
 
 ## RTC counters
 
-rtc_seconds: NOT RUN
-rtc_ctrl_last: NOT RUN
-rtc_writes: NOT RUN
-rtc_reads: NOT RUN
+rtc_seconds: 59
+rtc_ctrl_last: 3
+rtc_writes: 2
+rtc_reads: 46
 
 ## PTM counts
 
-ptm_unit0_writes: NOT RUN
-ptm_unit1_writes: NOT RUN
-ptm_unit2_writes: NOT RUN
-ptm_underflow_raises: NOT RUN
-ptm_compare_raises: NOT RUN
+ptm_unit0_writes: 33
+ptm_unit1_writes: 12
+ptm_unit2_writes: 2999
+ptm_underflow_raises: 19070
+ptm_compare_raises: 19499
+
+## Notes
+
+Run on 2026-12-28 with the verified gameplay route and a blank save, so
+eeprom_before_crc32 and eeprom_changed are null: there was no earlier save to
+compare. The second process loaded the written save with the same CRC32 and
+wrote nothing. The build used CFLAGS=-O2; the default unoptimized build ran
+past the 60-second limit on a loaded host and was reported as unknown.
+
+The owner listened to audio byte-identical to this run and reported
+recognizable game sound effects, a little crunchy. Cleanup is deferred.
+A route without the final press does not win the race.
