@@ -78,8 +78,8 @@ static void config_slow_ptm_c(mb_machine *m)
 {
     /* Enter 16-bit mode first so the preset writes load the counter. */
     (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC1_EN);
-    (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_SCALE_ADDR, 0x07u);
-    (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_OSC_ADDR, MB_PTM_OSC_PRTF);
+    (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_SCALE_ADDR, 0x0Fu);
+    (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_OSC_ADDR, MB_PTM_OSC_SEL_LO);
     (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_BLOCK + MB_PTM_CTRL_L_OFF,
                        MB_PTM_CTRL_MODE16);
     (void)mb_ptm_write(&m->ptm, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_L_OFF, 0xFFu);

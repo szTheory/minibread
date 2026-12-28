@@ -52,7 +52,7 @@ static void setup(uint8_t *regs, mb_ptm *p)
 static void config_ptm_c(mb_ptm *p, uint16_t preset, uint16_t pivot)
 {
     mb_ptm_write(p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
-    mb_ptm_write(p, MB_PTM_UNIT2_SCALE_ADDR, 0x00u);
+    mb_ptm_write(p, MB_PTM_UNIT2_SCALE_ADDR, 0x08u);
     mb_ptm_write(p, MB_PTM_UNIT2_OSC_ADDR, 0x00u);
     mb_ptm_write(p, MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_L_OFF,
                  (uint8_t)(preset & 0xFFu));
@@ -142,7 +142,7 @@ static int test_register_write_through_and_live_count(void)
     /* The mapped register array is the one authority for scale/osc/ctrl/pre. */
     TEST_ASSERT_EQ(MB_PTM_OSC3_EN,
                    regs[MB_PTM_UNIT0_OSC_ADDR - MB_REG_BASE]);
-    TEST_ASSERT_EQ(0x00u, regs[MB_PTM_UNIT2_SCALE_ADDR - MB_REG_BASE]);
+    TEST_ASSERT_EQ(0x08u, regs[MB_PTM_UNIT2_SCALE_ADDR - MB_REG_BASE]);
     TEST_ASSERT_EQ((MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN),
                    regs[MB_PTM_UNIT2_BLOCK + MB_PTM_CTRL_L_OFF - MB_REG_BASE]);
     TEST_ASSERT_EQ(10u, regs[MB_PTM_UNIT2_BLOCK + MB_PTM_PRE_L_OFF -
@@ -418,7 +418,7 @@ static int test_authored_tone_fixture(void)
 
 /*
  * The authored diag_ptm probe proves the declared PTRUN and PST positions in
- * both directions: the declared PTRUN bit 4 starts PTM_A, the alternate bit 2
+ * both directions: the declared PTRUN bit 2 starts PTM_A, the alternate bit 4
  * leaves PTM_B stopped, and the alternate PST encoding on PTM_C is read as
  * the declared field's value 4 (31,250 Hz), not the alternate field's PST 1
  * (500 kHz). The live counters are read through the bus, not the internal
@@ -446,7 +446,7 @@ static int test_authored_ptm_layout_probe(void)
     m.budget = 200u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&m));
 
-    /* The declared PTRUN bit 4 runs PTM_A; the alternate bit 2 does not. */
+    /* The declared PTRUN bit 2 runs PTM_A; the alternate bit 4 does not. */
     TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
                      MB_PTM_UNIT0_BLOCK + MB_PTM_CNT_L_OFF, &a0));
     TEST_ASSERT_EQ(MB_BUS_OK, mb_bus_read8(&m.bus,
@@ -494,7 +494,7 @@ static int test_eight_bit_channel_split(void)
 
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
-    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x00u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x88u);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
                  (uint8_t)MB_PTM_CTRL_PTRUN);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 5u);
@@ -537,6 +537,7 @@ static int test_eight_bit_channel_split(void)
     /* A stopped low channel raises nothing even while the high channel runs. */
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x88u);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_H_OFF,
                  (uint8_t)MB_PTM_CTRL_PTRUN);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_H_OFF, 1u);
@@ -561,7 +562,7 @@ static int test_sixteen_bit_interrupt_source(void)
 
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
-    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x00u);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x88u);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
                  (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 2u);
@@ -587,6 +588,7 @@ static int test_sixteen_bit_interrupt_source(void)
     /* A stopped low control cannot be started by the high control. */
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x88u);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
                  (uint8_t)MB_PTM_CTRL_MODE16);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_H_OFF,
@@ -670,10 +672,11 @@ static int test_prescaler_rates_all_pairs(void)
             mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR,
                          osc == 0 ? (uint8_t)(MB_PTM_OSC1_EN |
                                               MB_PTM_OSC3_EN |
-                                              MB_PTM_OSC_PRTF)
+                                              MB_PTM_OSC_SEL_LO)
                                   : (uint8_t)(MB_PTM_OSC1_EN |
                                               MB_PTM_OSC3_EN));
-            mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, pst);
+            mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR,
+                         (uint8_t)(MB_PTM_SCALE_PRPRT | pst));
             mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
                          (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
             mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 0xFFu);
@@ -716,7 +719,7 @@ static int test_raised_mask_all_channels(void)
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
     for (i = 0u; i < (size_t)MB_PTM_UNIT_COUNT; i++) {
-        mb_ptm_write(&p, scale_addr_for_test(i), 0x00u);
+        mb_ptm_write(&p, scale_addr_for_test(i), 0x88u);
         if (i != 0u) {
             mb_ptm_write(&p, osc_addr_for_test(i), 0x00u);
         }
@@ -756,6 +759,7 @@ static int test_live_count_high_byte(void)
 
     setup(regs, &p);
     mb_ptm_write(&p, MB_PTM_UNIT0_OSC_ADDR, MB_PTM_OSC3_EN);
+    mb_ptm_write(&p, MB_PTM_UNIT0_SCALE_ADDR, 0x88u);
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_CTRL_L_OFF,
                  (uint8_t)(MB_PTM_CTRL_MODE16 | MB_PTM_CTRL_PTRUN));
     mb_ptm_write(&p, MB_PTM_UNIT0_BLOCK + MB_PTM_PRE_L_OFF, 0x34u);
@@ -765,6 +769,37 @@ static int test_live_count_high_byte(void)
     step_unit_tick(&p, 0u, &raised);
     TEST_ASSERT_EQ(0x12u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
     TEST_ASSERT_EQ(0x33u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    return 0;
+}
+
+/*
+ * Hardware register layout, in literal values so the test cannot agree with a
+ * wrong header constant. A retail sound engine ticks from the upper half of
+ * the second timer (4 MHz / 256, preset 0xFF, 61 Hz) and reads its control
+ * registers back to modify them.
+ */
+static int test_literal_upper_timer_tick(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+    uint8_t value = 0u;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, 0x2019u, 0x20u); /* enable the 4 MHz oscillator */
+    mb_ptm_write(&p, 0x201Au, 0xD0u); /* upper half: enabled, prescale 5 */
+    mb_ptm_write(&p, 0x201Bu, 0x00u);
+    mb_ptm_write(&p, 0x203Bu, 0xFFu);
+    mb_ptm_write(&p, 0x2039u, 0x06u); /* run, reload from preset */
+
+    /* The reload bit is a strobe: it does not read back. */
+    TEST_ASSERT_EQ(MB_DEV_HANDLED, mb_ptm_read(&p, 0x2039u, &value));
+    TEST_ASSERT_EQ(0x04u, value);
+
+    mb_ptm_advance(&p, MB_CYCLES_PER_SECOND, false, &raised);
+    TEST_ASSERT_EQ(61u, p.underflow_raises);
+    TEST_ASSERT_EQ(MB_PTM_RAISE_B_HI_UNDERFLOW |
+                   MB_PTM_RAISE_B_HI_COMPARE, raised);
     return 0;
 }
 
@@ -787,6 +822,7 @@ static int run_tests(void)
     failures += test_prescaler_rates_all_pairs();
     failures += test_raised_mask_all_channels();
     failures += test_live_count_high_byte();
+    failures += test_literal_upper_timer_tick();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: PTM suite had %d failing case(s)\n", failures);

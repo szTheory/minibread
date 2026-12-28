@@ -191,29 +191,20 @@ static void advance_devices(mb_machine *m, uint32_t cycles)
 }
 
 /*
- * Forward every PTM raised-factor bit to the PM controller and clear the
- * mask. Each unit owns one underflow and one compare vector; the low and high
- * channels of a unit share that pair, so a 16-bit pair and its 8-bit halves
- * report through the same vectors. The controller latches the factor until
- * the handler writes 1 to clear it, and the mask is cleared so one edge is
- * reported exactly once.
+ * Forward every PTM raised-factor bit that has a vector to the PM controller
+ * and clear the mask. The controller latches the factor until the handler
+ * writes 1 to clear it, so one edge is reported exactly once.
  */
 static const struct {
     uint16_t bit;
     uint8_t vector;
 } mb_ptm_vector_map[] = {
-    { MB_PTM_RAISE_A_UNDERFLOW, MB_PTM_VECTOR_A_UNDERFLOW },
-    { MB_PTM_RAISE_A_COMPARE, MB_PTM_VECTOR_A_COMPARE },
-    { MB_PTM_RAISE_A_HI_UNDERFLOW, MB_PTM_VECTOR_A_UNDERFLOW },
-    { MB_PTM_RAISE_A_HI_COMPARE, MB_PTM_VECTOR_A_COMPARE },
-    { MB_PTM_RAISE_B_UNDERFLOW, MB_PTM_VECTOR_B_UNDERFLOW },
-    { MB_PTM_RAISE_B_COMPARE, MB_PTM_VECTOR_B_COMPARE },
-    { MB_PTM_RAISE_B_HI_UNDERFLOW, MB_PTM_VECTOR_B_UNDERFLOW },
-    { MB_PTM_RAISE_B_HI_COMPARE, MB_PTM_VECTOR_B_COMPARE },
-    { MB_PTM_RAISE_C_UNDERFLOW, MB_PTM_VECTOR_C_UNDERFLOW },
-    { MB_PTM_RAISE_C_COMPARE, MB_PTM_VECTOR_C_COMPARE },
-    { MB_PTM_RAISE_C_HI_UNDERFLOW, MB_PTM_VECTOR_C_UNDERFLOW },
-    { MB_PTM_RAISE_C_HI_COMPARE, MB_PTM_VECTOR_C_COMPARE }
+    { MB_PTM_RAISE_A_UNDERFLOW, MB_PTM_VECTOR_A_LO_UNDERFLOW },
+    { MB_PTM_RAISE_A_HI_UNDERFLOW, MB_PTM_VECTOR_A_HI_UNDERFLOW },
+    { MB_PTM_RAISE_B_UNDERFLOW, MB_PTM_VECTOR_B_LO_UNDERFLOW },
+    { MB_PTM_RAISE_B_HI_UNDERFLOW, MB_PTM_VECTOR_B_HI_UNDERFLOW },
+    { MB_PTM_RAISE_C_HI_UNDERFLOW, MB_PTM_VECTOR_C_HI_UNDERFLOW },
+    { MB_PTM_RAISE_C_HI_COMPARE, MB_PTM_VECTOR_C_PIVOT }
 };
 
 static void forward_ptm_raised(mb_machine *m)

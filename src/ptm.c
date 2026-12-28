@@ -61,33 +61,35 @@ static void set_counter(mb_ptm_unit *u, uint16_t value)
     u->cnt_h = (uint8_t)((value >> 8) & 0xFFu);
 }
 
-/*
- * Tick rate from the OSC select and the PST prescaler. The chosen rate is a
- * declared profile value; callers branch on MB_CLK_32K / MB_CLK_4M, never an
- * oscillator number.
- */
-static uint32_t unit_tick_rate(const mb_ptm_unit *u)
+static bool uses_32k(const mb_ptm_unit *u, bool high)
 {
-    uint32_t pst = (uint32_t)(u->scale & MB_PTM_SCALE_PST_MASK);
+    uint8_t select = high ? MB_PTM_OSC_SEL_HI : MB_PTM_OSC_SEL_LO;
 
-    if ((u->osc & MB_PTM_OSC_PRTF) != 0u) {
-        return MB_CLK_32K / osc1_divider[pst];
-    }
-    return MB_CLK_4M / osc3_divider[pst];
+    return (u->osc & select) != 0u;
 }
 
 /*
- * The global oscillator enables live in TMR1's OSC register. A unit whose
- * selected clock has no enabled oscillator does not advance.
+ * One half's tick rate from its OSC select and prescale field, or zero when
+ * its prescaler or oscillator is disabled. The global oscillator enables live
+ * in TMR1's OSC register.
  */
-static bool clock_enabled(const mb_ptm *p, const mb_ptm_unit *u)
+static uint32_t channel_rate(const mb_ptm *p, const mb_ptm_unit *u, bool high)
 {
-    const mb_ptm_unit *tmr1 = &p->unit[0];
+    uint8_t field = high ? (uint8_t)(u->scale >> MB_PTM_SCALE_HI_SHIFT)
+                         : u->scale;
+    uint32_t pst = (uint32_t)(field & MB_PTM_SCALE_PST_MASK);
+    uint8_t global = p->unit[0].osc;
 
-    if ((u->osc & MB_PTM_OSC_PRTF) != 0u) {
-        return (tmr1->osc & MB_PTM_OSC1_EN) != 0u;
+    if ((field & MB_PTM_SCALE_PRPRT) == 0u) {
+        return 0u;
     }
-    return (tmr1->osc & MB_PTM_OSC3_EN) != 0u;
+    if (uses_32k(u, high)) {
+        return (global & MB_PTM_OSC1_EN) != 0u
+                   ? MB_CLK_32K / osc1_divider[pst]
+                   : 0u;
+    }
+    return (global & MB_PTM_OSC3_EN) != 0u ? MB_CLK_4M / osc3_divider[pst]
+                                           : 0u;
 }
 
 static void load_from_regs(mb_ptm_unit *u, const uint8_t *regs, size_t index)
@@ -186,18 +188,10 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
                          uint16_t *raised)
 {
     mb_ptm_unit *u = &p->unit[index];
-    uint32_t rate;
+    uint32_t rate = channel_rate(p, u, false);
     uint16_t preset;
     uint16_t pivot;
     uint16_t counter;
-
-    if (!clock_enabled(p, u)) {
-        return;
-    }
-    rate = unit_tick_rate(u);
-    if (rate == 0u) {
-        return;
-    }
 
     if (u->mode16) {
         /*
@@ -205,7 +199,7 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
          * is ignored, the low underflow interrupt is disabled and the high
          * channel supplies both interrupt factors.
          */
-        if (!u->running_l) {
+        if (!u->running_l || rate == 0u) {
             return;
         }
         preset = unit_preset(u);
@@ -246,7 +240,8 @@ static void advance_unit(mb_ptm *p, size_t index, uint32_t cycles,
                     compare_bit[index], raised, &p->underflow_raises,
                     &p->compare_raises);
     advance_channel(u, &u->phase_h, &u->cnt_h, u->pre_h, u->pvt_h,
-                    u->running_h, rate, cycles, hi_underflow_bit[index],
+                    u->running_h, channel_rate(p, u, true), cycles,
+                    hi_underflow_bit[index],
                     hi_compare_bit[index], raised, &p->underflow_raises,
                     &p->compare_raises);
 }
@@ -381,7 +376,7 @@ mb_dev_result mb_ptm_write(void *ctx, uint32_t addr, uint8_t value)
     } else {
         switch (offset) {
         case MB_PTM_CTRL_L_OFF:
-            u->ctrl_l = value;
+            u->ctrl_l = (uint8_t)(value & ~MB_PTM_CTRL_PSET);
             u->running_l = (value & MB_PTM_CTRL_PTRUN) != 0u;
             if (((value & MB_PTM_CTRL_MODE16) != 0u) != u->mode16) {
                 /* A mode change starts a fresh fractional phase. */
@@ -389,10 +384,22 @@ mb_dev_result mb_ptm_write(void *ctx, uint32_t addr, uint8_t value)
                 u->phase_h = 0u;
             }
             u->mode16 = (value & MB_PTM_CTRL_MODE16) != 0u;
+            if ((value & MB_PTM_CTRL_PSET) != 0u) {
+                if (u->mode16) {
+                    set_counter(u, unit_preset(u));
+                } else {
+                    u->cnt_l = u->pre_l;
+                }
+            }
+            value = u->ctrl_l;
             break;
         case MB_PTM_CTRL_H_OFF:
-            u->ctrl_h = value;
+            u->ctrl_h = (uint8_t)(value & ~MB_PTM_CTRL_PSET);
             u->running_h = (value & MB_PTM_CTRL_PTRUN) != 0u;
+            if ((value & MB_PTM_CTRL_PSET) != 0u && !u->mode16) {
+                u->cnt_h = u->pre_h;
+            }
+            value = u->ctrl_h;
             break;
         case MB_PTM_PRE_L_OFF:
             u->pre_l = value;

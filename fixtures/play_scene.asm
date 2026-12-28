@@ -11,9 +11,9 @@
 ; not a hardware-verified timing claim.
 ;
 ; The entry at 0x21D0 jumps to the PTM init trampoline at 0x2370, which
-; enables the OSC3 global oscillator (TMR1 OSC $2019 bit 6), selects OSC3 and
+; enables the OSC3 global oscillator (TMR1 OSC $2019 bit 5), selects OSC3 and
 ; PST 0 for TMR3 ($201D/$201C), programs the 16-bit preset 4544 and pivot 2272
-; ($204A/$204B and $204C/$204D), starts TMR3 ($2048 MODE16|PTRUN) and jumps to
+; ($204A/$204B and $204C/$204D), starts TMR3 ($2048 MODE16|PTRUN|PSET) and jumps to
 ; 0x2200. The scene then programs the audio control/volume registers
 ; (AUD_CTRL 0, AUD_VOL 3), sets PRC_MAP to 0x2400 and PRC_MODE to 0x0A,
 ; writes map entry 0 = 1, and polls PRC_RATE (0x2081) and the keypad register
@@ -286,9 +286,9 @@
 ; the declared 440 Hz, 50% duty tone; the main scene rewrites the same
 ; preset/pivot and the audio volume.
 2370: B4 20 ; BR = register window
-2372: B0 40 ; TMR1 OSC: enable the OSC3 global oscillator (bit 6)
+2372: B0 20 ; TMR1 OSC: enable the OSC3 global oscillator (bit 5)
 2374: 78 19
-2376: B0 00 ; TMR3 SCALE: PST 0
+2376: B0 08 ; TMR3 SCALE: enable, PST 0
 2378: 78 1C
 237A: B0 00 ; TMR3 OSC: OSC3 (PRTF = 0)
 237C: 78 1D
@@ -300,7 +300,7 @@
 2388: 78 4C
 238A: B0 08 ; pivot high (2272)
 238C: 78 4D
-238E: B0 90 ; CTRL: MODE16 | PTRUN
+238E: B0 86 ; CTRL: MODE16 | PTRUN | PSET
 2390: 78 48
 2392: F3 6C FE ; JRL 0x2200
 2395: 00 ; zero fill to 0x23FF (107 bytes)

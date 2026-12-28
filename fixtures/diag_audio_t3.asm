@@ -11,9 +11,9 @@
 ; hardware-verified timing claim.
 ;
 ; The probe enters at 0x2102 (the declared reset vector), enables the OSC3
-; global oscillator in TMR1 OSC 0x2019 bit 6, selects OSC3 and PST 0 for TMR3
+; global oscillator in TMR1 OSC 0x2019 bit 5, selects OSC3 and PST 0 for TMR3
 ; (0x201D/0x201C), programs the 16-bit preset 4544 at 0x204A/0x204B and pivot
-; 2272 at 0x204C/0x204D, starts TMR3 (0x2048 MODE16|PTRUN), sets AUD_VOL 3
+; 2272 at 0x204C/0x204D, starts TMR3 (0x2048 MODE16|PTRUN|PSET), sets AUD_VOL 3
 ; and AUD_CTRL 0, then loops. The declared tone is 440 Hz at 50% duty.
 ;
 ; The PTM register map, the OSC/PRTF select, the PST prescaler, the 440 Hz
@@ -34,13 +34,13 @@
 ; --- Cartridge image: 1024 bytes, mapped at 0x2100-0x24FF ---
 2100: 4D 4E ; "MN" cartridge marker
 2102: B4 20 ; BR = register window
-2104: B0 40 ; TMR1 OSC: enable the OSC3 global oscillator (bit 6)
+2104: B0 20 ; TMR1 OSC: enable the OSC3 global oscillator (bit 5)
 2106: 78 19
-2108: B0 00 ; TMR3 SCALE: PST 0
+2108: B0 08 ; TMR3 SCALE: enable, PST 0
 210A: 78 1C
 210C: B0 00 ; TMR3 OSC: OSC3 (PRTF = 0)
 210E: 78 1D
-2110: B0 90 ; TMR3 CTRL: MODE16 | PTRUN
+2110: B0 86 ; TMR3 CTRL: MODE16 | PTRUN | PSET
 2112: 78 48
 2114: B0 C0 ; preset low
 2116: 78 4A

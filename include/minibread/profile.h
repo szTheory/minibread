@@ -354,46 +354,30 @@
 #define MB_CLK_4M 4000000u
 
 /*
- * Declared SCALE layout (the chosen starting layout, source conflict C1).
- *
- * The timers page places the 3-bit PST field at bits 0-2 and PRPRT at bit 3;
- * the registers page places a 2-bit PST field at bits 3-2 and PRPRT at bit 4.
- * The declared field is the timers-page 3-bit PST because it is the only one
- * that can encode the cited eight-rate prescaler table the engine uses; the
- * registers-page 2-bit field is the rejected alternate. The control layout
- * below follows the registers page. Plan 08-02's authored probe proves the
- * declared field in both directions and the local title trace pins the real
- * one. These are declared profile values, not vendor facts.
+ * SCALE layout. Each byte serves both halves of one timer: the low half has
+ * its prescale in bits 2-0 and its enable in bit 3, the upper half in bits
+ * 6-4 and bit 7.
  */
-#define MB_PTM_SCALE_PST_SHIFT 0u
 #define MB_PTM_SCALE_PST_MASK 0x07u
 #define MB_PTM_SCALE_PRPRT 0x08u
-/* Rejected alternate SCALE layout (registers page): PST bits 3-2, PRPRT bit 4. */
-#define MB_PTM_SCALE_PST_ALT_SHIFT 2u
-#define MB_PTM_SCALE_PST_ALT_MASK 0x0Cu
-#define MB_PTM_SCALE_PRPRT_ALT 0x10u
+#define MB_PTM_SCALE_HI_SHIFT 4u
 
-/* OSC register: bit 3 selects the 32.768 kHz crystal (clear = 4 MHz). */
-#define MB_PTM_OSC_PRTF 0x08u
-/* TMR1 OSC global oscillator enables: bit 5 crystal, bit 6 4 MHz. */
-#define MB_PTM_OSC1_EN 0x20u
-#define MB_PTM_OSC3_EN 0x40u
+/* OSC register: bit 0 (low half) or bit 1 (upper half) selects 32.768 kHz. */
+#define MB_PTM_OSC_SEL_LO 0x01u
+#define MB_PTM_OSC_SEL_HI 0x02u
+/* TMR1 OSC global oscillator enables: bit 4 32.768 kHz, bit 5 4 MHz. */
+#define MB_PTM_OSC1_EN 0x10u
+#define MB_PTM_OSC3_EN 0x20u
 
 /*
- * Declared control bit positions. The registers-page starting layout is
- * chosen: MODE16 in CTRL_L bit 7, PTRUN bit 4, PSET bit 3, PTOUT bit 2 and
- * CKSEL bit 0. The timers page places PTRUN at bit 2; plan 08-02's authored
- * probe and the title trace pin the winner. Only PTRUN is exercised for the
- * Phase 8 audio path. PSET, PTOUT and CKSEL are stored as written but not
- * modeled; the provenance record marks them stored-not-modeled.
+ * Control bit positions. PSET is a strobe that loads the counter from the
+ * preset and reads back as zero. CKSEL and PTOUT are stored, not modeled.
  */
 #define MB_PTM_CTRL_MODE16 0x80u
-#define MB_PTM_CTRL_PTRUN 0x10u
-#define MB_PTM_CTRL_PSET 0x08u
-#define MB_PTM_CTRL_PTOUT 0x04u
+#define MB_PTM_CTRL_PTOUT 0x08u
+#define MB_PTM_CTRL_PTRUN 0x04u
+#define MB_PTM_CTRL_PSET 0x02u
 #define MB_PTM_CTRL_CKSEL 0x01u
-/* Rejected alternate PTRUN position (timers page). */
-#define MB_PTM_CTRL_PTRUN_ALT 0x04u
 
 /*
  * Raised-factor mask bits, 12 in total (3 units x 2 channels x 2 events).
@@ -416,18 +400,16 @@
 #define MB_PTM_RAISE_C_HI_COMPARE 0x0800u
 
 /*
- * PTM vectors forwarded to the PM controller. Each unit owns one underflow
- * and one compare vector; the low and high channels of a unit share that
- * pair. The underflow-vs-compare assignment within each pair is a declared
- * choice (source conflict C8) pinned by the authored probe and the local
- * title trace. These are declared profile values, not vendor facts.
+ * PTM vectors forwarded to the PM controller: one underflow per half of
+ * timers 1 and 2, the upper underflow of timer 3 and the timer 3 pivot. A
+ * 16-bit pair reports through its upper half.
  */
-#define MB_PTM_VECTOR_A_UNDERFLOW 0x0Eu
-#define MB_PTM_VECTOR_A_COMPARE 0x10u
-#define MB_PTM_VECTOR_B_UNDERFLOW 0x0Au
-#define MB_PTM_VECTOR_B_COMPARE 0x0Cu
-#define MB_PTM_VECTOR_C_UNDERFLOW 0x12u
-#define MB_PTM_VECTOR_C_COMPARE 0x14u
+#define MB_PTM_VECTOR_A_LO_UNDERFLOW 0x10u
+#define MB_PTM_VECTOR_A_HI_UNDERFLOW 0x0Eu
+#define MB_PTM_VECTOR_B_LO_UNDERFLOW 0x0Cu
+#define MB_PTM_VECTOR_B_HI_UNDERFLOW 0x0Au
+#define MB_PTM_VECTOR_C_HI_UNDERFLOW 0x12u
+#define MB_PTM_VECTOR_C_PIVOT 0x14u
 
 /* Declared RTC: control byte then a 24-bit little-endian seconds counter. */
 #define MB_RTC_CTRL_ADDR 0x2008u

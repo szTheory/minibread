@@ -33,10 +33,10 @@ underflow and compare raise counts; it never emits a register value.
 
 ## Prescaler rates
 
-The OSC register bit 3 (`PRTF`) selects the 32.768 kHz crystal when set and
-the 4 MHz oscillator when clear. The PST field selects the divider. Rates are
-integer Hz; the 4 MHz / 1,024 and 4 MHz / 4,096 rows truncate the fractional
-rate.
+OSC register bit 0 selects the clock for the low half and bit 1 for the
+upper half: set is the 32.768 kHz crystal, clear is the 4 MHz oscillator.
+Each half takes its divider from its own PST field. Rates are integer Hz; the
+4 MHz / 1,024 and 4 MHz / 4,096 rows truncate the fractional rate.
 
 | PST | 32.768 kHz divider / rate | 4 MHz divider / rate |
 |-----|---------------------------|----------------------|
@@ -49,45 +49,44 @@ rate.
 | 6 | /64 = 512 Hz | /1,024 = 3,906 Hz |
 | 7 | /128 = 256 Hz | /4,096 = 976 Hz |
 
-TMR1's OSC register also carries the global oscillator enables: bit 5 for the
-32.768 kHz crystal and bit 6 for the 4 MHz oscillator. A unit whose selected
-clock has no enabled oscillator does not advance. `tests/test_ptm.c` proves
-every PST/OSC pair over one declared second.
+TMR1's OSC register also carries the global oscillator enables: bit 4 for the
+32.768 kHz crystal and bit 5 for the 4 MHz oscillator. The community pages do
+not settle which bit is which; the assignment follows the 08-07 trace, where a
+title uses 4 MHz timers with only bit 5 set. A half whose prescaler or selected
+clock is disabled does not advance. `tests/test_ptm.c` proves every PST/OSC
+pair over one declared second.
 
 ## Oscillator naming aliases
 
 The community sources disagree on oscillator names. One source calls
 32.768 kHz `OSC1` and 4 MHz `OSC3`; another calls 4 MHz `OSC1` and 32.768 kHz
 `OSC2`. The code never branches on an oscillator number. It uses the
-frequency-named constants `MB_CLK_32K` and `MB_CLK_4M`, and the OSC `PRTF`
-select bit. This is conflict C11.
+frequency-named constants `MB_CLK_32K` and `MB_CLK_4M`, and the OSC
+select bitss. This is conflict C11.
 
 ## Source conflicts
 
 ### C1: PST and PRPRT positions
 
-- Timers page: the PST field is bits 0-2 and PRPRT is bit 3.
-- Registers page: the PST field is bits 3-2 and PRPRT is bit 4.
+The low half has PST in bits 2-0 and its enable (`PRPRT`) in bit 3. The upper
+half has PST in bits 6-4 and its enable in bit 7. Both halves need their
+enable set to run.
 
-The declared starting layout uses the timers-page 3-bit PST field at bits 0-2
-and PRPRT at bit 3. The registers-page 2-bit PST field cannot encode the cited
-eight-rate table the engine implements, so the SCALE field keeps the 3-bit
-layout while the control bits below follow the registers page. This is a
-declared hybrid starting layout, not a claim that either page is correct. The
-registers-page field is the rejected alternate
-(`MB_PTM_SCALE_PST_ALT_SHIFT`/`MB_PTM_SCALE_PST_ALT_MASK`). The authored
-`diag_ptm` probe pins the declared field; the 08-07 title trace pins the real
-one.
+### C2: Control bit positions
 
-### C2: PTRUN position
+- One community page places `PTRUN` at bit 2; an earlier reading of the
+  register map placed it at bit 4.
 
-- Timers page: PTRUN is bit 2.
-- Registers page: PTRUN is bit 4.
+`PTRUN` is bit 2. `PSET` is bit 1: it loads the counter from the preset and
+reads back as zero. `MODE16` is bit 7 of CTRL_L, `PTOUT` bit 3 and `CKSEL`
+bit 0. The first declared layout used bit 4 for `PTRUN`, so no retail timer
+ever ran and the 08-07 title was silent. A black-box comparison of register
+writes against a local reference emulator found it: the title reads a control
+register back and rewrites it, and the values differed in the `PSET` bit.
+The `PSET` and `PTOUT` positions are read from the register map's field order.
 
-The declared starting layout uses bit 4 (`MB_PTM_CTRL_PTRUN`); bit 2 is the
-rejected alternate (`MB_PTM_CTRL_PTRUN_ALT`). MODE16 is bit 7 of CTRL_L. The
-authored probe proves the declared bit and rejects the alternate; the 08-07
-title trace pins the real one.
+A preset write still loads the counter immediately. The community pages load
+it only on `PSET` or underflow; this difference is open.
 
 ### C3: EEPROM poll direction
 
@@ -132,19 +131,18 @@ dossier rule. `tests/test_audio.c` proves the muted and unmuted cases.
 
 ### C8: Underflow and compare vectors
 
-The PM controller table already maps PTM_A to `$0E`/`$10`, PTM_B to `$0A`/`$0C`
-and PTM_C to `$12`/`$14`. The chosen assignment is:
+| Source | Vector |
+|--------|--------|
+| PTM_A low / upper underflow | `$10` / `$0E` |
+| PTM_B low / upper underflow | `$0C` / `$0A` |
+| PTM_C upper underflow | `$12` |
+| PTM_C upper compare (pivot) | `$14` |
 
-| Unit | Underflow | Compare |
-|------|-----------|---------|
-| PTM_A | `$0E` | `$10` |
-| PTM_B | `$0A` | `$0C` |
-| PTM_C | `$12` | `$14` |
-
-Each unit owns one underflow and one compare vector; the low and high channels
-of a unit share that pair. Which event is which is a declared choice pinned by
-the authored probe and the 08-07 title trace. A community source also lists
-software stubs at `$212C`/`$2132`; those are not modeled here.
+A 16-bit pair reports through its upper half. Other compare matches and the
+PTM_C low underflow have no vector. The 08-07 comparison confirms the PTM_B
+upper vector: the title's sound tick is acknowledged at about 61 Hz. A
+community source also lists software stubs at `$212C`/`$2132`; those are not
+modeled here.
 
 ### C9: 4,320-frame cycle count
 
@@ -239,9 +237,9 @@ layout: the `MN` marker at offset 0 and the declared cartridge discriminator
 at `$A4`. The probe configures three candidate layouts and the test advances a
 fixed number of guest cycles:
 
-- PTM_A uses the declared PST field (PST 1) and the declared PTRUN bit 4. It
+- PTM_A uses the declared PST field (PST 1) and the declared PTRUN bit 2. It
   runs at 500 kHz.
-- PTM_B sets only the alternate PTRUN bit 2. It must not run.
+- PTM_B sets only the alternate PTRUN bit 4. It must not run.
 - PTM_C uses the alternate PST encoding (SCALE bit 2). The declared field
   reads value 4, so it runs at 31,250 Hz, not the alternate layout's 500 kHz.
 

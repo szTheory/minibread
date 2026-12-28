@@ -398,31 +398,31 @@ static int test_ptm_mask_forwarded_once(void)
     poke(0x1000u, main_code, sizeof(main_code));
     poke(0x1008u, handler, sizeof(handler));
     g_bios[0x0E] = 0x08u;
-    g_bios[0x0F] = 0x10u; /* vector 0x0E (PTM_A underflow) -> $1008 */
+    g_bios[0x0F] = 0x10u; /* vector 0x0E (PTM_A upper underflow) -> $1008 */
     TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x04u)); /* group 2 p1 */
     TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x08u));   /* 0x0E */
 
-    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_UNDERFLOW;
+    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_HI_UNDERFLOW;
     g_machine.budget = 6u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
     TEST_ASSERT_EQ(0x1008u, g_machine.cpu.pc);
     TEST_ASSERT_EQ(1u, g_machine.cpu.irq_level);
     TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
-                                    (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+                                    (uint8_t)MB_PTM_VECTOR_A_HI_UNDERFLOW));
 
     /* The handler's $2027 write of 1 clears the latched factor. */
     g_machine.budget = 13u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_EQ(0x100Eu, g_machine.cpu.pc);
     TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
-                                     (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+                                     (uint8_t)MB_PTM_VECTOR_A_HI_UNDERFLOW));
 
     /*
      * Re-forwarding the same bit re-latches exactly one factor bit. The
      * boundary is reached by the RETE, before the handler can clear it again.
      */
-    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_UNDERFLOW;
+    g_machine.ptm_raised = (uint16_t)MB_PTM_RAISE_A_HI_UNDERFLOW;
     g_machine.budget = 16u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_EQ(0x08u, g_machine.irq.active[0] & 0x08u);
@@ -432,7 +432,7 @@ static int test_ptm_mask_forwarded_once(void)
     g_machine.budget = 100u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
-                                     (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
+                                     (uint8_t)MB_PTM_VECTOR_A_HI_UNDERFLOW));
     return 0;
 }
 
@@ -461,25 +461,29 @@ static int test_ptm_all_unit_vectors(void)
     TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_PRIORITY_ADDR, 0x15u));
     TEST_ASSERT_EQ(0, ctrl_write(MB_IRQ_ENABLE_ADDR, 0x3Fu));
 
-    g_machine.ptm_raised = (uint16_t)(MB_PTM_RAISE_A_UNDERFLOW |
+    /* Bits without a hardware vector latch nothing. */
+    g_machine.ptm_raised = (uint16_t)(MB_PTM_RAISE_A_COMPARE |
+                                      MB_PTM_RAISE_A_HI_COMPARE |
                                       MB_PTM_RAISE_B_COMPARE |
-                                      MB_PTM_RAISE_C_HI_UNDERFLOW |
+                                      MB_PTM_RAISE_B_HI_COMPARE |
+                                      MB_PTM_RAISE_C_UNDERFLOW |
                                       MB_PTM_RAISE_C_COMPARE);
-    g_machine.budget = 6u;
+    g_machine.budget = 4u;
+    TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
+    TEST_ASSERT_EQ(0u, g_machine.irq.active[0]);
+
+    /* Each remaining bit latches its own vector, given here in literals. */
+    g_machine.ptm_raised = (uint16_t)(MB_PTM_RAISE_A_UNDERFLOW |
+                                      MB_PTM_RAISE_A_HI_UNDERFLOW |
+                                      MB_PTM_RAISE_B_UNDERFLOW |
+                                      MB_PTM_RAISE_B_HI_UNDERFLOW |
+                                      MB_PTM_RAISE_C_HI_UNDERFLOW |
+                                      MB_PTM_RAISE_C_HI_COMPARE);
+    g_machine.budget = 8u;
     TEST_ASSERT_EQ(MB_STOP_CYCLE_BUDGET_EXHAUSTED, mb_machine_run(&g_machine));
     TEST_ASSERT_EQ(0u, g_machine.ptm_raised);
-    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
-                                    (uint8_t)MB_PTM_VECTOR_A_UNDERFLOW));
-    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
-                                    (uint8_t)MB_PTM_VECTOR_B_COMPARE));
-    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
-                                    (uint8_t)MB_PTM_VECTOR_C_UNDERFLOW));
-    TEST_ASSERT_TRUE(mb_irq_pending(&g_machine.irq,
-                                    (uint8_t)MB_PTM_VECTOR_C_COMPARE));
-    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
-                                     (uint8_t)MB_PTM_VECTOR_A_COMPARE));
-    TEST_ASSERT_TRUE(!mb_irq_pending(&g_machine.irq,
-                                     (uint8_t)MB_PTM_VECTOR_B_UNDERFLOW));
+    /* $2027 bits 5..0: 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x14. */
+    TEST_ASSERT_EQ(0x3Fu, g_machine.irq.active[0]);
     return 0;
 }
 
