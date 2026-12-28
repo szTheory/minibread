@@ -20,7 +20,7 @@
  * (lit_pixels, width, height), the injected "rtc" seconds value, the
  * "audio" object (samples, rate, peak, clipped) and the "eeprom" object
  * (writes, reads, readback). readback is the decoded stored value (for
- * example 0xA5), never the raw wire complement, and is null when no byte was
+ * example 0xA5), and is null when no byte was
  * read.
  *
  * Schema 3 adds the top-level "cart_layout" string ("auto", "unknown",

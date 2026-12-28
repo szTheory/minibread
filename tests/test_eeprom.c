@@ -140,24 +140,18 @@ static int test_write_read(void)
     raw = drv_read_at(&e, 0x0000u);
     drv_stop(&e);
 
-    TEST_ASSERT_EQ(0x5Au, raw);              /* raw wire byte is the complement */
-    TEST_ASSERT_EQ(0xA5u, (uint8_t)(~raw));  /* guest complements to the data */
+    TEST_ASSERT_EQ(0xA5u, raw);
     TEST_ASSERT_EQ(1u, e.reads);
-    TEST_ASSERT_EQ(0xA5u, e.last_read);      /* decoded value, not the wire byte */
+    TEST_ASSERT_EQ(0xA5u, e.last_read);
     TEST_ASSERT_TRUE(e.has_last_read);
     return 0;
 }
 
-/*
- * A blank device is erased to 0xFF. The complement read drives wire 0x00, so
- * the guest decodes 0xFF. A zeroed blank would drive wire 0xFF and decode to
- * 0x00; that is the failing direction this case rejects.
- */
+/* An erased EEPROM returns all high bits on SDA. */
 static int test_blank_erased(void)
 {
     mb_eeprom e;
     uint8_t raw;
-    uint8_t decoded;
 
     mb_eeprom_init(&e);
     TEST_ASSERT_EQ(0xFFu, e.data[0x0000u]);
@@ -165,19 +159,14 @@ static int test_blank_erased(void)
 
     raw = drv_read_at(&e, 0x0000u);
     drv_stop(&e);
-    decoded = (uint8_t)(~raw);
-
-    TEST_ASSERT_EQ(0x00u, raw);       /* wire byte for a stored 0xFF */
-    TEST_ASSERT_EQ(0xFFu, decoded);   /* guest-decoded erased value */
+    TEST_ASSERT_EQ(0xFFu, raw);
     TEST_ASSERT_EQ(0xFFu, e.last_read);
 
-    /* The retired zero blank would decode to 0x00, not the erased value. */
+    /* A programmed zero must read back as zero. */
     e.data[0x0000u] = 0x00u;
     raw = drv_read_at(&e, 0x0000u);
     drv_stop(&e);
-    TEST_ASSERT_EQ(0xFFu, raw);
-    TEST_ASSERT_EQ(0x00u, (uint8_t)(~raw));
-    TEST_ASSERT_TRUE((uint8_t)(~raw) != 0xFFu);
+    TEST_ASSERT_EQ(0x00u, raw);
     return 0;
 }
 
@@ -291,7 +280,7 @@ static int test_address_mask(void)
     mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     raw = drv_read_at(&e, 0xFFFFu);
     drv_stop(&e);
-    TEST_ASSERT_EQ(0x42u, (uint8_t)(~raw)); /* guest complements the wire byte */
+    TEST_ASSERT_EQ(0x42u, raw);
     TEST_ASSERT_EQ(0x42u, e.last_read);
     return 0;
 }
@@ -320,7 +309,7 @@ static int test_partial_address_no_overflow(void)
 
     TEST_ASSERT_TRUE(e.address <= MB_EEPROM_ADDR_MASK);
     TEST_ASSERT_EQ(0x5Au, e.last_read);
-    TEST_ASSERT_EQ(0x5Au, (uint8_t)(~raw));
+    TEST_ASSERT_EQ(0x5Au, raw);
     return 0;
 }
 
@@ -352,7 +341,7 @@ static int test_sequential_read_rollover(void)
 
     /* Offset 32 must decode data[0x20], not wrap back to data[0]. */
     TEST_ASSERT_EQ(0x20u, e.last_read);
-    TEST_ASSERT_EQ(0x20u, (uint8_t)(~value));
+    TEST_ASSERT_EQ(0x20u, value);
     return 0;
 }
 
@@ -518,7 +507,7 @@ static int test_mapped_register(void)
     raw = bus_read_byte(&m, false);
     bus_stop(&m);
 
-    TEST_ASSERT_EQ(0x5Au, raw);
+    TEST_ASSERT_EQ(0xA5u, raw);
     TEST_ASSERT_EQ(0xA5u, m.eeprom.last_read);
     return 0;
 }

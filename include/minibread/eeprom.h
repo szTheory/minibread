@@ -19,9 +19,7 @@
  *   - Control byte 0xA0 (write) and 0xA1 (read).
  *   - ACK is active-low: the target drives SDA low for success and releases
  *     it high for a NACK.
- *   - A read shifts out the complement of the stored byte, MSB first; the
- *     guest complements each received byte, so last_read reports the decoded
- *     stored value (for example 0xA5), never the raw wire byte (0x5A).
+ *   - A read shifts out the stored byte, MSB first. last_read reports that byte.
  *   - The erased array is filled with 0xFF, so a blank read decodes to 0xFF.
  *   - A write completes at STOP and starts the named
  *     MB_EEPROM_WRITE_BUSY_BUS_CYCLES window; while busy, a 0xA0 control byte

@@ -146,7 +146,7 @@
 22AC: 78 61 ; LD [BR:ll],A
 22AE: F0 CB ; CARS rr
 22B0: 41 ; LD A,B
-22B1: 3A FF ; XOR A,#nn
+22B1: 3A 00 ; preserve wire byte
 22B3: F8 ; RET -
 22B4: CF 6E 00 1F ; LD SP,#mmnn SP = 0x1F00
 22B8: B4 15 ; LD BR,#hh RAM page for the payload and the poll counter

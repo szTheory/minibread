@@ -4,7 +4,7 @@
 
 /*
  * Declared 24xx64-like I2C target. Provenance: the 32-byte page, 13-bit
- * address, active-low ACK, guest-complement read convention and busy window
+ * address, active-low ACK, MSB-first reads and busy window
  * are declared profile values derived from the cited community documentation
  * (logicplace.com PM dev docs, pokemon-mini.net) and the 24LC64 datasheet.
  * The implementation is original project code; no reference-emulator source
@@ -25,7 +25,7 @@ static uint16_t page_advance(uint16_t address)
                       (uint16_t)((address + 1u) & page_mask));
 }
 
-/* Begin a read transaction: drive the complement of the stored MSB first. */
+/* Begin a read transaction: drive the stored MSB first. */
 static void start_read_byte(mb_eeprom *e)
 {
     uint8_t value = e->data[e->address & MB_EEPROM_ADDR_MASK];
@@ -33,7 +33,7 @@ static void start_read_byte(mb_eeprom *e)
 
     e->state = MB_I2C_READ;
     e->ack_drive = true;
-    e->sda_out = bit == 0u;   /* wire byte is the complement of the stored byte */
+    e->sda_out = bit != 0u;
     e->bits = 0u;
     e->reads++;
     e->last_read = (uint16_t)value;
@@ -203,7 +203,7 @@ static void on_falling(mb_eeprom *e)
             uint8_t bit = (uint8_t)((value >> (7u - e->bits)) & 1u);
 
             e->ack_drive = true;
-            e->sda_out = bit == 0u;
+            e->sda_out = bit != 0u;
         } else {
             /* Release SDA so the guest can drive the ninth-clock ACK/NACK. */
             e->ack_drive = false;
@@ -257,10 +257,8 @@ static void apply_lines(mb_eeprom *e)
 void mb_eeprom_init(mb_eeprom *e)
 {
     /*
-     * A 24xx EEPROM erases to 0xFF. The read path drives the complement of
-     * the stored byte, so a stored 0xFF appears as wire 0x00 and the guest
-     * decodes it back to 0xFF. Filling with zero would make the guest see a
-     * blank of 0x00 and misread the slot magic.
+     * A 24xx EEPROM erases to 0xFF. The guest reads erased bytes
+     * as 0xFF on the wire.
      */
     memset(e, 0, sizeof(*e));
     memset(e->data, 0xFF, sizeof(e->data));

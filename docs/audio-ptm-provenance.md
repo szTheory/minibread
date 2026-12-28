@@ -101,11 +101,11 @@ title trace pins the real direction.
 
 ### C4: EEPROM erased state
 
-The community page does not state the erased value. The 24xx family erases to
-`0xFF`, and the wire-complement read makes that the only value the guest
-decodes as erased. The chosen blank is `0xFF`; `tests/test_eeprom.c` proves a
-stored `0xFF` blank decodes to `0xFF` and a stored `0x00` blank decodes to
-`0x00` and fails. The 08-07 title first boot pins the observed blank.
+The 24xx family erases to `0xFF`. The target shifts out the stored bits
+MSB first. The 08-07 trace showed that inverting SDA made the guest read
+the complement of its own slot header. Direct readback restored the
+header. `tests/test_eeprom.c` checks erased, zero and mixed-bit bytes
+through the device and mapped I/O paths.
 
 ### C5: EEPROM busy duration
 

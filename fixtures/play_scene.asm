@@ -266,7 +266,7 @@
 2353: 78 61
 2355: F0 AD
 2357: 41
-2358: 3A FF ; guest complement
+2358: 3A 00 ; preserve wire byte
 235A: 32 A5
 235C: E6 08
 235E: B4 15 ; readback mismatch: failure

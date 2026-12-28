@@ -33,7 +33,7 @@
 ; the marker (0x0000), settings (0x1FF2) and timestamp (0x1FF6) are three
 ; separate transactions. The read path selects the address with 0xA0, issues a
 ; repeated START and 0xA1, shifts out one byte and NACKs the ninth clock. The
-; guest complements the wire byte, so the value it records is the stored byte.
+; guest receives the stored byte directly.
 ;
 ; Address map (declared profile):
 ;   BIOS       0x0000-0x0FFF  read-only   4096 bytes
@@ -155,8 +155,8 @@
 22AA: B0 00 ; SCL low
 22AC: 78 61 ; IO_DATA
 22AE: F0 CB
-22B0: 41 ; guest complement
-22B1: 3A FF
+22B0: 41 ; copy wire byte to A
+22B1: 3A 00 ; preserve wire byte
 22B3: F8
 22B4: CF 6E 00 1F ; SP = 0x1F00
 22B8: B4 15 ; RAM page
