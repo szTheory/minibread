@@ -1,7 +1,7 @@
 CC ?= cc
 PROJECT_CFLAGS = -std=c99 -Wall -Wextra -pedantic
 WARN_CFLAGS ?= -Werror
-CFLAGS ?=
+CFLAGS ?= -O2
 LDFLAGS ?=
 
 BUILD = build

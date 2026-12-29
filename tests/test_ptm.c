@@ -803,6 +803,40 @@ static int test_literal_upper_timer_tick(void)
     return 0;
 }
 
+/* PSET restarts a counter that has moved off its preset, on every half. */
+static int test_literal_reload_strobe(void)
+{
+    uint8_t regs[MB_REG_SIZE];
+    mb_ptm p;
+    uint16_t raised = 0u;
+
+    setup(regs, &p);
+    mb_ptm_write(&p, 0x2019u, 0x20u);
+    mb_ptm_write(&p, 0x2018u, 0x88u); /* both halves enabled */
+    mb_ptm_write(&p, 0x2032u, 0x50u);
+    mb_ptm_write(&p, 0x2033u, 0x60u);
+    mb_ptm_write(&p, 0x2030u, 0x06u);
+    mb_ptm_write(&p, 0x2031u, 0x06u);
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(0x4Fu, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(0x5Fu, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+
+    mb_ptm_write(&p, 0x2030u, 0x06u);
+    TEST_ASSERT_EQ(0x50u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(0x5Fu, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    mb_ptm_write(&p, 0x2031u, 0x06u);
+    TEST_ASSERT_EQ(0x60u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+
+    /* 16-bit pair: one strobe on the low control reloads both bytes. */
+    mb_ptm_write(&p, 0x2030u, 0x86u);
+    step_unit_tick(&p, 0u, &raised);
+    TEST_ASSERT_EQ(0x4Fu, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    mb_ptm_write(&p, 0x2030u, 0x86u);
+    TEST_ASSERT_EQ(0x50u, read_cnt_byte(&p, 0u, MB_PTM_CNT_L_OFF));
+    TEST_ASSERT_EQ(0x60u, read_cnt_byte(&p, 0u, MB_PTM_CNT_H_OFF));
+    return 0;
+}
+
 static int run_tests(void)
 {
     int failures = 0;
@@ -823,6 +857,7 @@ static int run_tests(void)
     failures += test_raised_mask_all_channels();
     failures += test_live_count_high_byte();
     failures += test_literal_upper_timer_tick();
+    failures += test_literal_reload_strobe();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: PTM suite had %d failing case(s)\n", failures);
