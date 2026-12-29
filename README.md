@@ -113,10 +113,10 @@ consumer reads the other's format.
 ## Unsupported
 
 The following are unsupported and are not claimed: savestates, cheats,
-runahead/rewind, multiplayer, a host-wall-clock RTC, retail BIOS, and general
-cartridge support beyond the authored preview scene. Windows, macOS and Steam
-Deck support are not claimed for v0.1; those claims stay gated on exact release
-artifacts.
+runahead/rewind, multiplayer, shake input, a host-wall-clock RTC (the clock
+pauses while the core is closed), and general cartridge compatibility. Running
+a retail cartridge needs your own BIOS. Windows, macOS and Steam Deck support
+are not claimed; those claims stay gated on exact release artifacts.
 
 ## Evidence
 
