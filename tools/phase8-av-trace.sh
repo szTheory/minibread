@@ -188,11 +188,10 @@ record_fields_check() {
 # --- JSON and runner helpers (sed/awk only; no jq, no Python) --------------
 
 build_runner() {
-    if [ ! -x "$runner" ]; then
-        if ! make -s "$runner" >/dev/null 2>&1; then
-            printf '%s\n' "gate: FAIL (runner build)" >&2
-            exit 4
-        fi
+    # Always ask make: an existing binary may come from an earlier checkout.
+    if ! make -s "$runner" >/dev/null 2>&1; then
+        printf '%s\n' "gate: FAIL (runner build)" >&2
+        exit 4
     fi
 }
 
@@ -200,11 +199,9 @@ build_binaries() {
     for binary in build/test_ptm build/test_audio build/test_input \
             build/test_eeprom build/test_eeprom_slots build/test_rtc \
             build/test_rtc_halt; do
-        if [ ! -x "$binary" ]; then
-            if ! make -s "$binary" >/dev/null 2>&1; then
-                printf 'gate: FAIL (%s build)\n' "$binary" >&2
-                exit 4
-            fi
+        if ! make -s "$binary" >/dev/null 2>&1; then
+            printf 'gate: FAIL (%s build)\n' "$binary" >&2
+            exit 4
         fi
     done
 }
@@ -585,12 +582,12 @@ mode_local() {
     if [ "$rc" -eq 124 ]; then
         printf '%s\n' "phase8-av-trace: unknown (timeout)"
         printf '%s\n' "evidence_class: LOCAL"
-        exit 0
+        exit 4
     fi
     if [ "$rc" -ne 0 ]; then
         printf 'phase8-av-trace: unknown (runner_exit_%s)\n' "$rc"
         printf '%s\n' "evidence_class: LOCAL"
-        exit 0
+        exit 4
     fi
 
     # A second process loads the same save and reports the fresh-process read.
@@ -602,12 +599,12 @@ mode_local() {
     if [ "$rc" -eq 124 ]; then
         printf '%s\n' "phase8-av-trace: unknown (fresh timeout)"
         printf '%s\n' "evidence_class: LOCAL"
-        exit 0
+        exit 4
     fi
     if [ "$rc" -ne 0 ]; then
         printf 'phase8-av-trace: unknown (fresh_exit_%s)\n' "$rc"
         printf '%s\n' "evidence_class: LOCAL"
-        exit 0
+        exit 4
     fi
 
     body=$(cat "$run1")

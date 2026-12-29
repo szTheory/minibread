@@ -4,10 +4,11 @@
 [![Release](https://github.com/szTheory/minibread/actions/workflows/release.yml/badge.svg)](https://github.com/szTheory/minibread/actions/workflows/release.yml)
 
 MiniBread is an original portable C emulator project for the Nintendo
-Pokémon Mini. **v0.1.0 — Authored Playable Preview** ships an authored reset
-witness, a visible 96×64 tile scene driven by scripted input, a bounded
-non-silent tone, EEPROM persistence across a fresh process, a libretro core and
-an installed libfuturo consumer.
+Pokémon Mini. **v0.2.0-alpha.1** is a pre-release: it boots a retail cartridge
+with your own BIOS, with display, sound, input, EEPROM saves and a clock that
+stays set. It ships a libretro core and a headless runner. See the
+[release notes](docs/releases/v0.2.0-alpha.1.md) for what has and has not been
+observed.
 
 Build with `make`. Run the unit, integration and planted-fault suites with
 `make check` and `make planted-fault-check`, the runner-level scenario with
@@ -113,10 +114,10 @@ consumer reads the other's format.
 ## Unsupported
 
 The following are unsupported and are not claimed: savestates, cheats,
-runahead/rewind, multiplayer, a host-wall-clock RTC, retail BIOS, and general
-cartridge support beyond the authored preview scene. Windows, macOS and Steam
-Deck support are not claimed for v0.1; those claims stay gated on exact release
-artifacts.
+runahead/rewind, multiplayer, shake input, a host-wall-clock RTC (the clock
+pauses while the core is closed), and general cartridge compatibility. Running
+a retail cartridge needs your own BIOS. Windows, macOS and Steam Deck support
+are not claimed; those claims stay gated on exact release artifacts.
 
 ## Evidence
 

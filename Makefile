@@ -187,6 +187,9 @@ $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/sav
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/ptm.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
+# These embed mb_machine and the version string.
+$(BUILD)/main.o $(BUILD)/report.o $(PIC_BUILD)/libretro.o: $(wildcard include/minibread/*.h) VERSION
+
 # --- ISA fact table, reference model and SYN vectors ----------------------
 # gen-spec validates the original cited table and emits src/isa_spec.inc;
 # gen-vectors drives the independent reference model and emits the committed
@@ -284,14 +287,14 @@ $(PIC_BUILD)/ptm.o: src/ptm.c include/minibread/ptm.h include/minibread/bus.h in
 $(PIC_BUILD)/irq.o: src/irq.c include/minibread/irq.h include/minibread/bus.h include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/irq.c -o $@
 
-$(PIC_BUILD)/bios_io.o: src/bios_io.c include/minibread/bios_io.h \
+$(PIC_BUILD)/bios_io.o: src/bios_io.c src/bios_io.h \
                         include/minibread/profile.h | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -fPIC -c src/bios_io.c -o $@
 
 $(PIC_BUILD)/libretro.o: src/libretro.c vendor/libretro/libretro.h \
                          include/minibread/machine.h include/minibread/audio.h \
                          include/minibread/input.h include/minibread/profile.h \
-                         include/minibread/bios_io.h include/minibread/boot.h \
+                         src/bios_io.h include/minibread/boot.h \
                          include/minibread/cart.h \
                          | $(PIC_BUILD)
 	$(CC) $(CPPFLAGS) -Ivendor/libretro $(MB_CFLAGS) -fPIC -c src/libretro.c -o $@

@@ -135,7 +135,14 @@ static void update_clock_record(mb_machine *m)
     if (m->boot_mode == MB_BOOT_STOCK && !m->handoff.reached) {
         return;
     }
-    m->clock_record[0] = (flags & MB_SYS_CTRL3_CLOCK_SET) != 0u ? 1u : 0u;
+    /*
+     * A stored clock is never downgraded to unset: the mark only clears when
+     * the guest runs the BIOS cold boot again, which would lose the time.
+     */
+    if ((flags & MB_SYS_CTRL3_CLOCK_SET) == 0u) {
+        return;
+    }
+    m->clock_record[0] = 1u;
     m->clock_record[1] = (uint8_t)(m->rtc.seconds & 0xFFu);
     m->clock_record[2] = (uint8_t)((m->rtc.seconds >> 8) & 0xFFu);
     m->clock_record[3] = (uint8_t)((m->rtc.seconds >> 16) & 0xFFu);
@@ -765,6 +772,8 @@ void mb_machine_fast_boot(mb_machine *m)
     memset(m->frame_hashes, 0, sizeof(m->frame_hashes));
     /* Fast boot preserves an injected RTC start and arms the run bit. */
     mb_rtc_reset(&m->rtc);
+    /* Fast boot has no handoff, so a stored clock goes back here. */
+    apply_clock_record(m);
     mb_timer256_reset(&m->timer256);
     m->timer_raised = 0u;
     mb_ptm_reset(&m->ptm);
@@ -843,6 +852,10 @@ void mb_machine_reset(mb_machine *m)
     mb_ptm_reset(&m->ptm);
     m->ptm_raised = 0u;
     mb_irq_reset(&m->irq);
+    /* Stock boot waits for the handoff, after the BIOS has cleared it. */
+    if (m->boot_mode != MB_BOOT_STOCK) {
+        apply_clock_record(m);
+    }
 
     if (!vector_ok) {
         /*
