@@ -39,21 +39,21 @@
 21B0: 4D 49 4E 49 42 52 45 41 44 00 00 00 ; title "MINIBREAD"
 21BC: 32 50 ; "2P"
 21BE: 00 ; zero fill to 0x21CF (18 bytes)
-21D0: F0 0F ; CARS 0x21E0   5 bus cycles (target 0x21D0 + 0x0F + 1)
+21D0: F0 0F ; CARS 0x21E0   5 bus cycles (target 0x21D0 + 1 + 0x0F)
 21D2: B4 21 ; LD BR,#0x21   2 bus cycles
 21D4: B0 A5 ; LD A,#0xA5   2 bus cycles
 21D6: 78 FF ; LD [BR:0xFF],A   3 bus cycles -> marker 0x21FF
-21D8: F1 FF ; JRS self-loop   2 bus cycles (not reached on success)
+21D8: F1 FF ; JRS self-loop   2 bus cycles (0x21D8 + 1 + 0xFF; not reached on success)
 21DA: FF ; 0xFF padding to 0x21DF (6 bytes)
 21E0: B0 5A ; LD A,#0x5A   2 bus cycles
 21E2: 02 4B ; ADD A,#0x4B   2 bus cycles
 21E4: 32 A5 ; CP A,#0xA5   2 bus cycles
-21E6: E7 05 ; JRS NZ,0x21EC   2 bus cycles (not taken, Z=1)
+21E6: E7 05 ; JRS NZ,0x21EC   2 bus cycles (0x21E6 + 1 + 0x05; not taken, Z=1)
 21E8: F8 ; RET   4 bus cycles (pops return 0x21D2)
 21E9: FF FF FF ; 0xFF padding (3 bytes)
 21EC: B0 00 ; fail: LD A,#0x00   2 bus cycles
 21EE: 78 FF ; fail: LD [BR:0xFF],A   3 bus cycles -> wrong marker 0x00
-21F0: F1 FF ; fail: JRS self-loop   2 bus cycles
+21F0: F1 FF ; fail: JRS self-loop   2 bus cycles (0x21F0 + 1 + 0xFF)
 21F2: FF ; 0xFF padding to 0x21FE (13 bytes)
 21FF: 00 ; marker cell (bus latch; not a ROM store)
 
@@ -82,12 +82,15 @@
 ; Expected stop: marker_reached with marker value 0x00. Status is
 ; check_failure and the runner exits 1; this is not a fault (exit 3).
 
-; planted_unsupported.min: entry jumps to an unimplemented CE second byte.
+; planted_unsupported.min: entry jumps to an undefined first-byte cell.
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles
 2105: F3 C9 00 ; JRL 0x21D0   3 bus cycles (0x2105 + 0x00C9 + 2)
-21D0: CE D8 ; MLT (unimplemented) -> unsupported_opcode
-; Expected stop: unsupported_opcode at PC 0x21D0 with opcode bytes CE D8;
-; the runner exits 3.
+21D0: 7C ; undefined first-byte cell -> unsupported_opcode
+21D1: FF ; 0xFF padding
+; Expected stop: unsupported_opcode at PC 0x21D0 with opcode_len 1 and
+; opcode[0] 0x7C; the runner exits 3. fixtures/planted_unsupported.asm is the
+; documentation of record for this variant. The earlier CE D8 (MLT) cell was
+; migrated because plan 05-03 implements MLT.
 
 ; planted_illegal_access.min: entry jumps to a store above the cartridge window.
 2102: CE C4 00 ; LD NB,#0x00   4 bus cycles

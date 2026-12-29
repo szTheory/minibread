@@ -66,6 +66,40 @@ if run_expect "clean witness" 0 build/planted_clean.json \
     fi
 fi
 
+# --- AUTO refuses a truncated full-shaped image as bad_size (CR-01). ---
+# Truncating the tracked full fixture keeps its header at 0x2100 while
+# dropping the exact retail size, so AUTO must refuse it before machine
+# construction instead of failing with no machine-readable document.
+dd if=fixtures/cart_layout_full.min of=build/auto_bad_size.min bs=1 \
+    count=300000 2>/dev/null
+if run_expect "auto full bad_size" 2 build/planted_auto_bad_size.json \
+        build/minibread --boot authored --cart build/auto_bad_size.min \
+        --cart-layout auto --json; then
+    if grep -q '"status": "refused"' build/planted_auto_bad_size.json &&
+            grep -q '"reason": "bad_size"' build/planted_auto_bad_size.json; then
+        pass "auto full bad_size (exit 2, refused bad_size)"
+    else
+        fail "auto full bad_size: document is not a bad_size refusal"
+    fi
+fi
+
+# --- A wrong-size BIOS is a boot refusal with a JSON document. ---
+printf 'x' > build/wrong_size_bios.bin
+if run_expect "wrong-size BIOS" 2 build/planted_bios_bad_size.json \
+        build/minibread --boot stock --bios build/wrong_size_bios.bin \
+        --cart fixtures/cart_layout_full.min --json; then
+    if grep -q '"status": "refused"' build/planted_bios_bad_size.json &&
+            grep -q '"reason": "bios_not_stock"' \
+                build/planted_bios_bad_size.json &&
+            grep -q '"result": "bad_size"' \
+                build/planted_bios_bad_size.json &&
+            grep -q '"size_ok": false' build/planted_bios_bad_size.json; then
+        pass "wrong-size BIOS refused (exit 2, bad_size document)"
+    else
+        fail "wrong-size BIOS: document is not a bad_size refusal"
+    fi
+fi
+
 # --- Unsupported opcode: exit 3, fault with both opcode bytes. ---
 if run_expect "planted_unsupported" 3 build/planted_unsupported.json \
         build/minibread --json --cart fixtures/planted_unsupported.min; then
@@ -109,13 +143,13 @@ if run_expect "planted_marker_masked" 3 build/planted_marker_masked.json \
     fi
 fi
 
-# --- Cycle budget: exit 3, fault at or after 40 cycles with --cycles 40. ---
+# --- Cycle budget: exit 3, status stopped at or after 40 cycles. ---
 if run_expect "planted_budget" 3 build/planted_budget.json \
         build/minibread --json --cart fixtures/planted_budget.min \
         --cycles 40; then
-    if build/test_report build/planted_budget.json fault \
-            cycle_budget_exhausted --min-cycles 40; then
-        pass "planted_budget (exit 3, fault cycle_budget_exhausted >= 40)"
+    if build/test_report build/planted_budget.json stopped \
+            --min-cycles 40; then
+        pass "planted_budget (exit 3, stopped cycle_budget_exhausted >= 40)"
     else
         fail "planted_budget: report validation failed"
     fi

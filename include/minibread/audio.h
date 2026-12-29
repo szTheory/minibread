@@ -5,66 +5,99 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "profile.h"
+
 /*
- * Declared single-channel square-wave generator.
+ * Declared 22,050 Hz sampler of the PTM_C speaker line.
  *
- * The source is Timer 3: the 16-bit preset at 0x204A/0x204B sets the tone
- * frequency and the 16-bit pivot at 0x204C/0x204D sets the duty cycle. The
- * volume register at 0x2071 selects the amplitude and a nonzero control
- * register at 0x2070 mutes the channel. These are declared profile values
- * (profile.h), not a hardware-verified description of any retail system.
+ * The PTM (ptm.h) owns the Timer 3 timebase: it derives the tick rate from the
+ * OSC select and the PST prescaler, counts down from the preset and drives the
+ * PTM_C speaker line. This module samples that line as guest bus cycles are
+ * charged, so a preset, pivot, volume or mute write from an IRQ handler changes
+ * the waveform at the next instruction boundary, not at the next frame.
  *
- * Generation is deterministic and integer-only: a fractional accumulator
- * emits exactly round(frames * MB_AUDIO_RATE / MB_FPS) samples over N frames,
- * and an unsigned 32-bit phase accumulator (Q32 cycles) drives the square
- * wave. The module never allocates, reads a host clock or uses floating point.
+ * The sample clock is a 64-bit accumulator: add cycles * MB_AUDIO_RATE and,
+ * while the accumulator is at or above MB_CYCLES_PER_SECOND, subtract and emit
+ * the current level. The emitted sample is zero when the control byte's low two
+ * bits are nonzero (mute) or the volume is zero; otherwise it is the declared
+ * volume-mapped amplitude (0/8192/8192/16384) when the speaker line is high and
+ * silence when it is low. A low line is silence, so a 0% pulse and a stopped
+ * timer cannot produce a DC offset that looks audible.
  *
- * The caller owns the sample buffer. When samples is NULL or the buffer is
- * full, a generated sample is counted and measured but not stored, so a
- * headless run still reports the declared sample count and peak.
+ * Generation is deterministic and integer-only: it never allocates, reads a
+ * host clock or uses floating point. The caller owns the sample buffer; when
+ * the buffer is absent or full a sample is still counted and measured, so a
+ * headless run reports the declared sample count and peak.
+ *
+ * Windows: a closed window records the sample count, peak, integer mean
+ * absolute amplitude, zero-crossing count, clip count and clip permille. At
+ * most MB_AUDIO_WINDOW_CAP windows are retained; window_count is the total
+ * closed, so the report can name the retained count.
  */
+
+typedef struct {
+    uint64_t samples;      /* samples in the window */
+    int16_t peak;          /* maximum absolute sample */
+    uint32_t mean_abs;     /* integer mean absolute amplitude */
+    uint32_t zcr;          /* zero-crossing (level-change) count */
+    uint32_t clip_samples; /* samples at INT16_MIN or INT16_MAX */
+    uint32_t clip_permille;/* clip_samples * 1000 / samples */
+} mb_audio_window;
 
 typedef struct {
     int16_t *samples;    /* caller-owned buffer, or NULL for a count-only run */
     size_t capacity;     /* samples the buffer can hold */
-    size_t count;        /* samples actually stored */
-    uint32_t frac_acc;   /* fractional sample accumulator, 0..MB_FPS-1 */
-    uint32_t phase;      /* Q32 phase accumulator, 0..UINT32_MAX */
+    size_t count;        /* samples stored since the last frame_begin */
+    uint64_t frac_acc;   /* sample-clock accumulator, 0..MB_CYCLES_PER_SECOND-1 */
     uint64_t generated;  /* samples generated, stored or not; never wraps */
-    int16_t peak;        /* maximum absolute sample emitted */
+    int16_t peak;        /* maximum absolute sample emitted since frame_begin */
     bool clipped;        /* a sample reached INT16_MIN or INT16_MAX */
+    /* Window accumulators. */
+    uint64_t win_samples;
+    int16_t win_peak;
+    uint64_t win_abs_sum;
+    uint32_t win_zcr;
+    uint8_t win_prev_level; /* 0 low, 1 high */
+    bool win_have_prev;
+    uint32_t win_clip_samples;
+    mb_audio_window windows[MB_AUDIO_WINDOW_CAP];
+    uint32_t window_count;  /* total closed windows, retained or not */
 } mb_audio;
 
 /*
- * Bind a caller-owned sample buffer and clear the generator. A NULL buffer or
- * a zero capacity makes every later generated sample count-only.
+ * Bind a caller-owned sample buffer and clear the sampler. A NULL buffer or a
+ * zero capacity makes every later generated sample count-only.
  */
 void mb_audio_init(mb_audio *a, int16_t *samples, size_t capacity);
 
 /*
- * Clear the run state (count, accumulators, generated, peak and clipped) but
- * keep the bound sample buffer and capacity, so a reset preserves the
- * caller's storage across runs. This is a run reset: do not call it per frame,
- * because it also clears frac_acc and phase and the waveform clicks. Use
- * mb_audio_frame_begin at a frame boundary instead.
+ * Clear the run state (count, accumulator, generated, peak, clipped and every
+ * window) but keep the bound sample buffer and capacity. This is a run reset:
+ * do not call it per frame, because it also clears the sample clock and the
+ * waveform clicks. Use mb_audio_frame_begin at a frame boundary instead.
  */
 void mb_audio_reset(mb_audio *a);
 
 /*
  * Begin a new output frame: clear the per-frame cursor (count), peak and
- * clipped, but preserve frac_acc, phase, generated, samples and capacity.
- * Consecutive frames therefore keep waveform continuity and the cumulative
- * generated count. This is the per-frame entry point the consumers share.
+ * clipped, but preserve the sample-clock accumulator, the cumulative generated
+ * count, the bound buffer and the window accumulators. Consecutive frames
+ * therefore keep waveform continuity and the window evidence.
  */
 void mb_audio_frame_begin(mb_audio *a);
 
 /*
- * Generate one declared frame of samples from the register window. Reads the
- * mute control, volume, Timer 3 preset and pivot from regs. Mute, zero
- * volume or a zero preset emits silence; otherwise the channel emits a
- * square wave with the declared amplitude headroom. Always advances the
- * fractional sample accumulator and the generated count.
+ * Advance the sampler by guest bus cycles at the current speaker level,
+ * volume and control bytes. Emits one sample per 22,050 Hz boundary crossed.
  */
-void mb_audio_generate(mb_audio *a, const uint8_t *regs);
+void mb_audio_advance(mb_audio *a, uint32_t cycles, bool speaker_high,
+                      uint8_t volume, uint8_t ctrl);
+
+/*
+ * Close the current window: store its statistics at
+ * windows[window_count % MB_AUDIO_WINDOW_CAP], increment window_count and clear
+ * the accumulators. A full window array overwrites the oldest entry.
+ */
+void mb_audio_window_close(mb_audio *a);
 
 #endif /* MB_AUDIO_H */

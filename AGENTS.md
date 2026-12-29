@@ -1,5 +1,11 @@
 # MiniBread contributor instructions
 
+Use phase-level diagnostics for recurring compatibility failures. When a
+one-off investigation unblocks progress, retain a small regression or a
+repeatable local comparison that distinguishes the failure from success.
+Group related symptoms by their first divergent behavior before opening
+another debug session.
+
 Build one deterministic portable C machine behind headless, libretro and
 libfuturo consumers. Keep guest clocks, bus, CPU and devices independent
 of host files, UI, audio devices and wall time. Prefer small, clear

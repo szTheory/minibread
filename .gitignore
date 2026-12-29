@@ -6,3 +6,30 @@
 /out/
 /dist/
 .DS_Store
+
+# Private-input extensions are ignored everywhere. The authored fixtures are
+# re-included explicitly so a tracked fixture can never be hidden. tests/ is
+# deliberately not re-included: it carries no private-extension fixture, so a
+# stray ROM or save cannot hide there.
+*.min
+*.bin
+*.rom
+*.bios
+*.sav
+*.srm
+*.eep
+# Common ROM/disc extensions for other systems, so a stray private dump is
+# never staged. Only real, documented extensions belong here.
+*.ws
+*.wsc
+*.gb
+*.gbc
+*.gba
+*.nes
+*.sfc
+*.smc
+*.z64
+*.n64
+*.nds
+*.iso
+!fixtures/**

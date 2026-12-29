@@ -1,22 +1,24 @@
 /*
- * Timer 3 square-wave sample generator.
+ * 22,050 Hz sampler of the PTM_C speaker line.
  *
  * Provenance: the register addresses (mute 0x2070, volume 0x2071, preset
- * 0x204A/0x204B, pivot 0x204C/0x204D), the 2,000,000 Hz timer clock and the
+ * 0x204A/0x204B, pivot 0x204C/0x204D), the 2,000,000 Hz Timer 3 clock and the
  * "Preset = (Timer_Frequency / Sound_Frequency) - 1; Pivot = Preset *
  * Pulse_Width" relationship are community reverse-engineering facts recorded
  * in the Phase 2 research (logicplace.com pm-dev-docs, pokemon-mini.net audio
- * documentation). No code or table was copied from a reference emulator; the
- * generator below is an original implementation of the declared profile.
+ * documentation). The timebase itself is the Phase 8 PTM device. No code or
+ * table was copied from a reference emulator; the sampler below is an original
+ * implementation of the declared profile.
  *
- * The signal is a declared 22,050 Hz signed 16-bit mono square wave. The
- * per-frame sample count is exact via a fractional accumulator, and the phase
- * is an unsigned Q32 accumulator so the waveform is deterministic and
- * independent of the host clock.
+ * The signal is a declared 22,050 Hz signed 16-bit mono square wave sampled
+ * from the PTM_C speaker line. The sample clock is a 64-bit accumulator so the
+ * per-instruction charge never drifts and no floating point is used.
  */
 
 #include "minibread/audio.h"
 #include "minibread/profile.h"
+
+#include <string.h>
 
 /*
  * Map the declared volume bits 1..0 to amplitude. Values 1 and 2 are both the
@@ -46,34 +48,43 @@ void mb_audio_reset(mb_audio *a)
 {
     a->count = 0u;
     a->frac_acc = 0u;
-    a->phase = 0u;
     a->generated = 0u;
     a->peak = 0;
     a->clipped = false;
+    a->win_samples = 0u;
+    a->win_peak = 0;
+    a->win_abs_sum = 0u;
+    a->win_zcr = 0u;
+    a->win_prev_level = 0u;
+    a->win_have_prev = false;
+    a->win_clip_samples = 0u;
+    a->window_count = 0u;
+    memset(a->windows, 0, sizeof(a->windows));
 }
 
 /*
- * Begin a new output frame without restarting the waveform. Only the
- * per-frame output cursor and its statistics are cleared; the fractional
- * accumulator, the Q32 phase, the cumulative generated count and the bound
- * buffer survive so consecutive frames stay continuous.
+ * Begin a new output frame without restarting the waveform or the window. Only
+ * the per-frame output cursor and its statistics are cleared; the sample-clock
+ * accumulator, the cumulative generated count, the bound buffer and the window
+ * accumulators survive so consecutive frames stay continuous.
  */
 void mb_audio_frame_begin(mb_audio *a)
 {
     a->count = 0u;
     a->peak = 0;
     a->clipped = false;
-    /* frac_acc, phase, generated, samples and capacity are preserved. */
 }
 
 /*
  * Emit one sample into the bound buffer when there is room, then update the
- * generated count and the amplitude statistics. A sample is measured even
- * when the buffer is absent or full, so the report is buffer-independent.
+ * generated count, the amplitude statistics and the current window. A sample is
+ * measured even when the buffer is absent or full, so the report is
+ * buffer-independent.
  */
 static void emit_sample(mb_audio *a, int16_t sample)
 {
     uint32_t magnitude;
+    uint8_t level;
 
     if (a->samples != NULL && a->count < a->capacity) {
         a->samples[a->count] = sample;
@@ -88,73 +99,78 @@ static void emit_sample(mb_audio *a, int16_t sample)
     if (sample == INT16_MIN || sample == INT16_MAX) {
         a->clipped = true;
     }
+
+    a->win_samples++;
+    a->win_abs_sum += magnitude;
+    if (magnitude > (uint32_t)a->win_peak) {
+        a->win_peak = (int16_t)magnitude;
+    }
+    if (sample == INT16_MIN || sample == INT16_MAX) {
+        a->win_clip_samples++;
+    }
+    /*
+     * Count a level change, not only a sign flip: a unipolar square wave that
+     * alternates between the amplitude and silence changes level twice per
+     * period, while a constant DC level (high or low) never changes. This is
+     * the zero-crossing rate the Phase 9 audio predicate consumes.
+     */
+    level = sample != 0 ? 1u : 0u;
+    if (a->win_have_prev && level != a->win_prev_level) {
+        a->win_zcr++;
+    }
+    a->win_prev_level = level;
+    a->win_have_prev = true;
 }
 
-void mb_audio_generate(mb_audio *a, const uint8_t *regs)
+void mb_audio_advance(mb_audio *a, uint32_t cycles, bool speaker_high,
+                      uint8_t volume, uint8_t ctrl)
 {
-    uint8_t ctrl = regs[MB_AUD_CTRL_ADDR - MB_REG_BASE];
-    uint8_t volume = regs[MB_AUD_VOL_ADDR - MB_REG_BASE];
-    uint16_t preset =
-        (uint16_t)((uint16_t)regs[MB_TMR3_PRESET_LO_ADDR - MB_REG_BASE] |
-                   ((uint16_t)regs[MB_TMR3_PRESET_HI_ADDR - MB_REG_BASE]
-                    << 8));
-    uint16_t pivot =
-        (uint16_t)((uint16_t)regs[MB_TMR3_PIVOT_LO_ADDR - MB_REG_BASE] |
-                   ((uint16_t)regs[MB_TMR3_PIVOT_HI_ADDR - MB_REG_BASE]
-                    << 8));
     int16_t amplitude;
-    uint32_t frames;
-    uint32_t i;
+    int16_t sample;
 
     /*
-     * Exact per-frame sample count: 22,050/72 is not an integer, so carry the
-     * remainder forward. N frames therefore emit exactly round(N * 22050/72)
-     * samples.
+     * Mute (any low control bit) or zero volume is silence. Otherwise a high
+     * speaker line carries the volume-mapped amplitude and a low line is
+     * silence, so a stopped timer or a 0% pulse cannot look like a DC offset.
      */
-    a->frac_acc += MB_AUDIO_RATE;
-    frames = a->frac_acc / MB_FPS;
-    a->frac_acc %= MB_FPS;
-
-    if ((ctrl & 0x03u) != 0u || preset == 0u) {
+    if ((ctrl & 0x03u) != 0u || (volume & 0x03u) == 0u) {
         amplitude = 0;
     } else {
         amplitude = amplitude_for_volume(volume);
     }
+    sample = speaker_high ? amplitude : 0;
 
-    if (amplitude == 0) {
-        for (i = 0u; i < frames; i++) {
-            emit_sample(a, 0);
-        }
-        return;
+    a->frac_acc += (uint64_t)cycles * (uint64_t)MB_AUDIO_RATE;
+    while (a->frac_acc >= (uint64_t)MB_CYCLES_PER_SECOND) {
+        a->frac_acc -= (uint64_t)MB_CYCLES_PER_SECOND;
+        emit_sample(a, sample);
     }
+}
 
-    {
-        uint32_t frequency = MB_TIMER3_CLOCK_HZ / ((uint32_t)preset + 1u);
-        uint32_t step;
-        uint32_t duty_q32;
+void mb_audio_window_close(mb_audio *a)
+{
+    mb_audio_window *w =
+        &a->windows[a->window_count % MB_AUDIO_WINDOW_CAP];
 
-        /* Clamp to Nyquist so the phase step cannot alias. */
-        if (frequency > MB_AUDIO_RATE / 2u) {
-            frequency = MB_AUDIO_RATE / 2u;
-        }
-        step = (uint32_t)(((uint64_t)frequency << 32) / MB_AUDIO_RATE);
+    w->samples = a->win_samples;
+    w->peak = a->win_peak;
+    w->mean_abs = a->win_samples == 0u
+                      ? 0u
+                      : (uint32_t)(a->win_abs_sum / a->win_samples);
+    w->zcr = a->win_zcr;
+    w->clip_samples = a->win_clip_samples;
+    w->clip_permille =
+        a->win_samples == 0u
+            ? 0u
+            : (uint32_t)(((uint64_t)a->win_clip_samples * 1000u) /
+                         a->win_samples);
+    a->window_count++;
 
-        /*
-         * Duty is pivot/preset as a Q32 fraction. A pivot at or above the
-         * preset is a fully high period; a zero preset never reaches here.
-         */
-        if (pivot >= preset) {
-            duty_q32 = 0xFFFFFFFFu;
-        } else {
-            duty_q32 =
-                (uint32_t)(((uint64_t)pivot << 32) / (uint64_t)preset);
-        }
-
-        for (i = 0u; i < frames; i++) {
-            int16_t sample =
-                (a->phase < duty_q32) ? amplitude : (int16_t)-amplitude;
-            emit_sample(a, sample);
-            a->phase += step; /* unsigned wrap is the declared phase modulo */
-        }
-    }
+    a->win_samples = 0u;
+    a->win_peak = 0;
+    a->win_abs_sum = 0u;
+    a->win_zcr = 0u;
+    a->win_prev_level = 0u;
+    a->win_have_prev = false;
+    a->win_clip_samples = 0u;
 }

@@ -19,13 +19,34 @@
  *   - Control byte 0xA0 (write) and 0xA1 (read).
  *   - ACK is active-low: the target drives SDA low for success and releases
  *     it high for a NACK.
- *   - A read shifts out the complement of the stored byte, MSB first; the
- *     guest complements each received byte, so last_read reports the decoded
- *     stored value (for example 0xA5), never the raw wire byte (0x5A).
- *   - A write completes at STOP and starts a declared busy window of one
- *     frame; while busy, a 0xA0 control byte is NACKed so the guest's bounded
- *     poll can retry.
+ *   - A read shifts out the stored byte, MSB first. last_read reports that byte.
+ *   - The erased array is filled with 0xFF, so a blank read decodes to 0xFF.
+ *   - A write completes at STOP and starts the named
+ *     MB_EEPROM_WRITE_BUSY_BUS_CYCLES window; while busy, a 0xA0 control byte
+ *     is NACKed so the guest's bounded poll can retry. The window is advanced
+ *     per instruction by advance_devices, so a poll loop inside one frame
+ *     completes without waiting for a frame tick.
+ *
+ * Guest data layout (a decoded format, not a device behavior): six 1298-byte
+ * slots after a 4-byte "GBMN" magic. Each slot is an 18-byte header followed
+ * by 1280 bytes of data. The header table starts at 0x0004 with an 18-byte
+ * stride; the data table starts at 0x0082 with a 1280-byte stride. Settings
+ * live at 0x1FF2 and the timestamp at 0x1FF6. The core keeps a flat 8 KiB
+ * array and does not enforce the layout; the constants and the two offset
+ * helpers below are for tests and the local evidence tool.
  */
+
+#define MB_EEPROM_SLOT_COUNT 6u
+#define MB_EEPROM_SLOT_SIZE 1298u
+#define MB_EEPROM_SLOT_HEADER_SIZE 18u
+#define MB_EEPROM_SLOT_DATA_SIZE 1280u
+#define MB_EEPROM_SLOT_HEADER_BASE 0x0004u
+#define MB_EEPROM_SLOT_HEADER_STRIDE 18u
+#define MB_EEPROM_SLOT_DATA_BASE 0x0082u
+#define MB_EEPROM_SLOT_DATA_STRIDE 1280u
+#define MB_EEPROM_SLOT_MAGIC "GBMN"
+#define MB_EEPROM_SETTINGS_OFFSET 0x1FF2u
+#define MB_EEPROM_TIMESTAMP_OFFSET 0x1FF6u
 
 typedef enum {
     MB_I2C_IDLE = 0,
@@ -59,6 +80,8 @@ typedef struct {
     uint32_t busy_cycles;  /* remaining self-timed write window in cycles */
     uint32_t writes;       /* data bytes written */
     uint32_t reads;        /* data bytes read */
+    uint16_t first_write_addr; /* address of the first data byte written */
+    uint16_t last_write_addr;  /* address of the most recent data byte written */
     uint16_t last_read;    /* decoded stored value of the last byte read */
     bool has_last_read;
 } mb_eeprom;
@@ -85,5 +108,11 @@ void mb_eeprom_tick(mb_eeprom *e, uint32_t cycles);
  * pull-up when neither side drives).
  */
 bool mb_eeprom_sda(const mb_eeprom *e);
+
+/* Declared guest slot-header offset for slot index 0..5: 0x0004 + index*18. */
+uint16_t mb_eeprom_slot_header_offset(uint8_t index);
+
+/* Declared guest slot-data offset for slot index 0..5: 0x0082 + index*1280. */
+uint16_t mb_eeprom_slot_data_offset(uint8_t index);
 
 #endif /* MB_EEPROM_H */

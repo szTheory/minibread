@@ -21,6 +21,7 @@ time_stage() {
 }
 
 time_stage build make
+time_stage fast tools/check-fast.sh
 time_stage unit make test-unit
 time_stage integration make test-integration
 time_stage planted-fault make planted-fault-check

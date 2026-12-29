@@ -98,14 +98,34 @@ if run_expect "long frame run" 0 build/play_frames60.json \
     fi
 fi
 
+# --- 72-frame audio window: a square wave, not a DC offset. ---
+# The 6/12-frame cases are shorter than one 72-frame window, so they can only
+# assert the peak. A 72-frame run closes exactly one window; a nonzero
+# zero-crossing rate proves the PTM_C speaker line toggles, so a DC offset or a
+# constant level cannot pass on peak alone.
+if run_expect "clean window 72" 0 build/play_clean72.json \
+        build/minibread --cart fixtures/play_scene.min \
+        --input fixtures/play_input.txt --frames 72 --json; then
+    zcr=$(sed -n 's/.*"zcr": \([0-9][0-9]*\).*/\1/p' build/play_clean72.json |
+        head -n 1)
+    audible=$(sed -n 's/.*"audible_windows": \([0-9][0-9]*\).*/\1/p' \
+        build/play_clean72.json | head -n 1)
+    if [ -n "$zcr" ] && [ "$zcr" -gt 0 ] &&
+            [ -n "$audible" ] && [ "$audible" -gt 0 ]; then
+        pass "clean 72-frame window (zcr $zcr, audible $audible; DC offset rejected)"
+    else
+        fail "clean 72-frame window: zcr=${zcr:-missing} audible=${audible:-missing}"
+    fi
+fi
+
 # --- Leading-zero --cycles is decimal, not octal (base 10 like --frames). ---
 # Base-0 parsing read 0800 as invalid octal and rejected it; base 10 must
-# accept it as 800 and stop at the cycle budget.
+# accept it as 800 and stop at the cycle budget (status stopped, exit 3).
 if run_expect "cycles leading zero" 3 build/play_cycles_leading_zero.json \
         build/minibread --cart fixtures/play_scene.min \
         --cycles 0800 --json; then
-    if build/test_report build/play_cycles_leading_zero.json fault \
-            cycle_budget_exhausted --min-cycles 800; then
+    if build/test_report build/play_cycles_leading_zero.json stopped \
+            --min-cycles 800; then
         pass "cycles leading zero (0800 parses as decimal 800, not rejected octal)"
     else
         fail "cycles leading zero: report validation failed"

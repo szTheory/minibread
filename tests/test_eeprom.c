@@ -133,16 +133,86 @@ static int test_write_read(void)
 
     TEST_ASSERT_EQ(0xA5u, e.data[0x0000u]);
     TEST_ASSERT_EQ(1u, e.writes);
+    TEST_ASSERT_EQ(0x0000u, e.first_write_addr);
+    TEST_ASSERT_EQ(0x0000u, e.last_write_addr);
 
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_EEPROM_WRITE_BUSY_BUS_CYCLES);
     raw = drv_read_at(&e, 0x0000u);
     drv_stop(&e);
 
-    TEST_ASSERT_EQ(0x5Au, raw);              /* raw wire byte is the complement */
-    TEST_ASSERT_EQ(0xA5u, (uint8_t)(~raw));  /* guest complements to the data */
+    TEST_ASSERT_EQ(0xA5u, raw);
     TEST_ASSERT_EQ(1u, e.reads);
-    TEST_ASSERT_EQ(0xA5u, e.last_read);      /* decoded value, not the wire byte */
+    TEST_ASSERT_EQ(0xA5u, e.last_read);
     TEST_ASSERT_TRUE(e.has_last_read);
+    return 0;
+}
+
+/* An erased EEPROM returns all high bits on SDA. */
+static int test_blank_erased(void)
+{
+    mb_eeprom e;
+    uint8_t raw;
+
+    mb_eeprom_init(&e);
+    TEST_ASSERT_EQ(0xFFu, e.data[0x0000u]);
+    TEST_ASSERT_EQ(0xFFu, e.data[MB_EEPROM_SIZE - 1u]);
+
+    raw = drv_read_at(&e, 0x0000u);
+    drv_stop(&e);
+    TEST_ASSERT_EQ(0xFFu, raw);
+    TEST_ASSERT_EQ(0xFFu, e.last_read);
+
+    /* A programmed zero must read back as zero. */
+    e.data[0x0000u] = 0x00u;
+    raw = drv_read_at(&e, 0x0000u);
+    drv_stop(&e);
+    TEST_ASSERT_EQ(0x00u, raw);
+    return 0;
+}
+
+/*
+ * The write window is the named constant, not a frame: the first poll NACKs,
+ * the poll at the constant boundary ACKs, and a 36-attempt loop completes.
+ */
+static int test_36_poll_completes(void)
+{
+    mb_eeprom e;
+    uint32_t attempt;
+
+    mb_eeprom_init(&e);
+    drv_write_at(&e, 0x0000u, 0x11u);
+    TEST_ASSERT_EQ(MB_EEPROM_WRITE_BUSY_BUS_CYCLES, e.busy_cycles);
+
+    drv_start(&e);
+    TEST_ASSERT_TRUE(!drv_write_byte(&e, 0xA0u));
+    drv_stop(&e);
+
+    mb_eeprom_tick(&e, MB_EEPROM_WRITE_BUSY_BUS_CYCLES - 1u);
+    drv_start(&e);
+    TEST_ASSERT_TRUE(!drv_write_byte(&e, 0xA0u));
+    drv_stop(&e);
+
+    mb_eeprom_tick(&e, 1u);
+    TEST_ASSERT_EQ(0u, e.busy_cycles);
+    drv_start(&e);
+    TEST_ASSERT_TRUE(drv_write_byte(&e, 0xA0u));
+    drv_stop(&e);
+
+    /* A bounded 36-attempt loop also completes when it ticks between polls. */
+    drv_write_at(&e, 0x0001u, 0x22u);
+    for (attempt = 0u; attempt < 36u; attempt++) {
+        bool ack;
+
+        drv_start(&e);
+        ack = drv_write_byte(&e, 0xA0u);
+        drv_stop(&e);
+        if (ack) {
+            break;
+        }
+        mb_eeprom_tick(&e, 256u);
+    }
+    TEST_ASSERT_TRUE(attempt < 36u);
+    TEST_ASSERT_TRUE(attempt > 0u);
     return 0;
 }
 
@@ -163,11 +233,12 @@ static int test_page_wrap(void)
 
     /*
      * Byte 0 landed at 0x1F; the next 32 wrapped 0x00-0x1F, so 0x1F is
-     * overwritten by byte 32 while 0x20 is never touched.
+     * overwritten by byte 32 while 0x20 is never touched. The erased blank is
+     * 0xFF, so the untouched cell must still read 0xFF, not 0x00.
      */
     TEST_ASSERT_EQ(32u, e.data[0x1Fu]);
     TEST_ASSERT_EQ(1u, e.data[0x00u]);
-    TEST_ASSERT_EQ(0u, e.data[0x20u]);
+    TEST_ASSERT_EQ(0xFFu, e.data[0x20u]);
     return 0;
 }
 
@@ -184,7 +255,7 @@ static int test_busy_nack(void)
     TEST_ASSERT_TRUE(!drv_write_byte(&e, 0xA0u));
     drv_stop(&e);
 
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     TEST_ASSERT_EQ(0u, e.busy_cycles);
 
     drv_start(&e);
@@ -206,10 +277,10 @@ static int test_address_mask(void)
     TEST_ASSERT_EQ(1u, e.writes);
 
     /* A masked in-range address round-trips through the same window. */
-    mb_eeprom_tick(&e, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&e, MB_BUS_CYCLES_PER_FRAME);
     raw = drv_read_at(&e, 0xFFFFu);
     drv_stop(&e);
-    TEST_ASSERT_EQ(0x42u, (uint8_t)(~raw)); /* guest complements the wire byte */
+    TEST_ASSERT_EQ(0x42u, raw);
     TEST_ASSERT_EQ(0x42u, e.last_read);
     return 0;
 }
@@ -238,7 +309,7 @@ static int test_partial_address_no_overflow(void)
 
     TEST_ASSERT_TRUE(e.address <= MB_EEPROM_ADDR_MASK);
     TEST_ASSERT_EQ(0x5Au, e.last_read);
-    TEST_ASSERT_EQ(0x5Au, (uint8_t)(~raw));
+    TEST_ASSERT_EQ(0x5Au, raw);
     return 0;
 }
 
@@ -270,7 +341,7 @@ static int test_sequential_read_rollover(void)
 
     /* Offset 32 must decode data[0x20], not wrap back to data[0]. */
     TEST_ASSERT_EQ(0x20u, e.last_read);
-    TEST_ASSERT_EQ(0x20u, (uint8_t)(~value));
+    TEST_ASSERT_EQ(0x20u, value);
     return 0;
 }
 
@@ -395,6 +466,17 @@ static uint8_t bus_read_byte(mb_machine *m, bool ack)
     return value;
 }
 
+/* Write one byte at addr through the mapped registers, then STOP. */
+static void bus_write_at(mb_machine *m, uint16_t addr, uint8_t value)
+{
+    bus_start(m);
+    (void)bus_write_byte(m, 0xA0u);
+    (void)bus_write_byte(m, (uint8_t)(addr >> 8));
+    (void)bus_write_byte(m, (uint8_t)(addr & 0xFFu));
+    (void)bus_write_byte(m, value);
+    bus_stop(m);
+}
+
 static int test_mapped_register(void)
 {
     static uint8_t bios[MB_BIOS_SIZE];
@@ -413,7 +495,7 @@ static int test_mapped_register(void)
     TEST_ASSERT_TRUE(bus_write_byte(&m, 0x00u));
     TEST_ASSERT_TRUE(bus_write_byte(&m, 0xA5u));
     bus_stop(&m);
-    mb_eeprom_tick(&m.eeprom, MB_CYCLES_PER_FRAME);
+    mb_eeprom_tick(&m.eeprom, MB_EEPROM_WRITE_BUSY_BUS_CYCLES);
 
     /* Select 0x0000 and read it back; ACK and data come through 0x2061. */
     bus_start(&m);
@@ -425,8 +507,59 @@ static int test_mapped_register(void)
     raw = bus_read_byte(&m, false);
     bus_stop(&m);
 
-    TEST_ASSERT_EQ(0x5Au, raw);
+    TEST_ASSERT_EQ(0xA5u, raw);
     TEST_ASSERT_EQ(0xA5u, m.eeprom.last_read);
+    return 0;
+}
+
+/*
+ * Machine-level 36-poll proof. The guest runs an infinite two-cycle loop, so
+ * every mb_machine_run advances device time through advance_devices without a
+ * frame tick. A byte write then a 36-attempt 0xA0 poll must ACK before the
+ * first declared frame boundary; a per-frame busy window would NACK all 36
+ * attempts and leave the device busy.
+ */
+static int test_machine_poll_within_one_frame(void)
+{
+    static uint8_t bios[MB_BIOS_SIZE];
+    static uint8_t cart[MB_CART_SIZE];
+    static mb_machine m;
+    uint32_t attempt;
+    bool ack = false;
+
+    memset(bios, 0, sizeof(bios));
+    memset(cart, 0, sizeof(cart));
+    bios[0] = 0x02u;
+    bios[1] = 0x21u;
+    /* 0x2102: JRS -1, an infinite loop costing 2 bus cycles per iteration. */
+    cart[2] = 0xF1u;
+    cart[3] = 0xFFu;
+    TEST_ASSERT_TRUE(mb_machine_init_sized(&m, bios, MB_BIOS_SIZE, cart,
+                                           MB_CART_SIZE));
+    mb_machine_reset(&m);
+
+    bus_write_at(&m, 0x0000u, 0x11u);
+    TEST_ASSERT_EQ(MB_EEPROM_WRITE_BUSY_BUS_CYCLES, m.eeprom.busy_cycles);
+
+    for (attempt = 0u; attempt < 36u; attempt++) {
+        bus_start(&m);
+        ack = bus_write_byte(&m, 0xA0u);
+        bus_stop(&m);
+        if (ack) {
+            break;
+        }
+        /* Advance instruction time (and therefore the busy window) only. */
+        m.budget = m.cpu.cycles + 400u;
+        (void)mb_machine_run(&m);
+        TEST_ASSERT_EQ(0u, m.frame_index);
+    }
+
+    TEST_ASSERT_TRUE(ack);
+    TEST_ASSERT_TRUE(attempt < 36u);
+    TEST_ASSERT_TRUE(attempt > 0u);
+    TEST_ASSERT_EQ(0u, m.eeprom.busy_cycles);
+    TEST_ASSERT_EQ(0u, m.frame_index);
+    TEST_ASSERT_TRUE(m.cpu.cycles < (uint64_t)MB_BUS_CYCLES_PER_FRAME);
     return 0;
 }
 
@@ -435,6 +568,8 @@ static int run_tests(void)
     int failures = 0;
 
     failures += test_write_read();
+    failures += test_blank_erased();
+    failures += test_36_poll_completes();
     failures += test_page_wrap();
     failures += test_busy_nack();
     failures += test_address_mask();
@@ -442,13 +577,15 @@ static int run_tests(void)
     failures += test_sequential_read_rollover();
     failures += test_no_overflow();
     failures += test_mapped_register();
+    failures += test_machine_poll_within_one_frame();
 
     if (failures != 0) {
         fprintf(stderr, "FAIL: eeprom suite had %d failing case(s)\n", failures);
         return 1;
     }
 
-    printf("PASS: eeprom write/read, page wrap, busy/NACK, mask, mapped register\n");
+    printf("PASS: eeprom erased blank, 36-poll window, write/read, page wrap, "
+           "busy/NACK, mask, mapped register\n");
     return 0;
 }
 

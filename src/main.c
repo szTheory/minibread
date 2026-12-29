@@ -6,6 +6,8 @@
 
 #include "minibread/machine.h"
 #include "minibread/audio.h"
+#include "minibread/boot.h"
+#include "minibread/cart.h"
 #include "minibread/input.h"
 #include "minibread/profile.h"
 #include "minibread/report.h"
@@ -28,26 +30,41 @@
  */
 static int16_t audio_samples[MB_AUDIO_MAX_SAMPLES];
 
+/*
+ * Caller-owned cartridge storage. It is file-scope so the 512 KiB full-layout
+ * buffer never sits on the stack; the loader reads into it and hands the
+ * resolved layout to the machine.
+ */
+static uint8_t cart_image[MB_CART_MAX_SIZE];
+
 static void usage(FILE *out, const char *program)
 {
-    fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cycles N] "
-                 "[--frames N] [--input PATH] [--frame-out PATH] "
+    fprintf(out, "Usage: %s [--bios PATH] [--cart PATH] [--cart-layout MODE] "
+                 "[--boot MODE] [--evidence CLASS] [--cycles N] [--frames N] "
+                 "[--stop-at handoff] "
+                 "[--input PATH] [--frame-out PATH] [--frame-hashes PATH] "
                  "[--audio-out PATH] [--save PATH] [--rtc SECONDS] [--json] "
                  "[--version] [--help]\n",
             program);
     fprintf(out, "  --bios PATH     BIOS image (default fixtures/bios_reset_witness.bin)\n");
     fprintf(out, "  --cart PATH     cartridge image (default fixtures/reset_witness.min)\n");
+    fprintf(out, "  --cart-layout MODE  auto (default), full or trimmed\n");
+    fprintf(out, "  --boot MODE     authored (default), stock or fast\n");
+    fprintf(out, "  --evidence CLASS  SYN (default), REF, HW, FRONTEND or LOCAL\n");
     fprintf(out, "  --cycles N      cycle budget (default %u, or derived "
                  "from --frames)\n",
             (unsigned)MB_DEFAULT_CYCLE_BUDGET);
     fprintf(out, "  --frames N      stop after N declared frames (success stop)\n");
+    fprintf(out, "  --stop-at handoff  stop at the $2102 BIOS-to-cartridge handoff\n");
     fprintf(out, "  --input PATH    replay a frame-to-button input script "
                  "(requires --frames)\n");
     fprintf(out, "  --frame-out PATH  write the final 96x64 logical frame as a "
                  "P6 PPM (requires --frames)\n");
+    fprintf(out, "  --frame-hashes PATH  write one CRC32 frame hash per "
+                 "retained frame (requires --frames)\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
     fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
-    fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
+    fprintf(out, "  --rtc SECONDS   boot with the clock set, at this 24-bit seconds count\n");
     fprintf(out, "  --json          emit the fixed-schema JSON report\n");
     fprintf(out, "  --version       print the program version and exit\n");
     fprintf(out, "  --help          show this help\n");
@@ -62,13 +79,17 @@ static void usage(FILE *out, const char *program)
  * passed as a %s argument, never as a format string.
  */
 static int load_image(const char *label, const char *path, uint8_t *buffer,
-                      size_t capacity, size_t min_size, size_t *out_len)
+                      size_t capacity, size_t min_size, size_t *out_len,
+                      bool *size_mismatch)
 {
     FILE *file;
     long end;
     size_t length;
     size_t count;
 
+    if (size_mismatch != NULL) {
+        *size_mismatch = false;
+    }
     file = fopen(path, "rb");
     if (file == NULL) {
         fprintf(stderr, "error: cannot open %s %s\n", label, path);
@@ -87,6 +108,9 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
     }
     length = (size_t)end;
     if (length < min_size) {
+        if (size_mismatch != NULL) {
+            *size_mismatch = true;
+        }
         fprintf(stderr,
                 "error: %s %s is %lu bytes; minimum is %lu bytes\n",
                 label, path, (unsigned long)length,
@@ -95,6 +119,9 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
         return -1;
     }
     if (length > capacity) {
+        if (size_mismatch != NULL) {
+            *size_mismatch = true;
+        }
         fprintf(stderr,
                 "error: %s %s is %lu bytes; maximum is %lu bytes\n",
                 label, path, (unsigned long)length,
@@ -117,6 +144,70 @@ static int load_image(const char *label, const char *path, uint8_t *buffer,
 
     *out_len = count;
     return 0;
+}
+
+/*
+ * Load a cartridge image into the fixed buffer and return the closed loader
+ * result. The open/seek/length/read sequence mirrors load_image, but the
+ * result is a named refusal rather than a bare failure, so a file below
+ * MB_CART_MIN_SIZE still produces a machine-readable refusal document before
+ * mb_cart_validate ever runs. The path is always passed as a %s argument.
+ */
+static mb_cart_load_result load_cart_image(const char *path, uint8_t *buffer,
+                                           size_t capacity, size_t *out_len)
+{
+    FILE *file;
+    long end;
+    size_t length;
+    size_t count;
+
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open cartridge %s\n", path);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    if (fseek(file, 0L, SEEK_END) != 0) {
+        fprintf(stderr, "error: cannot size cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    end = ftell(file);
+    if (end < 0) {
+        fprintf(stderr, "error: cannot size cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    length = (size_t)end;
+    if (length < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr,
+                "error: cartridge %s is %lu bytes; minimum is %lu bytes\n",
+                path, (unsigned long)length,
+                (unsigned long)MB_CART_MIN_SIZE);
+        fclose(file);
+        return MB_CART_LOAD_TOO_SMALL;
+    }
+    if (length > capacity) {
+        fprintf(stderr,
+                "error: cartridge %s is %lu bytes; maximum is %lu bytes\n",
+                path, (unsigned long)length, (unsigned long)capacity);
+        fclose(file);
+        return MB_CART_LOAD_BAD_SIZE;
+    }
+    if (fseek(file, 0L, SEEK_SET) != 0) {
+        fprintf(stderr, "error: cannot read cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    count = fread(buffer, 1u, length, file);
+    if (count != length || ferror(file) != 0) {
+        fprintf(stderr, "error: cannot read cartridge %s\n", path);
+        fclose(file);
+        return MB_CART_LOAD_UNREADABLE;
+    }
+    fclose(file);
+
+    *out_len = count;
+    return MB_CART_LOAD_OK;
 }
 
 /*
@@ -263,6 +354,9 @@ static int exit_code_for(const mb_machine *m)
     if (strcmp(status, "check_failure") == 0) {
         return MB_EXIT_CHECK_FAILURE;
     }
+    if (strcmp(status, "stopped") == 0) {
+        return MB_EXIT_FAULT;
+    }
     return MB_EXIT_FAULT;
 }
 
@@ -387,23 +481,69 @@ static int write_wav(const char *path, const mb_audio *audio)
     return 0;
 }
 
+/*
+ * Write one "frame <n> <8 lowercase hex>" line per retained frame in
+ * chronological order. The ring retains at most MB_FRAME_HASH_CAP entries, so
+ * the stream starts at frame_hash_count - MB_FRAME_HASH_CAP when older frames
+ * have been dropped. The path is a %s argument, never a format string, and the
+ * file is opened only here at the host boundary.
+ */
+static int write_frame_hashes(const char *path, const mb_machine *m)
+{
+    FILE *file;
+    uint32_t start;
+    uint32_t n;
+
+    file = fopen(path, "w");
+    if (file == NULL) {
+        fprintf(stderr, "error: cannot open frame hash output %s\n", path);
+        return -1;
+    }
+    start = m->frame_hash_count > MB_FRAME_HASH_CAP
+                ? m->frame_hash_count - MB_FRAME_HASH_CAP
+                : 0u;
+    for (n = start; n < m->frame_hash_count; n++) {
+        uint32_t hash = m->frame_hashes[n % MB_FRAME_HASH_CAP];
+
+        if (fprintf(file, "frame %u %08x\n", (unsigned)n,
+                    (unsigned)hash) < 0) {
+            fprintf(stderr, "error: cannot write frame hash output %s\n",
+                    path);
+            fclose(file);
+            return -1;
+        }
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "error: cannot close frame hash output %s\n", path);
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *bios_path = "fixtures/bios_reset_witness.bin";
     const char *cart_path = "fixtures/reset_witness.min";
     const char *input_path = NULL;
     const char *frame_out_path = NULL;
+    const char *frame_hashes_path = NULL;
     const char *audio_out_path = NULL;
     const char *save_path = NULL;
     uint64_t budget = MB_DEFAULT_CYCLE_BUDGET;
     uint32_t frame_limit = 0u;
     uint32_t rtc_seconds = 0u;
     bool frames_limited = false;
+    bool stop_at_handoff = false;
     bool have_cycles = false;
     bool have_rtc = false;
+    bool bios_provided = false;
     bool json_output = false;
+    mb_bios_identity_detail bios_identity;
+    mb_boot_mode boot_mode = MB_BOOT_AUTHORED;
+    mb_evidence_class evidence_class = MB_EVIDENCE_SYN;
+    mb_cart_layout cart_layout_request = MB_CART_LAYOUT_AUTO;
+    mb_cart_layout cart_layout = MB_CART_LAYOUT_UNKNOWN;
     uint8_t bios[MB_BIOS_SIZE];
-    uint8_t cart[MB_CART_MAX_SIZE];
     size_t bios_len = 0u;
     size_t cart_len = 0u;
     mb_machine machine;
@@ -426,12 +566,71 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             bios_path = argv[++i];
+            bios_provided = true;
         } else if (strcmp(arg, "--cart") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --cart requires a path\n");
                 return MB_EXIT_USAGE;
             }
             cart_path = argv[++i];
+        } else if (strcmp(arg, "--boot") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --boot requires a mode\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "authored") == 0) {
+                boot_mode = MB_BOOT_AUTHORED;
+            } else if (strcmp(text, "stock") == 0) {
+                boot_mode = MB_BOOT_STOCK;
+            } else if (strcmp(text, "fast") == 0) {
+                boot_mode = MB_BOOT_FAST;
+            } else {
+                fprintf(stderr, "error: invalid --boot value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
+        } else if (strcmp(arg, "--evidence") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --evidence requires a class\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "SYN") == 0) {
+                evidence_class = MB_EVIDENCE_SYN;
+            } else if (strcmp(text, "REF") == 0) {
+                evidence_class = MB_EVIDENCE_REF;
+            } else if (strcmp(text, "HW") == 0) {
+                evidence_class = MB_EVIDENCE_HW;
+            } else if (strcmp(text, "FRONTEND") == 0) {
+                evidence_class = MB_EVIDENCE_FRONTEND;
+            } else if (strcmp(text, "LOCAL") == 0) {
+                evidence_class = MB_EVIDENCE_LOCAL;
+            } else {
+                fprintf(stderr, "error: invalid --evidence value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
+        } else if (strcmp(arg, "--cart-layout") == 0) {            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --cart-layout requires a mode\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "auto") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_AUTO;
+            } else if (strcmp(text, "full") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_FULL;
+            } else if (strcmp(text, "trimmed") == 0) {
+                cart_layout_request = MB_CART_LAYOUT_TRIMMED;
+            } else {
+                fprintf(stderr, "error: invalid --cart-layout value %s\n",
+                        text);
+                return MB_EXIT_USAGE;
+            }
         } else if (strcmp(arg, "--cycles") == 0) {
             const char *text;
             char *end = NULL;
@@ -488,6 +687,20 @@ int main(int argc, char **argv)
             }
             frame_limit = (uint32_t)value;
             frames_limited = true;
+        } else if (strcmp(arg, "--stop-at") == 0) {
+            const char *text;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --stop-at requires a value\n");
+                return MB_EXIT_USAGE;
+            }
+            text = argv[++i];
+            if (strcmp(text, "handoff") == 0) {
+                stop_at_handoff = true;
+            } else {
+                fprintf(stderr, "error: invalid --stop-at value %s\n", text);
+                return MB_EXIT_USAGE;
+            }
         } else if (strcmp(arg, "--input") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --input requires a path\n");
@@ -500,6 +713,12 @@ int main(int argc, char **argv)
                 return MB_EXIT_USAGE;
             }
             frame_out_path = argv[++i];
+        } else if (strcmp(arg, "--frame-hashes") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --frame-hashes requires a path\n");
+                return MB_EXIT_USAGE;
+            }
+            frame_hashes_path = argv[++i];
         } else if (strcmp(arg, "--audio-out") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: --audio-out requires a path\n");
@@ -571,6 +790,15 @@ int main(int argc, char **argv)
     }
 
     /*
+     * --frame-hashes needs the frame tick that fills the ring, so it requires
+     * the same frame bound as --frame-out.
+     */
+    if (frame_hashes_path != NULL && !frames_limited) {
+        fprintf(stderr, "error: --frame-hashes requires --frames\n");
+        return MB_EXIT_USAGE;
+    }
+
+    /*
      * --input needs a frame timeline: frame ticks, and therefore every event
      * after frame 0, run only for a frame-limited run. Require --frames so a
      * script is never parsed and then silently ignored.
@@ -589,29 +817,126 @@ int main(int argc, char **argv)
      */
     if (frames_limited && !have_cycles) {
         uint64_t needed = (uint64_t)frame_limit *
-                              (uint64_t)MB_CYCLES_PER_FRAME +
-                          (uint64_t)MB_CYCLES_PER_FRAME;
+                              (uint64_t)MB_BUS_CYCLES_PER_FRAME +
+                          (uint64_t)MB_BUS_CYCLES_PER_FRAME;
 
         if (needed > budget) {
             budget = needed;
         }
     }
 
+    /*
+     * A stock claim needs an explicitly supplied BIOS. The authored default
+     * is never silently reused for a stock run, and a stock run is refused
+     * before any guest cycle when --bios is absent.
+     */
+    if (boot_mode == MB_BOOT_STOCK && !bios_provided) {
+        if (json_output) {
+            mb_report_boot_refusal_json("bios_required", cart_layout_request,
+                                        boot_mode, NULL, stdout);
+        } else {
+            fprintf(stderr,
+                    "error: --boot stock requires an explicit --bios\n");
+        }
+        return MB_EXIT_USAGE;
+    }
+
     memset(bios, 0, sizeof(bios));
-    memset(cart, 0, sizeof(cart));
+    memset(cart_image, 0, sizeof(cart_image));
+    memset(&bios_identity, 0, sizeof(bios_identity));
 
-    if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
-                   &bios_len) != 0) {
+    {
+        bool bios_size_mismatch = false;
+
+        if (load_image("BIOS", bios_path, bios, MB_BIOS_SIZE, MB_BIOS_SIZE,
+                       &bios_len, &bios_size_mismatch) != 0) {
+            /*
+             * A wrong-size BIOS is a boot refusal, not only a usage error.
+             * Emit the fixed document so --json never bypasses the refusal
+             * contract; the identity detail records the size failure and the
+             * later checks did not run.
+             */
+            if (json_output && bios_size_mismatch) {
+                mb_bios_identity_detail detail;
+
+                memset(&detail, 0, sizeof(detail));
+                detail.checked = true;
+                detail.size_ok = false;
+                detail.result = MB_BIOS_IDENTITY_BAD_SIZE;
+                mb_report_boot_refusal_json("bios_not_stock",
+                                            cart_layout_request, boot_mode,
+                                            &detail, stdout);
+            }
+            return MB_EXIT_USAGE;
+        }
+    }
+
+    /*
+     * Stock boot runs the structural identity checks on the loaded BIOS. A
+     * non-stock result refuses before the cartridge is validated or any guest
+     * cycle runs; there is no FreeBIOS fallback.
+     */
+    if (boot_mode == MB_BOOT_STOCK &&
+        mb_bios_check_identity(bios, bios_len, &bios_identity) !=
+            MB_BIOS_IDENTITY_STOCK) {
+        if (json_output) {
+            mb_report_boot_refusal_json("bios_not_stock", cart_layout_request,
+                                        boot_mode, &bios_identity, stdout);
+        } else {
+            fprintf(stderr, "error: BIOS %s is not a stock image: %s\n",
+                    bios_path,
+                    mb_bios_identity_name(bios_identity.result));
+        }
         return MB_EXIT_USAGE;
     }
-    if (load_image("cartridge", cart_path, cart, MB_CART_MAX_SIZE,
-                   MB_CART_MIN_SIZE, &cart_len) != 0) {
-        return MB_EXIT_USAGE;
+
+    /*
+     * Load and validate the cartridge before construction. The size-first
+     * host path refuses a file below MB_CART_MIN_SIZE (TOO_SMALL) or above the
+     * buffer (BAD_SIZE); mb_cart_validate then applies the closed refusal set
+     * to the in-memory image. Every refusal is machine-readable with --json
+     * and stops before mb_machine_init_cart and mb_machine_reset, so no guest
+     * cycle runs.
+     */
+    {
+        mb_cart_load_result cart_result =
+            load_cart_image(cart_path, cart_image, MB_CART_MAX_SIZE,
+                            &cart_len);
+
+        if (cart_result == MB_CART_LOAD_OK) {
+            cart_result = mb_cart_validate_for_boot(cart_image, cart_len,
+                                                    cart_layout_request,
+                                                    boot_mode, &cart_layout);
+            if (cart_result != MB_CART_LOAD_OK && !json_output) {
+                fprintf(stderr, "error: cartridge %s: %s\n", cart_path,
+                        mb_cart_load_result_name(cart_result));
+                if (boot_mode == MB_BOOT_STOCK &&
+                    cart_result == MB_CART_LOAD_MISSING_HEADER) {
+                    fprintf(stderr,
+                            "hint: a stock run needs a full image; pass "
+                            "--cart-layout trimmed or use --boot "
+                            "authored|fast\n");
+                }
+            }
+        }
+        if (cart_result != MB_CART_LOAD_OK) {
+            if (json_output) {
+                mb_report_refusal_json(cart_result, cart_layout_request,
+                                       boot_mode, stdout);
+            }
+            return MB_EXIT_USAGE;
+        }
     }
 
-    if (!mb_machine_init_sized(&machine, bios, bios_len, cart, cart_len)) {
+    if (!mb_machine_init_cart(&machine, bios, bios_len, cart_image, cart_len,
+                              cart_layout)) {
         fprintf(stderr, "error: cannot construct the machine\n");
         return MB_EXIT_USAGE;
+    }
+    mb_machine_set_boot_mode(&machine, boot_mode);
+    machine.evidence = evidence_class;
+    if (boot_mode == MB_BOOT_STOCK) {
+        mb_machine_set_bios_identity(&machine, &bios_identity);
     }
 
     /*
@@ -632,16 +957,34 @@ int main(int argc, char **argv)
                          &save_len);
 
         if (load_result != MB_SAVE_OK && load_result != MB_SAVE_MISSING) {
-            fprintf(stderr, "error: save %s: %s\n", save_path,
-                    mb_save_result_name(load_result));
+            if (json_output) {
+                mb_report_save_refusal_json(load_result, stdout);
+            } else {
+                fprintf(stderr, "error: save %s: %s\n", save_path,
+                        mb_save_result_name(load_result));
+            }
             return MB_EXIT_USAGE;
         }
         if (load_result == MB_SAVE_OK && save_len != MB_EEPROM_SIZE) {
-            fprintf(stderr,
-                    "error: save %s: expected %u payload bytes, got %lu\n",
-                    save_path, (unsigned)MB_EEPROM_SIZE,
-                    (unsigned long)save_len);
+            if (json_output) {
+                mb_report_save_refusal_json(MB_SAVE_ERR_LENGTH, stdout);
+            } else {
+                fprintf(stderr,
+                        "error: save %s: expected %u payload bytes, got %lu\n",
+                        save_path, (unsigned)MB_EEPROM_SIZE,
+                        (unsigned long)save_len);
+            }
             return MB_EXIT_USAGE;
+        }
+        if (load_result == MB_SAVE_OK) {
+            machine.save_loaded = true;
+            /*
+             * Hash the raw 8 KiB payload after the load and before reset.
+             * Reset preserves the array; the hash never covers the 14-byte
+             * MBSV container header.
+             */
+            machine.eeprom_before_crc32 =
+                mb_crc32(machine.eeprom.data, MB_EEPROM_SIZE);
         }
     }
 
@@ -661,10 +1004,25 @@ int main(int argc, char **argv)
      */
     if (have_rtc) {
         mb_machine_set_rtc(&machine, rtc_seconds);
+        mb_machine_restore_clock(&machine, rtc_seconds);
     }
-    mb_machine_reset(&machine);
+    /*
+     * Fast boot is the labelled diagnostic exception: it enters the cartridge
+     * at the declared vector with the post-BIOS state and never reads the
+     * reset vector. Authored and stock boot use the reset path.
+     */
+    if (boot_mode == MB_BOOT_FAST) {
+        mb_machine_fast_boot(&machine);
+    } else {
+        mb_machine_reset(&machine);
+    }
 
     machine.budget = budget;
+    /*
+     * Arm the handoff stop after reset: reset clears the latch but leaves the
+     * caller-requested stop policy intact, so the flag is set once here.
+     */
+    machine.stop_at_handoff = stop_at_handoff;
     /*
      * Reset clears the frame fields, so arm the frame limit afterwards. The
      * budget and the frame limit stay independent: whichever is reached first
@@ -673,7 +1031,7 @@ int main(int argc, char **argv)
     if (frames_limited) {
         machine.frames_limited = true;
         machine.frame_limit = frame_limit;
-        machine.next_frame_cycle = (uint64_t)MB_CYCLES_PER_FRAME;
+        machine.next_frame_cycle = (uint64_t)MB_BUS_CYCLES_PER_FRAME;
     }
 
     (void)mb_machine_run(&machine);
@@ -692,6 +1050,12 @@ int main(int argc, char **argv)
         }
     }
 
+    if (frame_hashes_path != NULL) {
+        if (write_frame_hashes(frame_hashes_path, &machine) != 0) {
+            return MB_EXIT_USAGE;
+        }
+    }
+
     if (audio_out_path != NULL) {
         if (write_wav(audio_out_path, &machine.audio) != 0) {
             return MB_EXIT_USAGE;
@@ -704,7 +1068,17 @@ int main(int argc, char **argv)
      * leaves any existing save byte-identical.
      */
     if (save_path != NULL && strcmp(mb_report_status_name(&machine), "pass") == 0) {
-        mb_save_result store_result =
+        mb_save_result store_result;
+
+        /*
+         * Hash the raw payload before the store so the report compares the
+         * loaded state with the state the guest produced. A failed store is
+         * bounded and leaves any existing save byte-identical.
+         */
+        machine.eeprom_after_crc32 =
+            mb_crc32(machine.eeprom.data, MB_EEPROM_SIZE);
+        machine.have_eeprom_hashes = true;
+        store_result =
             mb_save_store(save_path, machine.eeprom.data, MB_EEPROM_SIZE);
 
         if (store_result != MB_SAVE_OK) {

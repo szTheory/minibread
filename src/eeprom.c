@@ -4,7 +4,7 @@
 
 /*
  * Declared 24xx64-like I2C target. Provenance: the 32-byte page, 13-bit
- * address, active-low ACK, guest-complement read convention and busy window
+ * address, active-low ACK, MSB-first reads and busy window
  * are declared profile values derived from the cited community documentation
  * (logicplace.com PM dev docs, pokemon-mini.net) and the 24LC64 datasheet.
  * The implementation is original project code; no reference-emulator source
@@ -25,7 +25,7 @@ static uint16_t page_advance(uint16_t address)
                       (uint16_t)((address + 1u) & page_mask));
 }
 
-/* Begin a read transaction: drive the complement of the stored MSB first. */
+/* Begin a read transaction: drive the stored MSB first. */
 static void start_read_byte(mb_eeprom *e)
 {
     uint8_t value = e->data[e->address & MB_EEPROM_ADDR_MASK];
@@ -33,7 +33,7 @@ static void start_read_byte(mb_eeprom *e)
 
     e->state = MB_I2C_READ;
     e->ack_drive = true;
-    e->sda_out = bit == 0u;   /* wire byte is the complement of the stored byte */
+    e->sda_out = bit != 0u;
     e->bits = 0u;
     e->reads++;
     e->last_read = (uint16_t)value;
@@ -81,6 +81,10 @@ static void finish_write_byte(mb_eeprom *e)
         e->after_ack = MB_I2C_DATA;
         break;
     case MB_I2C_DATA:
+        if (e->writes == 0u) {
+            e->first_write_addr = (uint16_t)(e->address & MB_EEPROM_ADDR_MASK);
+        }
+        e->last_write_addr = (uint16_t)(e->address & MB_EEPROM_ADDR_MASK);
         e->data[e->address & MB_EEPROM_ADDR_MASK] = byte;
         e->writes++;
         e->wrote = true;
@@ -109,7 +113,13 @@ static void on_start(mb_eeprom *e)
 static void on_stop(mb_eeprom *e)
 {
     if (e->wrote) {
-        e->busy_cycles = MB_CYCLES_PER_FRAME;
+        /*
+         * The declared self-timed window is a named profile constant, not a
+         * frame: 4,096 bus cycles is short enough for the title's 36-poll
+         * loop to complete inside one frame. advance_devices advances it per
+         * instruction, so the poll sees it elapse within a frame.
+         */
+        e->busy_cycles = MB_EEPROM_WRITE_BUSY_BUS_CYCLES;
     }
     e->state = MB_I2C_IDLE;
     e->bits = 0u;
@@ -193,7 +203,7 @@ static void on_falling(mb_eeprom *e)
             uint8_t bit = (uint8_t)((value >> (7u - e->bits)) & 1u);
 
             e->ack_drive = true;
-            e->sda_out = bit == 0u;
+            e->sda_out = bit != 0u;
         } else {
             /* Release SDA so the guest can drive the ninth-clock ACK/NACK. */
             e->ack_drive = false;
@@ -246,7 +256,12 @@ static void apply_lines(mb_eeprom *e)
 
 void mb_eeprom_init(mb_eeprom *e)
 {
+    /*
+     * A 24xx EEPROM erases to 0xFF. The guest reads erased bytes
+     * as 0xFF on the wire.
+     */
     memset(e, 0, sizeof(*e));
+    memset(e->data, 0xFF, sizeof(e->data));
     e->state = MB_I2C_IDLE;
     e->sda_line = true;
     e->scl_line = true;
@@ -289,4 +304,16 @@ bool mb_eeprom_sda(const mb_eeprom *e)
         return e->sda_out;
     }
     return true;
+}
+
+uint16_t mb_eeprom_slot_header_offset(uint8_t index)
+{
+    return (uint16_t)(MB_EEPROM_SLOT_HEADER_BASE +
+                      (uint16_t)index * MB_EEPROM_SLOT_HEADER_STRIDE);
+}
+
+uint16_t mb_eeprom_slot_data_offset(uint8_t index)
+{
+    return (uint16_t)(MB_EEPROM_SLOT_DATA_BASE +
+                      (uint16_t)index * MB_EEPROM_SLOT_DATA_STRIDE);
 }

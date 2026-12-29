@@ -10,6 +10,11 @@
  *   --smoke     ART CART          two retro_run calls, video and audio present
  *   --metadata  ART               static system/AV metadata and version
  *   --lifecycle ART CART          init/load/run/unload/deinit and negatives
+ *   --bios-discovery ART CART     declared option wins, broken override fails
+ *                                 closed, system-directory bios.min accepted
+ *   --handoff   ART BIOS CART     stock BIOS + full cart reach the fixed
+ *                                 handoff log once; missing/non-stock BIOS
+ *                                 refuse closed; authored content makes no claim
  *   --scenario  ART CART INPUT OUT 12 frames compared against the runner
  *   --long-run  ART CART          run past the retired session bound, then
  *                                 prove a button release still advances
@@ -18,11 +23,16 @@
  * verify command run it from there.
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <dlfcn.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "libretro.h"
 #include "minibread/input.h"
@@ -32,8 +42,13 @@
 #define MB_SCENARIO_TOTAL_SAMPLES 3675u
 #define MB_SCENARIO_PEAK 16384
 #define MB_SCRIPT_MAX_EVENTS 64u
+#define MB_PATH_SIZE 512u
 /* Past the retired 3600-frame per-session budget, with margin. */
 #define MB_LONG_RUN_FRAMES 3700u
+/* Declared handoff bound: the stock BIOS reaches $2102 near frame 16. */
+#define MB_HANDOFF_FRAMES 180u
+#define MB_LOG_MAX_LINES 32u
+#define MB_LOG_LINE_SIZE 256u
 
 typedef struct {
     unsigned (*api_version)(void);
@@ -74,8 +89,13 @@ static int poll_calls;
 static size_t audio_frames_total;
 static int env_pixel_format_requests;
 static int env_input_descriptor_calls;
+static int env_core_option_calls;
+static const char *env_core_option_key;
+static const char *env_core_option_default;
 static enum retro_pixel_format env_requested_format;
 static bool env_allow_pixel_format = true;
+static const char *g_system_dir;
+static const char *g_bios_option;
 
 static uint16_t last_frame[MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT];
 static unsigned last_width;
@@ -88,6 +108,38 @@ static int16_t mono_accum[MB_SCENARIO_FRAMES * 307u + 16u];
 static size_t mono_accum_count;
 static int16_t mono_peak;
 
+/* The core's fixed log lines, captured through the frontend log interface. */
+static char g_log_lines[MB_LOG_MAX_LINES][MB_LOG_LINE_SIZE];
+static unsigned g_log_line_count;
+
+static void log_cb(enum retro_log_level level, const char *fmt, ...)
+{
+    va_list args;
+
+    (void)level;
+    if (fmt == NULL || g_log_line_count >= (unsigned)MB_LOG_MAX_LINES) {
+        return;
+    }
+    va_start(args, fmt);
+    (void)vsnprintf(g_log_lines[g_log_line_count], MB_LOG_LINE_SIZE, fmt,
+                    args);
+    va_end(args);
+    g_log_line_count++;
+}
+
+static unsigned count_log_matches(const char *needle)
+{
+    unsigned count = 0u;
+    unsigned i;
+
+    for (i = 0u; i < g_log_line_count; i++) {
+        if (strstr(g_log_lines[i], needle) != NULL) {
+            count++;
+        }
+    }
+    return count;
+}
+
 static void reset_recording(void)
 {
     video_calls = 0;
@@ -97,7 +149,12 @@ static void reset_recording(void)
     audio_frames_total = 0u;
     env_pixel_format_requests = 0;
     env_input_descriptor_calls = 0;
+    env_core_option_calls = 0;
+    env_core_option_key = NULL;
+    env_core_option_default = NULL;
     env_requested_format = RETRO_PIXEL_FORMAT_0RGB1555;
+    g_system_dir = NULL;
+    g_bios_option = NULL;
     memset(last_frame, 0, sizeof(last_frame));
     last_width = 0u;
     last_height = 0u;
@@ -105,6 +162,7 @@ static void reset_recording(void)
     current_mask = 0u;
     mono_accum_count = 0u;
     mono_peak = 0;
+    g_log_line_count = 0u;
 }
 
 #define LOAD(field, name)                                                 \
@@ -164,6 +222,45 @@ static bool env_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         env_input_descriptor_calls++;
         return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS: {
+        const struct retro_core_option_definition *definitions =
+            (const struct retro_core_option_definition *)data;
+
+        env_core_option_calls++;
+        if (definitions != NULL) {
+            env_core_option_key = definitions[0].key;
+            env_core_option_default = definitions[0].default_value;
+        }
+        return true;
+    }
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        struct retro_variable *variable = (struct retro_variable *)data;
+
+        if (variable == NULL || variable->key == NULL) {
+            return false;
+        }
+        if (strcmp(variable->key, "minibread_bios") == 0) {
+            variable->value = g_bios_option;
+            return true;
+        }
+        variable->value = NULL;
+        return false;
+    }
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+        if (data == NULL) {
+            return false;
+        }
+        *(const char **)data = g_system_dir;
+        return g_system_dir != NULL;
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+        struct retro_log_callback *log = (struct retro_log_callback *)data;
+
+        if (log == NULL) {
+            return false;
+        }
+        log->log = log_cb;
+        return true;
+    }
     default:
         return false;
     }
@@ -378,7 +475,7 @@ static size_t count_lit(void)
 
 static int run_smoke(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
 
@@ -537,7 +634,7 @@ static int run_metadata(const char *core_path)
 
 static int run_lifecycle(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     uint8_t short_cart[16];
     uint8_t *oversized;
     size_t cart_len = 0u;
@@ -621,6 +718,12 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
     if (g_core.get_memory_size(RETRO_MEMORY_SAVE_RAM) !=
         (size_t)MB_EEPROM_SIZE) {
         fprintf(stderr, "FAIL: SRAM size is not %u\n", (unsigned)MB_EEPROM_SIZE);
+        free(oversized);
+        return 1;
+    }
+    if (g_core.get_memory_data(RETRO_MEMORY_RTC) == NULL ||
+        g_core.get_memory_size(RETRO_MEMORY_RTC) != 4u) {
+        fprintf(stderr, "FAIL: clock record is not exposed as 4 bytes\n");
         free(oversized);
         return 1;
     }
@@ -743,7 +846,7 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
  */
 static int run_long_run(const char *core_path, const char *cart_path)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
     uint32_t frame;
@@ -808,9 +911,402 @@ static int run_long_run(const char *core_path, const char *cart_path)
     return 0;
 }
 
+/* Write a fixture image to a host path for the discovery test. */
+static int write_file(const char *path, const uint8_t *data, size_t len)
+{
+    FILE *file;
+
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "FAIL: cannot open %s\n", path);
+        return 1;
+    }
+    if (fwrite(data, 1u, len, file) != len) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        fclose(file);
+        return 1;
+    }
+    if (fclose(file) != 0) {
+        fprintf(stderr, "FAIL: cannot close %s\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Prove the closed BIOS discovery order (D-21): a BIOS-shaped bios.min in the
+ * system directory lets a full-layout cartridge load, and an empty system
+ * directory fails closed. The fixture is synthetic and redistributable; no
+ * real firmware is read.
+ */
+static int run_bios_discovery(const char *core_path, const char *cart_path)
+{
+    static uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t cart_len = 0u;
+    size_t bios_len = 0u;
+    struct retro_game_info game;
+    char bios_dir[MB_PATH_SIZE];
+    char empty_dir[MB_PATH_SIZE];
+    char bios_path[MB_PATH_SIZE];
+    char missing_path[MB_PATH_SIZE];
+    bool bios_dir_created = false;
+    bool empty_dir_created = false;
+    bool initialized = false;
+    int written;
+    int failed = 0;
+
+    bios_dir[0] = '\0';
+    empty_dir[0] = '\0';
+    bios_path[0] = '\0';
+    missing_path[0] = '\0';
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (load_file("fixtures/bios_stock_shaped.bin", bios, sizeof(bios),
+                  &bios_len) != 0) {
+        return 1;
+    }
+    if (bios_len != (size_t)MB_BIOS_SIZE) {
+        fprintf(stderr, "FAIL: the BIOS fixture is %lu bytes, expected %u\n",
+                (unsigned long)bios_len, (unsigned)MB_BIOS_SIZE);
+        return 1;
+    }
+
+    written = snprintf(bios_dir, sizeof(bios_dir), "build/bios-discovery-%ld",
+                       (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(bios_dir)) {
+        fprintf(stderr, "FAIL: cannot build the temporary system path\n");
+        return 1;
+    }
+    written = snprintf(empty_dir, sizeof(empty_dir),
+                       "build/bios-discovery-empty-%ld", (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(empty_dir)) {
+        fprintf(stderr, "FAIL: cannot build the empty system path\n");
+        return 1;
+    }
+
+    if (mkdir(bios_dir, 0700) != 0) {
+        fprintf(stderr, "FAIL: cannot create a temporary system directory\n");
+        return 1;
+    }
+    bios_dir_created = true;
+    if (mkdir(empty_dir, 0700) != 0) {
+        fprintf(stderr, "FAIL: cannot create an empty system directory\n");
+        goto cleanup;
+    }
+    empty_dir_created = true;
+    if (snprintf(bios_path, sizeof(bios_path), "%s/bios.min", bios_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the bios.min path\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (snprintf(missing_path, sizeof(missing_path), "%s/missing.bin",
+                 bios_dir) < 0) {
+        fprintf(stderr, "FAIL: cannot build the broken-override path\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (write_file(bios_path, bios, bios_len) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+
+    install_callbacks();
+    if (env_core_option_calls == 0 || env_core_option_key == NULL ||
+        strcmp(env_core_option_key, "minibread_bios") != 0 ||
+        env_core_option_default == NULL ||
+        strcmp(env_core_option_default, "system") != 0) {
+        fprintf(stderr,
+                "FAIL: the minibread_bios core option was not declared\n");
+        failed = 1;
+    }
+    g_core.init();
+    initialized = true;
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+
+    /* 1. The system-directory bios.min loads a full cartridge. */
+    g_bios_option = NULL;
+    g_system_dir = bios_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a full cartridge with a discovered bios.min was "
+                "rejected\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    /* 2. The declared "system" default still falls through to bios.min. */
+    g_bios_option = "system";
+    g_system_dir = bios_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: the declared system default did not fall through to "
+                "bios.min\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    /* 3. A valid option path wins with no usable system directory. */
+    g_bios_option = bios_path;
+    g_system_dir = empty_dir;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a valid minibread_bios override was not used\n");
+        failed = 1;
+    } else {
+        g_core.unload_game();
+    }
+
+    /*
+     * 4. A broken override fails closed even when a valid bios.min is
+     * present, proving the option is exclusive rather than a hint.
+     */
+    g_bios_option = missing_path;
+    g_system_dir = bios_dir;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a broken minibread_bios override fell through to "
+                "bios.min\n");
+        failed = 1;
+    }
+
+    /* 5. No option and an empty system directory fails closed. */
+    g_bios_option = NULL;
+    g_system_dir = empty_dir;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: an empty system directory was accepted for a full "
+                "cartridge\n");
+        failed = 1;
+    }
+
+cleanup:
+    g_system_dir = NULL;
+    g_bios_option = NULL;
+    if (initialized) {
+        g_core.deinit();
+    }
+    if (g_lib != NULL) {
+        dlclose(g_lib);
+        g_lib = NULL;
+    }
+    if (bios_path[0] != '\0') {
+        (void)unlink(bios_path);
+    }
+    if (bios_dir_created) {
+        (void)rmdir(bios_dir);
+    }
+    if (empty_dir_created) {
+        (void)rmdir(empty_dir);
+    }
+
+    if (failed != 0) {
+        return 1;
+    }
+    printf("PASS: bios discovery (declared option wins, broken override "
+           "fails closed, bios.min accepted)\n");
+    return 0;
+}
+
+/*
+ * Prove the shipped core reports the stock handoff headlessly and fails closed
+ * on a missing or non-stock BIOS.
+ *
+ * Positive: the minibread_bios option names the supplied BIOS and the full
+ * cartridge loads. After the declared frame bound the log holds exactly one
+ * fixed MiniBread: handoff reached line.
+ *
+ * Negatives: no BIOS refuses with bios_not_found, a 4096-byte image with a
+ * wrong reset word refuses with bios_not_stock, and a trimmed authored cart
+ * uses the embedded synthetic BIOS and never makes a stock handoff claim.
+ * None of the negatives emits the handoff line.
+ */
+static int run_handoff(const char *core_path, const char *bios_path,
+                       const char *cart_path)
+{
+    static uint8_t cart[MB_CART_MAX_SIZE];
+    uint8_t nonstock[MB_BIOS_SIZE];
+    uint8_t trimmed[1024];
+    size_t cart_len = 0u;
+    size_t trimmed_len = 0u;
+    struct retro_game_info game;
+    char nonstock_path[MB_PATH_SIZE];
+    uint32_t frame;
+    int written;
+    int failed = 0;
+    int positive_video_calls = 0;
+    bool initialized = false;
+
+    nonstock_path[0] = '\0';
+    memset(nonstock, 0, sizeof(nonstock));
+
+    reset_recording();
+    if (load_core(core_path) != 0) {
+        return 1;
+    }
+    if (load_file(cart_path, cart, sizeof(cart), &cart_len) != 0) {
+        return 1;
+    }
+    if (cart_len < (size_t)MB_CART_MIN_SIZE) {
+        fprintf(stderr, "FAIL: %s is too short for a cartridge\n", cart_path);
+        return 1;
+    }
+
+    install_callbacks();
+    g_core.init();
+    initialized = true;
+
+    game.path = cart_path;
+    game.data = cart;
+    game.size = cart_len;
+    game.meta = NULL;
+
+    /* 1. A supplied stock BIOS and a full cart reach the handoff once. */
+    g_bios_option = bios_path;
+    g_system_dir = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a full cartridge with a supplied BIOS was rejected\n");
+        failed = 1;
+        goto cleanup;
+    }
+    for (frame = 0u; frame < MB_HANDOFF_FRAMES; frame++) {
+        g_core.run();
+    }
+    /* Capture the positive run's video callbacks before the negatives reset
+     * the recording. The count is evidence that the shipped core delivered
+     * video; it is never a substitute for the handoff line. */
+    positive_video_calls = video_calls;
+    if (count_log_matches("MiniBread: handoff reached") != 1u) {
+        fprintf(stderr, "FAIL: expected exactly one stock handoff line, got "
+                        "%u\n",
+                count_log_matches("MiniBread: handoff reached"));
+        failed = 1;
+        goto cleanup;
+    }
+    g_core.unload_game();
+
+    /* 2. No BIOS fails closed with bios_not_found and no handoff line. */
+    reset_recording();
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: a full cartridge with no BIOS was accepted\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("bios_not_found") != 1u) {
+        fprintf(stderr, "FAIL: the no-BIOS refusal did not log bios_not_found\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("handoff reached") != 0u) {
+        fprintf(stderr, "FAIL: the no-BIOS refusal emitted a handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+
+    /* 3. A non-stock 4096-byte image refuses with bios_not_stock. */
+    written = snprintf(nonstock_path, sizeof(nonstock_path),
+                       "build/handoff-nonstock-%ld.bin", (long)getpid());
+    if (written < 0 || (size_t)written >= sizeof(nonstock_path)) {
+        fprintf(stderr, "FAIL: cannot build the non-stock BIOS path\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (write_file(nonstock_path, nonstock, sizeof(nonstock)) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+    reset_recording();
+    g_bios_option = nonstock_path;
+    g_system_dir = NULL;
+    if (g_core.load_game(&game)) {
+        fprintf(stderr, "FAIL: a non-stock BIOS was accepted\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("bios_not_stock") != 1u) {
+        fprintf(stderr,
+                "FAIL: the non-stock refusal did not log bios_not_stock\n");
+        failed = 1;
+        goto cleanup;
+    }
+    if (count_log_matches("handoff reached") != 0u) {
+        fprintf(stderr, "FAIL: the non-stock refusal emitted a handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+
+    /* 4. A trimmed authored cart uses the synthetic BIOS and makes no claim. */
+    if (load_file("fixtures/reset_witness.min", trimmed, sizeof(trimmed),
+                  &trimmed_len) != 0) {
+        failed = 1;
+        goto cleanup;
+    }
+    reset_recording();
+    g_bios_option = "build/missing-handoff-bios.bin";
+    g_system_dir = NULL;
+    game.path = "fixtures/reset_witness.min";
+    game.data = trimmed;
+    game.size = trimmed_len;
+    game.meta = NULL;
+    if (!g_core.load_game(&game)) {
+        fprintf(stderr,
+                "FAIL: a trimmed cartridge did not use the synthetic BIOS\n");
+        failed = 1;
+        goto cleanup;
+    }
+    for (frame = 0u; frame < MB_HANDOFF_FRAMES; frame++) {
+        g_core.run();
+    }
+    if (count_log_matches("MiniBread: handoff reached") != 0u) {
+        fprintf(stderr,
+                "FAIL: an authored run emitted the stock handoff line\n");
+        failed = 1;
+        goto cleanup;
+    }
+    g_core.unload_game();
+
+cleanup:
+    g_bios_option = NULL;
+    g_system_dir = NULL;
+    if (initialized) {
+        g_core.deinit();
+    }
+    if (g_lib != NULL) {
+        dlclose(g_lib);
+        g_lib = NULL;
+    }
+    if (nonstock_path[0] != '\0') {
+        (void)unlink(nonstock_path);
+    }
+
+    if (failed != 0) {
+        return 1;
+    }
+    printf("handoff_log_lines: 1\n");
+    printf("handoff_video_calls: %d\n", positive_video_calls);
+    printf("handoff_negative_bios_not_found: 1\n");
+    printf("handoff_negative_bios_not_stock: 1\n");
+    printf("handoff_negative_authored_no_stock: 1\n");
+    printf("PASS: handoff (stock line once; missing and non-stock BIOS "
+           "refused; authored cart makes no stock claim)\n");
+    return 0;
+}
+
 #define MB_SCRIPT_MAX_FRAME 1000000u
 #define MB_SCRIPT_LINE_SIZE 256u
-#define MB_PATH_SIZE 512u
 
 typedef struct {
     uint32_t frame;
@@ -1116,7 +1612,7 @@ static int write_save(const char *out_dir)
 static int run_scenario(const char *core_path, const char *cart_path,
                         const char *input_path, const char *out_dir)
 {
-    uint8_t cart[MB_CART_MAX_SIZE];
+    static uint8_t cart[MB_CART_MAX_SIZE];
     size_t cart_len = 0u;
     struct retro_game_info game;
     script_event events[MB_SCRIPT_MAX_EVENTS];
@@ -1250,9 +1746,11 @@ static void usage(const char *program)
             "Usage: %s --smoke ART CART\n"
             "       %s --metadata ART\n"
             "       %s --lifecycle ART CART\n"
+            "       %s --bios-discovery ART CART\n"
+            "       %s --handoff ART BIOS CART\n"
             "       %s --scenario ART CART INPUT OUTDIR\n"
             "       %s --long-run ART CART\n",
-            program, program, program, program, program);
+            program, program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv)
@@ -1265,6 +1763,12 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && strcmp(argv[1], "--lifecycle") == 0) {
         return run_lifecycle(argv[2], argv[3]);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--bios-discovery") == 0) {
+        return run_bios_discovery(argv[2], argv[3]);
+    }
+    if (argc >= 5 && strcmp(argv[1], "--handoff") == 0) {
+        return run_handoff(argv[2], argv[3], argv[4]);
     }
     if (argc >= 6 && strcmp(argv[1], "--scenario") == 0) {
         return run_scenario(argv[2], argv[3], argv[4], argv[5]);
