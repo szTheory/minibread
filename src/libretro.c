@@ -20,7 +20,7 @@
 
 #include "libretro.h"
 #include "minibread/audio.h"
-#include "minibread/bios_io.h"
+#include "bios_io.h"
 #include "minibread/boot.h"
 #include "minibread/cart.h"
 #include "minibread/input.h"
