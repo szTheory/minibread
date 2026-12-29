@@ -248,17 +248,20 @@ static uint8_t read_buttons(void)
     return mask;
 }
 
-/* Convert the logical 1-bit frame to the frontend's pixel format. */
+/*
+ * Convert the logical 1-bit frame to the frontend's pixel format. A set bit is
+ * a dark pixel on the panel, so it draws black on a white background.
+ */
 static void render_video(void)
 {
-    uint16_t lit = (g.format == RETRO_PIXEL_FORMAT_RGB565) ? 0xFFFFu : 0x7FFFu;
+    uint16_t clear = (g.format == RETRO_PIXEL_FORMAT_RGB565) ? 0xFFFFu : 0x7FFFu;
     uint32_t x;
     uint32_t y;
 
     for (y = 0u; y < MB_DISPLAY_HEIGHT; y++) {
         for (x = 0u; x < MB_DISPLAY_WIDTH; x++) {
             g.video[y * MB_DISPLAY_WIDTH + x] =
-                mb_display_pixel(&g.m.display, x, y) != 0u ? lit : 0u;
+                mb_display_pixel(&g.m.display, x, y) != 0u ? 0u : clear;
         }
     }
     if (g.video_refresh != NULL) {
