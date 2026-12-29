@@ -218,6 +218,44 @@ static int test_reset_clears_latch(void)
     return 0;
 }
 
+/*
+ * A stored clock survives the cold boot: handoff puts back the set mark and
+ * the seconds, the next frame mirrors the hardware, and an unset record
+ * leaves the machine cold.
+ */
+static int test_clock_restored_at_handoff(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    mb_machine m;
+
+    if (prepare(&m, bios, &bios_len) != 0) {
+        return 1;
+    }
+    mb_machine_reset(&m);
+    m.budget = 20u;
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(0x00u, m.regs[0x02] & 0x02u);
+    TEST_ASSERT_EQ(0u, m.clock_record[0]);
+
+    mb_machine_restore_clock(&m, 0x030201u);
+    mb_machine_reset(&m);
+    m.budget = 20u;
+    (void)mb_machine_run(&m);
+    TEST_ASSERT_EQ(0x02u, m.regs[0x02] & 0x02u);
+    TEST_ASSERT_EQ(0x030201u, m.rtc.seconds);
+
+    m.budget = UINT64_MAX;
+    m.next_frame_cycle = m.cpu.cycles + 1u;
+    m.rtc.seconds = 0x060504u;
+    (void)mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(1u, m.clock_record[0]);
+    TEST_ASSERT_EQ(0x04u, m.clock_record[1]);
+    TEST_ASSERT_EQ(0x05u, m.clock_record[2]);
+    TEST_ASSERT_EQ(0x06u, m.clock_record[3]);
+    return 0;
+}
+
 /* Fast boot enters $2102 directly and must never latch a handoff. */
 static int test_fast_boot_never_latches(void)
 {
@@ -386,6 +424,7 @@ int main(void)
     failures += test_identity();
     failures += test_reaches_handoff();
     failures += test_reset_clears_latch();
+    failures += test_clock_restored_at_handoff();
     failures += test_fast_boot_never_latches();
     failures += test_handoff_state();
     failures += test_handoff_stop();

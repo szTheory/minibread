@@ -6,6 +6,12 @@
 #include "bus.h"
 #include "profile.h"
 
+/* A stored clock: one "is set" byte and 24-bit seconds. */
+#define MB_CLOCK_RECORD_SIZE 4u
+/* $2002 bit 1: the guest's own mark that the clock has been set. */
+#define MB_SYS_CTRL3_ADDR 0x2002u
+#define MB_SYS_CTRL3_CLOCK_SET 0x02u
+
 /*
  * Declared guest-cycle real-time clock ($2008-$200B).
  *

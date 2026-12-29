@@ -721,6 +721,12 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
         free(oversized);
         return 1;
     }
+    if (g_core.get_memory_data(RETRO_MEMORY_RTC) == NULL ||
+        g_core.get_memory_size(RETRO_MEMORY_RTC) != 4u) {
+        fprintf(stderr, "FAIL: clock record is not exposed as 4 bytes\n");
+        free(oversized);
+        return 1;
+    }
     if (g_core.get_memory_size(RETRO_MEMORY_SYSTEM_RAM) != 0u) {
         fprintf(stderr, "FAIL: non-SRAM memory size is not 0\n");
         free(oversized);

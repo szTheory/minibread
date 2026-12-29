@@ -156,6 +156,12 @@ typedef struct {
      */
     mb_rtc rtc;
     /*
+     * The clock a consumer keeps between sessions: byte 0 is 1 once the guest
+     * has marked it set, bytes 1-3 are the seconds, little-endian. A cold boot
+     * clears both in the hardware, so the record is applied again at handoff.
+     */
+    uint8_t clock_record[MB_CLOCK_RECORD_SIZE];
+    /*
      * The 256 Hz clock timer and the factor mask it raised since the last
      * boundary. The boundary forwards each bit to the PM controller and clears
      * the mask; the timer module itself has no controller dependency.
@@ -219,6 +225,13 @@ bool mb_machine_init(mb_machine *m, uint8_t *bios, uint8_t *cart);
  * the core never reads a host clock.
  */
 void mb_machine_set_rtc(mb_machine *m, uint32_t seconds);
+
+/*
+ * Boot with the clock already set at these seconds. Fills clock_record; a
+ * consumer that stored a record copies it into clock_record instead. Either
+ * works until the handoff (stock boot) or the next reset.
+ */
+void mb_machine_restore_clock(mb_machine *m, uint32_t seconds);
 
 /* Set the explicit boot mode reported by the machine. */
 void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode);

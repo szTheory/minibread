@@ -543,11 +543,18 @@ RETRO_API void *retro_get_memory_data(unsigned id)
     if (id == RETRO_MEMORY_SAVE_RAM && g.loaded) {
         return g.m.eeprom.data;
     }
+    /* The set clock; the frontend stores it and loads it before the first run. */
+    if (id == RETRO_MEMORY_RTC && g.loaded) {
+        return g.m.clock_record;
+    }
     return NULL;
 }
 
 RETRO_API size_t retro_get_memory_size(unsigned id)
 {
+    if (id == RETRO_MEMORY_RTC) {
+        return (size_t)MB_CLOCK_RECORD_SIZE;
+    }
     return id == RETRO_MEMORY_SAVE_RAM ? (size_t)MB_EEPROM_SIZE : 0u;
 }
 

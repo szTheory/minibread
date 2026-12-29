@@ -64,7 +64,7 @@ static void usage(FILE *out, const char *program)
                  "retained frame (requires --frames)\n");
     fprintf(out, "  --audio-out PATH  write the collected samples as a 22050 Hz mono WAV\n");
     fprintf(out, "  --save PATH     load before reset and store the 8 KiB EEPROM after a pass\n");
-    fprintf(out, "  --rtc SECONDS   inject the initial 24-bit RTC seconds counter\n");
+    fprintf(out, "  --rtc SECONDS   boot with the clock set, at this 24-bit seconds count\n");
     fprintf(out, "  --json          emit the fixed-schema JSON report\n");
     fprintf(out, "  --version       print the program version and exit\n");
     fprintf(out, "  --help          show this help\n");
@@ -1004,6 +1004,7 @@ int main(int argc, char **argv)
      */
     if (have_rtc) {
         mb_machine_set_rtc(&machine, rtc_seconds);
+        mb_machine_restore_clock(&machine, rtc_seconds);
     }
     /*
      * Fast boot is the labelled diagnostic exception: it enters the cartridge

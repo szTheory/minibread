@@ -113,6 +113,34 @@ static bool ram_is_cleared(const mb_machine *m)
     return true;
 }
 
+/* Put a stored, set clock back into the hardware. */
+static void apply_clock_record(mb_machine *m)
+{
+    const uint8_t *r = m->clock_record;
+
+    if (r[0] != 1u) {
+        return;
+    }
+    m->regs[MB_SYS_CTRL3_ADDR - MB_REG_BASE] |= MB_SYS_CTRL3_CLOCK_SET;
+    m->rtc.seconds = (uint32_t)r[1] | ((uint32_t)r[2] << 8) |
+                     ((uint32_t)r[3] << 16);
+}
+
+/* Mirror the hardware clock into the record a consumer stores. */
+static void update_clock_record(mb_machine *m)
+{
+    uint8_t flags = m->regs[MB_SYS_CTRL3_ADDR - MB_REG_BASE];
+
+    /* Before the stock handoff the BIOS has cleared the clock: keep ours. */
+    if (m->boot_mode == MB_BOOT_STOCK && !m->handoff.reached) {
+        return;
+    }
+    m->clock_record[0] = (flags & MB_SYS_CTRL3_CLOCK_SET) != 0u ? 1u : 0u;
+    m->clock_record[1] = (uint8_t)(m->rtc.seconds & 0xFFu);
+    m->clock_record[2] = (uint8_t)((m->rtc.seconds >> 8) & 0xFFu);
+    m->clock_record[3] = (uint8_t)((m->rtc.seconds >> 16) & 0xFFu);
+}
+
 /*
  * Latch the BIOS-to-cartridge handoff snapshot exactly once. The boundary is
  * reached when the guest stands at MB_CART_VECTOR_ADDR with at least one
@@ -128,6 +156,7 @@ static mb_stop_reason capture_handoff(mb_machine *m)
         return MB_STOP_NONE;
     }
     m->handoff.reached = true;
+    apply_clock_record(m);
     m->handoff.cycles = m->cpu.cycles;
     m->handoff.instr_pc = m->cpu.pc;
     m->handoff.sp = m->cpu.sp;
@@ -652,6 +681,14 @@ void mb_machine_set_rtc(mb_machine *m, uint32_t seconds)
     m->rtc.seconds = seconds & 0xFFFFFFu;
 }
 
+void mb_machine_restore_clock(mb_machine *m, uint32_t seconds)
+{
+    m->clock_record[0] = 1u;
+    m->clock_record[1] = (uint8_t)(seconds & 0xFFu);
+    m->clock_record[2] = (uint8_t)((seconds >> 8) & 0xFFu);
+    m->clock_record[3] = (uint8_t)((seconds >> 16) & 0xFFu);
+}
+
 void mb_machine_set_boot_mode(mb_machine *m, mb_boot_mode mode)
 {
     m->boot_mode = mode;
@@ -869,6 +906,7 @@ void mb_machine_render_now(mb_machine *m)
 static void frame_tick(mb_machine *m)
 {
     mb_machine_render_now(m);
+    update_clock_record(m);
 
     /*
      * Raise the LCD copy-complete factor (vector 0x06, active bit $2027 bit 7)
