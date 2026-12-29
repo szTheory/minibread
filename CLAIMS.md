@@ -25,6 +25,10 @@ workflow attaches a machine-readable `release-receipt.json`;
 `tools/claims-from-receipt.sh` turns it into the mechanical fields of a row so
 the prose can be reviewed rather than retyped.
 
+The `REL-02` rows are the same fields for the `v0.2.0-alpha.1` pre-release
+(source commit `12cca784`). The other rows describe `v0.1.0` and earlier
+builds; none of them is evidence about this pre-release.
+
 ## Claims
 
 | ID | Claim | Class | Artifact | SHA-256 | Host | Command | Observed | Does not show |
@@ -38,6 +42,9 @@ the prose can be reviewed rather than retyped.
 | REL-01-R5-SOURCE | The tagged v0.1.0 source tarball builds byte-identically in two differently named unpack trees and its unpacked tree passes tools/check.sh with no .git. | SYN | minibread-0.1.0.tar.gz | 5452dc2fa2165c75ac1e43d79481c11cc0d1b0cf22eb8577c057754eda8d8a9e | Ubuntu 24.04 (GitHub Actions ubuntu-24.04) | push tag v0.1.0 → .github/workflows/release.yml | PASS (source commit 291e2345; two-directory cmp of CLI, library, .info and core; unpacked-tree gate) | Does not show cross-distro or cross-compiler reproducibility, nor a frontend run of the released Linux core. |
 | REL-01-R5-BIN | The released binary bundle carries the CLI, static library, headers, minibread.pc, LICENSE and PROVENANCE.md, and its headers and archive link. | SYN | minibread-0.1.0-bin.tar.gz | 26cc7692a1b0007c101d28e273acdadf3623c5cb2d23ad4db7d56eb6a8841634 | Ubuntu 24.04 (GitHub Actions ubuntu-24.04) | push tag v0.1.0 → .github/workflows/release.yml | PASS | Does not show installation into a system prefix or a distro package. |
 | REL-01-R5-CORE | The released Linux x86_64 core archive carries the shared core, its matching .info, LICENSE and PROVENANCE.md. | SYN | minibread_libretro-0.1.0-linux-x86_64.zip | ef8aef80ae171d211a8d616ffb069e68151acd4dee0c06372b89ae3193f13d37 | Ubuntu 24.04 (GitHub Actions ubuntu-24.04) | push tag v0.1.0 → .github/workflows/release.yml | PASS | Does not show a frontend run of the Linux core or Deck/Windows/macOS support. |
+| REL-02-R5-SOURCE | The tagged v0.2.0-alpha.1 source tarball builds byte-identically in two differently named unpack trees and its unpacked tree passes tools/check.sh with no .git. | SYN | minibread-0.2.0-alpha.1.tar.gz | 7494a9a1476428ef438a21eee2f40404af610ed3450656934cb6be8afcae3b14 | ubuntu-24.04 (GitHub Actions) | push tag v0.2.0-alpha.1 → .github/workflows/release.yml | PASS (source commit 12cca784) | Does not show cross-distro or cross-compiler reproducibility, nor a frontend run of the released core. |
+| REL-02-R5-BIN | The released binary bundle carries the CLI, static library, headers, minibread.pc, LICENSE and PROVENANCE.md. | SYN | minibread-0.2.0-alpha.1-bin.tar.gz | d7c771937595cdf1e841ce87c277615ff99b91414066a0ffa8becd71e17cb677 | ubuntu-24.04 (GitHub Actions) | push tag v0.2.0-alpha.1 → .github/workflows/release.yml | PASS (source commit 12cca784) | Does not show installation into a system prefix or a distro package. |
+| REL-02-R5-CORE | The released core archive carries the shared core, its matching .info, LICENSE and PROVENANCE.md. | SYN | minibread_libretro-0.2.0-alpha.1-linux-x86_64.zip | f98feeb576540c6fe9cef465c8f3d62f4c06331ed58161f36a2f7596a2f3925a | ubuntu-24.04 (GitHub Actions) | push tag v0.2.0-alpha.1 → .github/workflows/release.yml | PASS (source commit 12cca784) | Does not show a frontend run of this core or cross-platform support. |
 
 ## Not run
 

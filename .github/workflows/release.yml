@@ -151,7 +151,11 @@ jobs:
             echo "Missing curated release notes: $notes" >&2
             exit 1
           fi
-          gh release create "$TAG" \
+          # A semver pre-release tag (v1.2.3-alpha.1) is never "Latest".
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease --latest=false" ;; esac
+          # shellcheck disable=SC2086
+          gh release create "$TAG" $pre \
             --draft \
             --verify-tag \
             --title "MiniBread $TAG" \
