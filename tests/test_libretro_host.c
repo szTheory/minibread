@@ -466,7 +466,7 @@ static size_t count_lit(void)
     size_t lit = 0u;
 
     for (i = 0u; i < sizeof(last_frame) / sizeof(last_frame[0]); i++) {
-        if (last_frame[i] != 0u) {
+        if (last_frame[i] == 0u) {
             lit++;
         }
     }
@@ -777,8 +777,9 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
         free(oversized);
         return 1;
     }
-    if (max_pixel() != 0xFFFFu) {
-        fprintf(stderr, "FAIL: RGB565 lit pixels are not 0xFFFF\n");
+    if (max_pixel() != 0xFFFFu || count_lit() == 0u ||
+        count_lit() > MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT / 2u) {
+        fprintf(stderr, "FAIL: RGB565 frame is not black on white\n");
         free(oversized);
         return 1;
     }
@@ -820,8 +821,9 @@ static int run_lifecycle(const char *core_path, const char *cart_path)
         free(oversized);
         return 1;
     }
-    if (max_pixel() != 0x7FFFu) {
-        fprintf(stderr, "FAIL: fallback lit pixels are not 0x7FFF\n");
+    if (max_pixel() != 0x7FFFu || count_lit() == 0u ||
+        count_lit() > MB_DISPLAY_WIDTH * MB_DISPLAY_HEIGHT / 2u) {
+        fprintf(stderr, "FAIL: fallback frame is not black on white\n");
         free(oversized);
         return 1;
     }
@@ -1489,7 +1491,7 @@ static int write_ppm(const char *out_dir)
     for (y = 0u; y < MB_DISPLAY_HEIGHT; y++) {
         for (x = 0u; x < MB_DISPLAY_WIDTH; x++) {
             uint8_t value =
-                last_frame[y * MB_DISPLAY_WIDTH + x] != 0u ? 255u : 0u;
+                last_frame[y * MB_DISPLAY_WIDTH + x] == 0u ? 255u : 0u;
             uint8_t rgb[3];
 
             rgb[0] = value;
@@ -1673,7 +1675,7 @@ static int run_scenario(const char *core_path, const char *cart_path,
 
         lit = 0u;
         for (i = 0u; i < sizeof(last_frame) / sizeof(last_frame[0]); i++) {
-            if (last_frame[i] != 0u) {
+            if (last_frame[i] == 0u) {
                 lit++;
             }
         }

@@ -111,6 +111,9 @@ Two save contracts exist and they are not interchangeable.
 Converting between a raw `.srm` and an `MBSV` container is deferred; neither
 consumer reads the other's format.
 
+The libretro core draws the panel as the handheld shows it, black on white. The
+runner's PPM is a dump of the logical framebuffer, where a lit bit is white.
+
 ## Unsupported
 
 The following are unsupported and are not claimed: savestates, cheats,
