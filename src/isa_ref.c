@@ -1275,7 +1275,7 @@ static void ref_exec_ce(mb_ref_result *result, mb_ref_state *s,
         return;
     }
 
-    if (sub >= 0xF0u && sub <= 0xFFu) {
+    if (sub >= 0xF0u) {
         uint8_t rr;
         bool taken;
 

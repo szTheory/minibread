@@ -1745,7 +1745,7 @@ static mb_stop_reason exec_ce_sub(mb_exec_ctx *ctx, uint8_t sub,
     }
 
     /* F0-FF: extended-condition relative subroutine calls. */
-    if (sub >= 0xF0u && sub <= 0xFFu) {
+    if (sub >= 0xF0u) {
         const mb_isa_row *row = mb_isa_lookup(0xCEu, sub);
         uint8_t rr = 0u;
         bool taken;
