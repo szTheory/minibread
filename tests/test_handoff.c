@@ -253,6 +253,37 @@ static int test_clock_restored_at_handoff(void)
     TEST_ASSERT_EQ(0x04u, m.clock_record[1]);
     TEST_ASSERT_EQ(0x05u, m.clock_record[2]);
     TEST_ASSERT_EQ(0x06u, m.clock_record[3]);
+
+    /* A guest that clears the mark (a second BIOS pass) keeps the record. */
+    m.regs[0x02] = 0u;
+    m.rtc.seconds = 0u;
+    m.next_frame_cycle = m.cpu.cycles + 1u;
+    (void)mb_machine_step_frame(&m);
+    TEST_ASSERT_EQ(1u, m.clock_record[0]);
+    TEST_ASSERT_EQ(0x06u, m.clock_record[3]);
+    return 0;
+}
+
+/* Fast and authored boot have no stock handoff: the clock is set at once. */
+static int test_clock_set_without_handoff(void)
+{
+    uint8_t bios[MB_BIOS_SIZE];
+    size_t bios_len = 0u;
+    mb_machine m;
+
+    if (prepare(&m, bios, &bios_len) != 0) {
+        return 1;
+    }
+    mb_machine_restore_clock(&m, 0x030201u);
+    mb_machine_set_boot_mode(&m, MB_BOOT_FAST);
+    mb_machine_fast_boot(&m);
+    TEST_ASSERT_EQ(0x02u, m.regs[0x02] & 0x02u);
+    TEST_ASSERT_EQ(0x030201u, m.rtc.seconds);
+
+    m.regs[0x02] = 0u;
+    mb_machine_set_boot_mode(&m, MB_BOOT_AUTHORED);
+    mb_machine_reset(&m);
+    TEST_ASSERT_EQ(0x02u, m.regs[0x02] & 0x02u);
     return 0;
 }
 
@@ -425,6 +456,7 @@ int main(void)
     failures += test_reaches_handoff();
     failures += test_reset_clears_latch();
     failures += test_clock_restored_at_handoff();
+    failures += test_clock_set_without_handoff();
     failures += test_fast_boot_never_latches();
     failures += test_handoff_state();
     failures += test_handoff_stop();

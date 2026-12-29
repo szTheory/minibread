@@ -507,7 +507,12 @@ RETRO_API void retro_run(void)
             reason == MB_STOP_ZERO_DIVISION ||
             reason == MB_STOP_CYCLE_BUDGET_EXHAUSTED) {
             g.fault = reason;
+            log_fixed_reason("guest fault, stopped");
         }
+    }
+    /* A stopped machine is silent: never resubmit the last frame's audio. */
+    if (g.fault != MB_STOP_NONE) {
+        g.m.audio.count = 0u;
     }
 
     /*

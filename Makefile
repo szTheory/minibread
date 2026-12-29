@@ -187,6 +187,9 @@ $(BUILD)/report.o: src/report.c include/minibread/report.h include/minibread/sav
 $(BUILD)/main.o: src/main.c include/minibread/machine.h include/minibread/boot.h include/minibread/cart.h include/minibread/input.h include/minibread/audio.h include/minibread/report.h include/minibread/save.h include/minibread/rtc.h include/minibread/timer256.h include/minibread/ptm.h include/minibread/irq.h include/minibread/cpu.h include/minibread/bus.h include/minibread/profile.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(MB_CFLAGS) -c src/main.c -o $@
 
+# These embed mb_machine, so any public header change rebuilds them.
+$(BUILD)/main.o $(BUILD)/report.o $(PIC_BUILD)/libretro.o: $(wildcard include/minibread/*.h)
+
 # --- ISA fact table, reference model and SYN vectors ----------------------
 # gen-spec validates the original cited table and emits src/isa_spec.inc;
 # gen-vectors drives the independent reference model and emits the committed
